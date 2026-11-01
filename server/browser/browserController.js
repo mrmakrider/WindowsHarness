@@ -1,0 +1,1199 @@
+import puppeteer from 'puppeteer-core';
+import fs from 'fs';
+import path from 'path';
+import { EventEmitter } from 'events';
+
+// Candidate paths for native Microsoft Edge on Microsoft Windows
+const EDGE_PATHS = [
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+];
+
+export class BrowserController extends EventEmitter {
+  constructor(workspaceRoot = process.cwd()) {
+    super();
+    this.workspaceRoot = workspaceRoot;
+    this.browser = null;
+    this.page = null;
+    this.cdp = null;
+    this.isScreencasting = false;
+    this.lastFrameData = null;
+    this.viewportWidth = 1280;
+    this.viewportHeight = 800;
+    this._lastDiskSync = 0;
+    this.consoleLogs = [];
+    this.maxLogs = 200;
+    this.latestState = {
+      url: 'about:blank',
+      title: 'Blank Page',
+      scrollY: 0,
+      interactiveElements: [],
+      textSummary: '',
+      screenshotPath: null,
+      error: null
+    };
+    this.isLaunching = false;
+    this.isHeadless = process.env.EDGE_HEADLESS !== 'false';
+  }
+
+  setWorkspace(newWs) {
+    this.workspaceRoot = newWs;
+  }
+
+  async setHeadlessMode(headless = true) {
+    if (this.isHeadless === headless && this.browser && this.browser.connected) {
+      return { headless: this.isHeadless };
+    }
+    this.isHeadless = headless;
+    if (this.browser) {
+      try {
+        await this.browser.close();
+      } catch (e) {}
+      this.browser = null;
+      this.page = null;
+    }
+    await this.ensurePage();
+    return { headless: this.isHeadless };
+  }
+
+  findEdgeExecutable() {
+    for (const p of EDGE_PATHS) {
+      if (fs.existsSync(p)) return p;
+    }
+    return null;
+  }
+
+  async ensureBrowser() {
+    if (this.browser && (this.browser.connected || (typeof this.browser.isConnected === 'function' && this.browser.isConnected()))) {
+      return this.browser;
+    }
+
+    const executablePath = this.findEdgeExecutable();
+    if (!executablePath) {
+      throw new Error('Microsoft Edge or Chrome executable not found. Please install Microsoft Edge on Windows.');
+    }
+
+    this.isLaunching = true;
+    try {
+      const args = [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-gpu',
+        '--disable-features=IsolateOrigins,site-per-process'
+      ];
+
+      if (!this.isHeadless) {
+        // Position visible native Edge window on right side of desktop (side-by-side)
+        args.push('--window-position=960,0');
+        args.push('--window-size=960,1040');
+      } else {
+        args.push('--window-size=1280,800');
+      }
+
+      this.browser = await puppeteer.launch({
+        executablePath,
+        headless: this.isHeadless,
+        args,
+        defaultViewport: this.isHeadless ? { width: 1280, height: 800 } : null
+      });
+
+      this.browser.on('disconnected', () => {
+        this.browser = null;
+        this.page = null;
+        this.emit('browser_closed');
+      });
+
+      return this.browser;
+    } finally {
+      this.isLaunching = false;
+    }
+  }
+
+  async ensurePage() {
+    const browser = await this.ensureBrowser();
+    if (this.page && !this.page.isClosed()) {
+      return this.page;
+    }
+
+    const pages = await browser.pages();
+    this.page = pages.length > 0 ? pages[0] : await browser.newPage();
+    await this.page.setViewport({ width: 1280, height: 800 });
+    
+    // Set realistic Microsoft Edge on Windows User-Agent
+    await this.page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0');
+    
+    // Set realistic browser headers and bypass webdriver detection flags
+    await this.page.setExtraHTTPHeaders({
+      'Accept-Language': 'en-US,en;q=0.9',
+      'sec-ch-ua': '"Microsoft Edge";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+      'sec-ch-ua-mobile': '?0',
+      'sec-ch-ua-platform': '"Windows"'
+    }).catch(() => {});
+
+    await this.page.evaluateOnNewDocument(() => {
+      // Overwrite the 'webdriver' property to prevent bot-detection flags
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+      window.chrome = { runtime: {} };
+    }).catch(() => {});
+
+    // Attach listeners
+    this.page.on('console', msg => {
+      const entry = {
+        level: msg.type().toUpperCase(),
+        message: msg.text(),
+        location: msg.location(),
+        timestamp: new Date().toISOString()
+      };
+      this.consoleLogs.push(entry);
+      if (this.consoleLogs.length > this.maxLogs) {
+        this.consoleLogs.shift();
+      }
+      this.emit('console_log', entry);
+    });
+
+    this.page.on('pageerror', err => {
+      const entry = {
+        level: 'ERROR',
+        message: err.message,
+        stack: err.stack,
+        timestamp: new Date().toISOString()
+      };
+      this.consoleLogs.push(entry);
+      this.emit('page_error', entry);
+    });
+
+    // Auto-handle JavaScript dialogs (alert, confirm, prompt) so page never hangs
+    this.page.on('dialog', async dialog => {
+      const entry = {
+        level: 'INFO',
+        message: `[Auto-handled ${dialog.type()}] ${dialog.message()}`,
+        timestamp: new Date().toISOString()
+      };
+      this.consoleLogs.push(entry);
+      this.emit('console_log', entry);
+      await dialog.accept().catch(() => dialog.dismiss().catch(() => {}));
+    });
+
+    return this.page;
+  }
+
+  async ensureCDP() {
+    const page = await this.ensurePage();
+    if (this.cdp) {
+      try {
+        if (this.cdp.connection && (typeof this.cdp.connection.isConnected === 'function' ? this.cdp.connection.isConnected() : true)) {
+          return this.cdp;
+        }
+      } catch (e) {
+        this.cdp = null;
+      }
+    }
+
+    try {
+      this.cdp = await page.createCDPSession();
+
+      this.cdp.on('Page.screencastFrame', async ({ data, sessionId, metadata }) => {
+        this.lastFrameData = data;
+        this.emit('screencast_frame', { data, metadata, timestamp: Date.now() });
+        try {
+          if (this.cdp) {
+            await this.cdp.send('Page.screencastFrameAck', { sessionId });
+          }
+        } catch (e) {}
+
+        this.throttledSyncScreenshot(data);
+      });
+
+      this.cdp.on('Page.screencastVisibilityChanged', ({ visible }) => {
+        this.emit('screencast_visibility', { visible });
+      });
+
+      if (this.isScreencasting) {
+        await this.cdp.send('Page.startScreencast', {
+          format: 'jpeg',
+          quality: 80,
+          maxWidth: this.viewportWidth,
+          maxHeight: this.viewportHeight,
+          everyNthFrame: 1
+        }).catch(() => {});
+      }
+
+      return this.cdp;
+    } catch (err) {
+      console.warn('Failed to create CDP session:', err.message);
+      this.cdp = null;
+      return null;
+    }
+  }
+
+  async startScreencast({ format = 'jpeg', quality = 80, maxWidth = 1280, maxHeight = 800, everyNthFrame = 1 } = {}) {
+    this.viewportWidth = maxWidth || 1280;
+    this.viewportHeight = maxHeight || 800;
+    const wasAlreadyScreencasting = this.isScreencasting && this.cdp;
+    this.isScreencasting = true;
+    const cdp = await this.ensureCDP();
+    if (cdp && !wasAlreadyScreencasting) {
+      await cdp.send('Page.startScreencast', {
+        format,
+        quality,
+        maxWidth: this.viewportWidth,
+        maxHeight: this.viewportHeight,
+        everyNthFrame
+      }).catch(err => {
+        if (!err.message.includes('already active')) {
+          console.warn('Start screencast error:', err.message);
+        }
+      });
+    }
+    return { success: true, isScreencasting: this.isScreencasting };
+  }
+
+  async stopScreencast() {
+    this.isScreencasting = false;
+    if (this.cdp) {
+      try {
+        await this.cdp.send('Page.stopScreencast');
+      } catch (e) {}
+    }
+    return { success: true, isScreencasting: false };
+  }
+
+  throttledSyncScreenshot(base64Data) {
+    const now = Date.now();
+    if (now - this._lastDiskSync < 1000) return;
+    this._lastDiskSync = now;
+    try {
+      const dir = path.join(this.workspaceRoot, '.harness', 'screenshots');
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const fullPath = path.join(dir, 'latest.png');
+      fs.writeFile(fullPath, Buffer.from(base64Data, 'base64'), () => {});
+    } catch (e) {}
+  }
+
+  resolveTargetUrl(rawUrl) {
+    if (!rawUrl) return 'about:blank';
+    let url = rawUrl.trim();
+
+    // Bare port (e.g. "3000" or ":3000")
+    if (/^:?\d+$/.test(url)) {
+      const port = url.replace(/^:/, '');
+      return `http://localhost:${port}`;
+    }
+
+    // Localhost shorthand without http
+    if (url.startsWith('localhost:')) {
+      return `http://${url}`;
+    }
+
+    // Harness workspace virtual host -> convert to local file URL
+    if (url.startsWith('https://harness.workspace/ws/')) {
+      const subPath = url.replace('https://harness.workspace/ws/', '');
+      const absPath = path.resolve(this.workspaceRoot, subPath);
+      return `file://${absPath.replace(/\\/g, '/')}`;
+    }
+
+    // Standard HTTP / HTTPS / file:
+    if (/^https?:\/\//i.test(url) || /^file:\/\//i.test(url) || url === 'about:blank') {
+      return url;
+    }
+
+    // Relative workspace file path
+    const localFile = path.resolve(this.workspaceRoot, url);
+    if (fs.existsSync(localFile)) {
+      return `file://${localFile.replace(/\\/g, '/')}`;
+    }
+
+    // Fallback: prepend http://
+    return `http://${url}`;
+  }
+
+  async captureState(page) {
+    try {
+      const url = page.url();
+      const title = await page.title().catch(() => '');
+
+      // Evaluate interactive DOM elements and text summary
+      const domData = await page.evaluate(() => {
+        const selector = 'a[href], button, input, textarea, select, details, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="option"], [onclick], [tabindex]:not([tabindex="-1"])';
+        const candidateNodes = Array.from(document.querySelectorAll(selector));
+        
+        let counter = 1;
+        const elements = [];
+
+        for (const node of candidateNodes) {
+          const tag = node.tagName.toLowerCase();
+          const role = (node.getAttribute('role') || '').toLowerCase();
+
+          // Check visibility
+          const rect = node.getBoundingClientRect();
+          const style = window.getComputedStyle(node);
+          const isVisible = style.display !== 'none' && 
+                            style.visibility !== 'hidden' && 
+                            style.opacity !== '0' &&
+                            rect.width > 0 && 
+                            rect.height > 0;
+
+          if (!isVisible) continue;
+
+          const inViewport = (
+            rect.top < (window.innerHeight || document.documentElement.clientHeight) &&
+            rect.bottom > 0 &&
+            rect.left < (window.innerWidth || document.documentElement.clientWidth) &&
+            rect.right > 0
+          );
+
+          const elementId = counter++;
+          node.setAttribute('data-harness-id', String(elementId));
+
+          const text = (node.innerText || node.textContent || node.value || '').trim().replace(/\s+/g, ' ');
+          elements.push({
+            id: elementId,
+            tag,
+            type: node.getAttribute('type') || null,
+            name: node.getAttribute('name') || null,
+            placeholder: node.getAttribute('placeholder') || null,
+            ariaLabel: node.getAttribute('aria-label') || null,
+            role: role || null,
+            text: text.substring(0, 80),
+            href: node.getAttribute('href') || null,
+            disabled: node.hasAttribute('disabled') || node.disabled === true,
+            inViewport,
+            x: Math.round(rect.left + rect.width / 2),
+            y: Math.round(rect.top + rect.height / 2),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height)
+          });
+
+          if (elements.length >= 150) break; // Token safe limit
+        }
+
+        const bodyText = (document.body ? document.body.innerText : '') || '';
+        const textSummary = bodyText.replace(/\s+/g, ' ').trim().substring(0, 5000);
+
+        return {
+          scrollY: window.scrollY || window.pageYOffset || 0,
+          interactiveElements: elements,
+          textSummary
+        };
+      }).catch(e => ({ scrollY: 0, interactiveElements: [], textSummary: `DOM extraction note: ${e.message}` }));
+
+      // Capture screenshot to .harness/screenshots/latest.png
+      let screenshotPath = null;
+      try {
+        const dir = path.join(this.workspaceRoot, '.harness', 'screenshots');
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        screenshotPath = path.join(dir, 'latest.png');
+        await page.screenshot({ path: screenshotPath, type: 'png' });
+      } catch (e) {
+        // Screenshot capture error
+      }
+
+      this.latestState = {
+        url,
+        title,
+        scrollY: domData.scrollY,
+        interactiveElements: domData.interactiveElements,
+        textSummary: domData.textSummary,
+        screenshotPath,
+        error: null
+      };
+
+      this.emit('state_changed', this.latestState);
+      return this.latestState;
+    } catch (err) {
+      this.latestState.error = err.message;
+      return this.latestState;
+    }
+  }
+
+  formatBrowserState(state) {
+    const lines = [];
+    lines.push(`URL: ${state.url}`);
+    lines.push(`Title: ${state.title || '(No title)'}`);
+    lines.push(`Scroll Y: ${state.scrollY}px`);
+    if (state.error) {
+      lines.push(`Warning/Error: ${state.error}`);
+    }
+    lines.push('');
+
+    lines.push('=== Interactive Elements ===');
+    if (!state.interactiveElements || state.interactiveElements.length === 0) {
+      lines.push('(No interactive elements detected on this page)');
+    } else {
+      for (const el of state.interactiveElements) {
+        const parts = [`[${el.id}] <${el.tag}`];
+        if (el.type) parts.push(`type="${el.type}"`);
+        if (el.name) parts.push(`name="${el.name}"`);
+        if (el.placeholder) parts.push(`placeholder="${el.placeholder}"`);
+        if (el.ariaLabel) parts.push(`aria-label="${el.ariaLabel}"`);
+        if (el.role) parts.push(`role="${el.role}"`);
+        if (el.disabled) parts.push(`disabled`);
+        parts.push('>');
+        if (el.text) parts.push(` "${el.text}"`);
+        if (el.href) parts.push(` -> ${el.href}`);
+        if (!el.inViewport) parts.push(` [out-of-viewport]`);
+        lines.push(parts.join(''));
+      }
+    }
+
+    lines.push('');
+    lines.push('=== Page Text Summary ===');
+    lines.push(state.textSummary || '(Empty page content)');
+
+    return lines.join('\n');
+  }
+
+  // --- 15 Browser Tool Implementations ---
+
+  // 1. browser_navigate
+  async navigate(rawUrl) {
+    const page = await this.ensurePage();
+    const targetUrl = this.resolveTargetUrl(rawUrl);
+    let navError = null;
+
+    try {
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      // Allow dynamic frameworks and SPAs to settle
+      await Promise.race([
+        page.waitForNetworkIdle({ idleTime: 500, timeout: 2500 }).catch(() => {}),
+        new Promise(r => setTimeout(r, 1200))
+      ]);
+    } catch (err) {
+      navError = err.message;
+      console.warn(`Navigation to ${targetUrl} warn: ${err.message}`);
+    }
+
+    const state = await this.captureState(page);
+    if (navError) {
+      state.error = navError;
+    }
+
+    return {
+      success: !navError || (state.url && state.url !== 'about:blank'),
+      url: state.url,
+      title: state.title,
+      error: navError || undefined,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 2. browser_click
+  async click({ id, selector }) {
+    if (id === undefined && !selector) {
+      throw new Error('Must provide either "id" (numeric element ID) or "selector" (CSS selector).');
+    }
+
+    const page = await this.ensurePage();
+    const targetSelector = id !== undefined ? `[data-harness-id="${id}"]` : selector;
+
+    let el = await page.$(targetSelector);
+    if (!el && id !== undefined && this.latestState && this.latestState.interactiveElements) {
+      const match = this.latestState.interactiveElements.find(e => e.id === Number(id));
+      if (match && match.x !== undefined && match.y !== undefined) {
+        return await this.clickCoords({ x: match.x, y: match.y });
+      }
+    }
+    if (!el) {
+      throw new Error(`Element not found with identifier: ${targetSelector}. Run browser_get_dom to inspect available elements.`);
+    }
+
+    await el.scrollIntoView().catch(() => {});
+    await el.click();
+    
+    // Allow either navigation to finish or dynamic scripts to settle
+    await Promise.race([
+      page.waitForNavigation({ timeout: 4000, waitUntil: 'domcontentloaded' }).catch(() => {}),
+      new Promise(r => setTimeout(r, 800))
+    ]);
+
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      clicked: targetSelector,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 3. browser_type
+  async type({ text, id, selector, clear_first = true, press_enter = false }) {
+    if (text === undefined) {
+      throw new Error('Argument "text" is required for browser_type.');
+    }
+    if (id === undefined && !selector) {
+      throw new Error('Must provide either "id" or "selector" to type into.');
+    }
+
+    const page = await this.ensurePage();
+    const targetSelector = id !== undefined ? `[data-harness-id="${id}"]` : selector;
+
+    let el = await page.$(targetSelector);
+    if (!el && id !== undefined && this.latestState && this.latestState.interactiveElements) {
+      const match = this.latestState.interactiveElements.find(e => e.id === Number(id));
+      if (match && match.x !== undefined && match.y !== undefined) {
+        await page.mouse.click(match.x, match.y);
+        return await this.typeText({ text, pressEnter: press_enter });
+      }
+    }
+    if (!el) {
+      throw new Error(`Element not found with identifier: ${targetSelector}`);
+    }
+
+    await el.scrollIntoView().catch(() => {});
+    await el.focus();
+
+    if (clear_first) {
+      await page.evaluate((sel) => {
+        const input = document.querySelector(sel);
+        if (input) input.value = '';
+      }, targetSelector);
+    }
+
+    await page.keyboard.type(String(text));
+
+    if (press_enter) {
+      await page.keyboard.press('Enter');
+      await Promise.race([
+        page.waitForNavigation({ timeout: 5000, waitUntil: 'domcontentloaded' }).catch(() => {}),
+        new Promise(r => setTimeout(r, 1000))
+      ]);
+    } else {
+      await new Promise(r => setTimeout(r, 300));
+    }
+
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      typed: text,
+      pressedEnter: !!press_enter,
+      target: targetSelector,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 3.1 browser_press_key
+  async pressKey({ key = 'Enter' }) {
+    const page = await this.ensurePage();
+    await page.keyboard.press(key);
+    await new Promise(r => setTimeout(r, 500));
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      key,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 4. browser_scroll
+  async scroll({ direction = 'down', amount = 400 }) {
+    const page = await this.ensurePage();
+    const dist = Number(amount) || 400;
+
+    await page.evaluate((dir, d) => {
+      if (dir === 'down') window.scrollBy(0, d);
+      else if (dir === 'up') window.scrollBy(0, -d);
+      else if (dir === 'right') window.scrollBy(d, 0);
+      else if (dir === 'left') window.scrollBy(-d, 0);
+    }, direction.toLowerCase(), dist);
+
+    await new Promise(r => setTimeout(r, 300));
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      direction,
+      amount: dist,
+      scrollY: state.scrollY,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // Low-latency unified mouse event dispatcher (CDP + fallback)
+  async dispatchMouseEvent({ type = 'click', x = 0, y = 0, button = 'left', clickCount = 1, deltaX = 0, deltaY = 0, modifiers = 0 }) {
+    const page = await this.ensurePage();
+    const clampedX = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(x) || 0)));
+    const clampedY = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(y) || 0)));
+
+    const cdp = await this.ensureCDP();
+    const cdpButton = button === 'right' ? 'right' : (button === 'middle' ? 'middle' : 'left');
+
+    if (cdp) {
+      try {
+        if (type === 'click') {
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mousePressed',
+            x: clampedX,
+            y: clampedY,
+            button: cdpButton,
+            clickCount: Number(clickCount) || 1,
+            modifiers
+          });
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mouseReleased',
+            x: clampedX,
+            y: clampedY,
+            button: cdpButton,
+            clickCount: Number(clickCount) || 1,
+            modifiers
+          });
+        } else if (type === 'mousedown' || type === 'mousePressed') {
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mousePressed',
+            x: clampedX,
+            y: clampedY,
+            button: cdpButton,
+            clickCount: Number(clickCount) || 1,
+            modifiers
+          });
+        } else if (type === 'mouseup' || type === 'mouseReleased') {
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mouseReleased',
+            x: clampedX,
+            y: clampedY,
+            button: cdpButton,
+            clickCount: Number(clickCount) || 1,
+            modifiers
+          });
+        } else if (type === 'mousemove' || type === 'mouseMoved') {
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            x: clampedX,
+            y: clampedY,
+            button: button === 'none' ? 'none' : cdpButton,
+            modifiers
+          });
+        } else if (type === 'wheel') {
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mouseWheel',
+            x: clampedX,
+            y: clampedY,
+            deltaX: Number(deltaX) || 0,
+            deltaY: Number(deltaY) || 0,
+            modifiers
+          });
+        }
+        return { success: true, x: clampedX, y: clampedY, type, button: cdpButton };
+      } catch (e) {
+        console.warn('CDP dispatchMouseEvent error, falling back:', e.message);
+      }
+    }
+
+    // Fallback using Puppeteer page.mouse
+    if (type === 'click') {
+      await page.mouse.click(clampedX, clampedY, { button: cdpButton, clickCount: Number(clickCount) || 1 });
+    } else if (type === 'mousedown' || type === 'mousePressed') {
+      await page.mouse.down({ button: cdpButton, clickCount: Number(clickCount) || 1 });
+    } else if (type === 'mouseup' || type === 'mouseReleased') {
+      await page.mouse.up({ button: cdpButton, clickCount: Number(clickCount) || 1 });
+    } else if (type === 'mousemove' || type === 'mouseMoved') {
+      await page.mouse.move(clampedX, clampedY);
+    } else if (type === 'wheel') {
+      await page.mouse.wheel({ deltaX: Number(deltaX) || 0, deltaY: Number(deltaY) || 0 });
+    }
+
+    return { success: true, x: clampedX, y: clampedY, type, button: cdpButton };
+  }
+
+  // Low-latency unified keyboard event dispatcher (CDP + fallback)
+  async dispatchKeyEvent({ type = 'keydown', key, code, text, keyCode, ctrlKey = false, shiftKey = false, altKey = false, metaKey = false }) {
+    const page = await this.ensurePage();
+    const cdp = await this.ensureCDP();
+
+    if (ctrlKey || metaKey) {
+      const lower = (key || '').toLowerCase();
+      if (lower === 'a') {
+        await page.keyboard.down('Control');
+        await page.keyboard.press('a');
+        await page.keyboard.up('Control');
+        return { success: true, shortcut: 'Ctrl+A' };
+      } else if (lower === 'c') {
+        await page.keyboard.down('Control');
+        await page.keyboard.press('c');
+        await page.keyboard.up('Control');
+        return { success: true, shortcut: 'Ctrl+C' };
+      } else if (lower === 'x') {
+        await page.keyboard.down('Control');
+        await page.keyboard.press('x');
+        await page.keyboard.up('Control');
+        return { success: true, shortcut: 'Ctrl+X' };
+      } else if (lower === 'v') {
+        if (text) {
+          await this.pasteText({ text });
+          return { success: true, shortcut: 'Ctrl+V', pasted: text };
+        } else {
+          await page.keyboard.down('Control');
+          await page.keyboard.press('v');
+          await page.keyboard.up('Control');
+          return { success: true, shortcut: 'Ctrl+V' };
+        }
+      } else if (lower === 'z') {
+        await page.keyboard.down('Control');
+        await page.keyboard.press('z');
+        await page.keyboard.up('Control');
+        return { success: true, shortcut: 'Ctrl+Z' };
+      } else if (lower === 'y') {
+        await page.keyboard.down('Control');
+        await page.keyboard.press('y');
+        await page.keyboard.up('Control');
+        return { success: true, shortcut: 'Ctrl+Y' };
+      }
+    }
+
+    const specialKeys = [
+      'Backspace', 'Delete', 'Enter', 'Tab', 'Escape',
+      'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+      'Home', 'End', 'PageUp', 'PageDown'
+    ];
+
+    if (specialKeys.includes(key)) {
+      await page.keyboard.press(key);
+      return { success: true, key };
+    }
+
+    if (text || (key && key.length === 1)) {
+      const chars = text || key;
+      if (cdp) {
+        try {
+          await cdp.send('Input.insertText', { text: chars });
+          return { success: true, typed: chars };
+        } catch (e) {}
+      }
+      await page.keyboard.type(chars);
+      return { success: true, typed: chars };
+    }
+
+    if (key) {
+      await page.keyboard.press(key).catch(() => {});
+      return { success: true, key };
+    }
+
+    return { success: true };
+  }
+
+  // Direct clipboard paste into focused element
+  async pasteText({ text }) {
+    if (text === undefined || text === null) return { success: false, error: 'No text provided' };
+    const page = await this.ensurePage();
+    const cdp = await this.ensureCDP();
+    if (cdp) {
+      try {
+        await cdp.send('Input.insertText', { text: String(text) });
+        return { success: true, length: text.length };
+      } catch (e) {}
+    }
+    await page.keyboard.type(String(text));
+    return { success: true, length: text.length };
+  }
+
+  // Get text currently selected inside the page (if any)
+  async getSelection() {
+    const page = await this.ensurePage();
+    try {
+      const text = await page.evaluate(() => {
+        const sel = window.getSelection();
+        return (sel && sel.toString && sel.toString()) ? sel.toString() : '';
+      });
+      return { success: true, text: String(text || '').trim() };
+    } catch (e) {
+      return { success: false, error: e.message, text: '' };
+    }
+  }
+
+  // 4.1. browser_click_coords (Click exact viewport coordinates)
+  async clickCoords({ x, y, button = 'left', clickCount = 1 }) {
+    const page = await this.ensurePage();
+    const clampedX = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(x) || 0)));
+    const clampedY = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(y) || 0)));
+
+    await this.dispatchMouseEvent({
+      type: 'click',
+      x: clampedX,
+      y: clampedY,
+      button,
+      clickCount
+    });
+
+    if (!this.isScreencasting) {
+      await Promise.race([
+        page.waitForNavigation({ timeout: 2000, waitUntil: 'domcontentloaded' }).catch(() => {}),
+        new Promise(r => setTimeout(r, 400))
+      ]);
+    }
+
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      x: clampedX,
+      y: clampedY,
+      button,
+      clickCount,
+      url: state.url,
+      title: state.title,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 4.2. browser_type_text (Direct typing into focused element)
+  async typeText({ text, pressEnter = false }) {
+    if (text === undefined) throw new Error('Text is required for typeText');
+    const page = await this.ensurePage();
+    
+    await this.dispatchKeyEvent({ text: String(text) });
+
+    if (pressEnter) {
+      await this.dispatchKeyEvent({ key: 'Enter' });
+      if (!this.isScreencasting) {
+        await Promise.race([
+          page.waitForNavigation({ timeout: 3000, waitUntil: 'domcontentloaded' }).catch(() => {}),
+          new Promise(r => setTimeout(r, 400))
+        ]);
+      }
+    } else if (!this.isScreencasting) {
+      await new Promise(r => setTimeout(r, 150));
+    }
+
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      typed: text,
+      pressedEnter: !!pressEnter,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 4.3. browser_select_option (Select dropdown option)
+  async selectOption({ id, selector, value }) {
+    if (id === undefined && !selector) {
+      throw new Error('Must provide either "id" or "selector" to select option.');
+    }
+    const page = await this.ensurePage();
+    const targetSelector = id !== undefined ? `[data-harness-id="${id}"]` : selector;
+    const el = await page.$(targetSelector);
+    if (!el) {
+      throw new Error(`Select element not found with selector: ${targetSelector}`);
+    }
+    await el.select(value);
+    await new Promise(r => setTimeout(r, 400));
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      selected: value,
+      target: targetSelector,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 4.4. browser_key_combination (Keyboard shortcut execution e.g. Control+A, Control+V)
+  async keyCombination({ keys }) {
+    if (!keys) throw new Error('Argument "keys" is required for keyCombination');
+    const page = await this.ensurePage();
+    const parts = Array.isArray(keys) ? keys : String(keys).split('+').map(k => k.trim());
+
+    for (let i = 0; i < parts.length - 1; i++) {
+      await page.keyboard.down(parts[i]);
+    }
+    if (parts.length > 0) {
+      await page.keyboard.press(parts[parts.length - 1]);
+    }
+    for (let i = parts.length - 2; i >= 0; i--) {
+      await page.keyboard.up(parts[i]);
+    }
+
+    await new Promise(r => setTimeout(r, 300));
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      keys: parts.join('+'),
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 5. browser_get_dom
+  async getDom() {
+    const page = await this.ensurePage();
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      url: state.url,
+      title: state.title,
+      summary: this.formatBrowserState(state),
+      interactiveElements: state.interactiveElements
+    };
+  }
+
+  // 5.1. browser_get_text (Structured readable text & Markdown extraction)
+  async getText({ selector, include_links = true, max_length = 8000 } = {}) {
+    const page = await this.ensurePage();
+    const result = await page.evaluate(({ sel, links, maxLen }) => {
+      let root = null;
+      if (sel) {
+        root = document.querySelector(sel);
+      }
+      if (!root) {
+        root = document.querySelector('main, article, [role="main"], #content, .content, .post, .article, body') || document.body;
+      }
+      if (!root) return { text: '', title: document.title, url: window.location.href, targetSelector: sel || 'body' };
+
+      function nodeToMarkdown(node) {
+        if (!node) return '';
+        if (node.nodeType === Node.TEXT_NODE) {
+          return node.textContent.replace(/\s+/g, ' ');
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+
+        const tag = node.tagName.toLowerCase();
+        if (['script', 'style', 'noscript', 'svg', 'iframe', 'canvas'].includes(tag)) return '';
+
+        const style = window.getComputedStyle(node);
+        if (style.display === 'none' || style.visibility === 'hidden') return '';
+
+        // Table formatting into Markdown
+        if (tag === 'table') {
+          const rows = Array.from(node.querySelectorAll('tr'));
+          if (rows.length === 0) return '';
+          const mdRows = [];
+          for (let i = 0; i < rows.length; i++) {
+            const cells = Array.from(rows[i].querySelectorAll('th, td')).map(c => c.innerText.trim().replace(/\|/g, '\\|').replace(/\s+/g, ' '));
+            if (cells.length > 0) {
+              mdRows.push(`| ${cells.join(' | ')} |`);
+              if (i === 0) {
+                mdRows.push(`| ${cells.map(() => '---').join(' | ')} |`);
+              }
+            }
+          }
+          return '\n\n' + mdRows.join('\n') + '\n\n';
+        }
+
+        // Headings
+        if (/^h[1-6]$/.test(tag)) {
+          const level = tag[1];
+          const hashes = '#'.repeat(Number(level));
+          return `\n\n${hashes} ${node.innerText.trim()}\n\n`;
+        }
+
+        // Lists
+        if (tag === 'li') {
+          return `\n- ${Array.from(node.childNodes).map(nodeToMarkdown).join('').trim()}`;
+        }
+
+        // Paragraphs & Blockquotes
+        if (tag === 'p') {
+          return `\n\n${Array.from(node.childNodes).map(nodeToMarkdown).join('').trim()}\n\n`;
+        }
+        if (tag === 'blockquote') {
+          return `\n\n> ${node.innerText.trim().replace(/\n/g, '\n> ')}\n\n`;
+        }
+
+        // Links
+        if (tag === 'a' && links) {
+          const text = node.innerText.trim();
+          const href = node.getAttribute('href');
+          if (text && href && !href.startsWith('javascript:')) {
+            return `[${text}](${href})`;
+          }
+        }
+
+        return Array.from(node.childNodes).map(nodeToMarkdown).join('');
+      }
+
+      let md = nodeToMarkdown(root);
+      md = md.replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+      if (md.length > maxLen) {
+        md = md.substring(0, maxLen) + '\n\n... (content truncated, refine with a more specific selector)';
+      }
+
+      return {
+        text: md,
+        title: document.title || '',
+        url: window.location.href,
+        targetSelector: sel || (root.tagName ? root.tagName.toLowerCase() : 'body')
+      };
+    }, { sel: selector, links: include_links !== false, maxLen: max_length || 8000 });
+
+    return {
+      success: true,
+      url: result.url,
+      title: result.title,
+      targetSelector: result.targetSelector,
+      length: result.text.length,
+      text: result.text
+    };
+  }
+
+  // 6. browser_screenshot
+  async screenshot() {
+    const page = await this.ensurePage();
+    const dir = path.join(this.workspaceRoot, '.harness', 'screenshots');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+    const timestamp = Date.now();
+    const filename = `screenshot_${timestamp}.png`;
+    const fullPath = path.join(dir, filename);
+
+    await page.screenshot({ path: fullPath, type: 'png' });
+    const buffer = fs.readFileSync(fullPath);
+    const base64 = buffer.toString('base64');
+
+    // Also update latest.png
+    fs.copyFileSync(fullPath, path.join(dir, 'latest.png'));
+
+    return {
+      success: true,
+      path: fullPath,
+      relativePath: `.harness/screenshots/${filename}`,
+      previewUrl: `/api/browser/preview`,
+      base64Length: base64.length,
+      imageRef: `data:image/png;base64,${base64.substring(0, 100)}...`
+    };
+  }
+
+  // 7. browser_eval
+  async evalCode({ code }) {
+    if (!code) throw new Error('Argument "code" is required for browser_eval.');
+    const page = await this.ensurePage();
+
+    try {
+      const result = await page.evaluate(async (script) => {
+        const fn = new Function(`return (async () => { ${script} })()`);
+        return await fn();
+      }, code);
+
+      return {
+        success: true,
+        result: typeof result === 'object' ? JSON.stringify(result, null, 2) : String(result)
+      };
+    } catch (err) {
+      return {
+        success: false,
+        error: `JavaScript Execution Error: ${err.message}`
+      };
+    }
+  }
+
+  // 8. browser_get_logs
+  async getLogs({ level, source, clear = false } = {}) {
+    let logs = [...this.consoleLogs];
+    if (level) {
+      const lvl = level.toUpperCase();
+      logs = logs.filter(l => l.level === lvl);
+    }
+    if (source) {
+      logs = logs.filter(l => (l.location?.url || '').includes(source));
+    }
+    if (clear) {
+      this.consoleLogs = [];
+    }
+
+    return {
+      success: true,
+      count: logs.length,
+      logs
+    };
+  }
+
+  // 9. browser_wait_for
+  async waitFor({ condition = 'selector', value, timeout_ms = 5000 }) {
+    if (!value) throw new Error('Argument "value" is required for browser_wait_for.');
+    const page = await this.ensurePage();
+    const timeout = Math.min(Math.max(Number(timeout_ms) || 5000, 100), 30000);
+
+    const start = Date.now();
+    let met = false;
+
+    while (Date.now() - start < timeout) {
+      if (condition === 'selector') {
+        const el = await page.$(value);
+        if (el) { met = true; break; }
+      } else if (condition === 'text') {
+        const hasText = await page.evaluate((t) => document.body && document.body.innerText.includes(t), value);
+        if (hasText) { met = true; break; }
+      } else if (condition === 'url_contains') {
+        if (page.url().includes(value)) { met = true; break; }
+      }
+      await new Promise(r => setTimeout(r, 200));
+    }
+
+    if (!met) {
+      return {
+        success: false,
+        condition,
+        value,
+        message: `Timed out waiting for condition "${condition}" matching "${value}" after ${timeout}ms.`
+      };
+    }
+
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      condition,
+      value,
+      elapsedMs: Date.now() - start,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 10. browser_back
+  async back() {
+    const page = await this.ensurePage();
+    await page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    await new Promise(r => setTimeout(r, 400));
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      url: state.url,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 11. browser_forward
+  async forward() {
+    const page = await this.ensurePage();
+    await page.goForward({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    await new Promise(r => setTimeout(r, 400));
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      url: state.url,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // 12. browser_refresh
+  async refresh() {
+    const page = await this.ensurePage();
+    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+    await new Promise(r => setTimeout(r, 400));
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      url: state.url,
+      summary: this.formatBrowserState(state)
+    };
+  }
+
+  // Fast URL reader
+  async getUrl() {
+    const page = await this.ensurePage();
+    return {
+      success: true,
+      url: page.url(),
+      title: await page.title().catch(() => '')
+    };
+  }
+
+  async close() {
+    if (this.cdp) {
+      try { await this.cdp.detach(); } catch (e) {}
+      this.cdp = null;
+    }
+    this.isScreencasting = false;
+    this.lastFrameData = null;
+    if (this.browser) {
+      await this.browser.close().catch(() => {});
+      this.browser = null;
+      this.page = null;
+    }
+  }
+}
+
+export const browserController = new BrowserController();

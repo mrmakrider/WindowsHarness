@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Runtime data / secrets
+.harness-data/
+.harness/
+
+# Build output
+bin/
+obj/
+dist/
+out/
+build/
+coverage/
+
+# Upstream clone (managed separately)
+temp_repo/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*

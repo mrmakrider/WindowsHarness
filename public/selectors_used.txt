@@ -1,0 +1,47 @@
+﻿#btnEmptyStateNewChat
+#historyWorkspaceFilters .cat-pill
+#skillsCategoryTabs .cat-pill
+#welcomeSwitchBtn
+.app-main
+.btn-delete-sess
+.btn-export-sess
+.btn-history-action.danger
+.btn-history-action.export
+.btn-history-action.resume
+.btn-open-sess
+.btn-opt
+.bubble-text
+.chat-image-preview-wrapper
+.chip-btn
+.cmd-palette-item.active
+.drawer-tab
+.drawer-tab-content
+.empty-hint
+.explorer-folder-item
+.import-source-tabs .cat-pill
+.nav-tab
+.nav-tab.active
+.nav-tab[data-tab="chat"]
+.nav-tab[data-tab="history"]
+.nav-tab[data-tab="skills"]
+.nav-tab[data-tab="upstream"]
+.status-indicator
+.status-text
+.sync-dot
+.tab-panel
+.thinking-content
+.thinking-header
+.thinking-timer
+.toggle-text
+.tool-body
+.tool-name-badge
+.tool-output-block
+.tool-status
+.ws-subtab
+.wstab-content
+code
+span
+svg
+table
+th, td
+tr

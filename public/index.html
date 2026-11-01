@@ -1,0 +1,1262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Windows Harness — AI Coding Agent</title>
+  <meta name="description" content="Autonomous AI Coding Agent for Microsoft Windows. Native PowerShell, Git, browser automation, and multi-provider LLM support.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="alternate icon" href="favicon.ico">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="dark-theme">
+
+  <div id="app" class="app-layout">
+
+    <!-- ══════════════ TOP TITLE BAR ══════════════ -->
+    <header class="app-header">
+
+      <div class="header-left">
+        <div class="app-brand" title="Windows Harness — Autonomous AI Coding Agent">
+          <div class="brand-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">Windows Harness</span>
+            <span class="brand-badge">Native Windows</span>
+          </div>
+        </div>
+
+        <div class="workspace-pill" id="workspaceBtn" title="Click to open or switch Project / Workspace">
+          <svg class="pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+          </svg>
+          <span class="workspace-path" id="currentWorkspaceText">D:\Windows Harness</span>
+          <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </div>
+
+        <div class="git-pill hidden" id="gitWorkspacePill" title="Workspace Git Repository">
+          <svg class="pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="6" y1="3" x2="6" y2="15"/>
+            <circle cx="18" cy="6" r="3"/>
+            <circle cx="6" cy="18" r="3"/>
+            <path d="M18 9a9 9 0 0 1-9 9"/>
+          </svg>
+          <span id="gitBranchName" class="git-branch-text">main</span>
+          <div class="git-quick-actions">
+            <button class="icon-btn-micro" id="gitPullHeaderBtn" title="Git Pull">⬇</button>
+            <button class="icon-btn-micro" id="gitPushHeaderBtn" title="Git Push">⬆</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-right">
+
+        <div class="header-status-group">
+
+          <div class="upstream-pill" id="upstreamBtn" title="Sync with Sanuu7/AndroidHarness">
+            <span class="sync-dot"></span>
+            <span id="upstreamStatusText">Repo: Up to date</span>
+            <button class="icon-btn-tiny" id="quickSyncBtn" title="Sync from Upstream">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="23 4 23 10 17 10"/>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="mode-pill" id="agentModeBtn" title="Click to toggle Act / Plan mode">
+            <span class="pill-tag" id="agentModeText">ACT</span>
+          </div>
+
+          <div class="permission-pill" id="permissionModeBtn" title="Click to change permission level">
+            <span id="permissionModeText">Full Auto</span>
+          </div>
+
+          <div class="model-pill" id="modelPickerBtn" title="Switch AI model">
+            <svg class="pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <span id="currentModelText">kilo-auto/free</span>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button class="header-action-btn cmd-palette-trigger" id="openCmdPaletteBtn" title="Open Command Palette (Ctrl+K)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+              <circle cx="11" cy="11" r="8"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <span>Commands</span>
+            <kbd class="kbd-shortcut">Ctrl+K</kbd>
+          </button>
+
+          <button class="icon-btn" id="toggleSoundBtn" title="Toggle Audio Feedback (Sound FX)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" id="soundIcon">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            </svg>
+          </button>
+
+          <button class="header-action-btn" id="toggleSplitViewBtn" title="Toggle Side-by-Side Agent & Browser View (Ctrl+B)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <line x1="12" y1="3" x2="12" y2="21"/>
+            </svg>
+            <span id="splitViewBtnText">Side-by-Side</span>
+          </button>
+
+          <button class="icon-btn" id="openSettingsBtn" title="Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ══════════════ MAIN APPLICATION SHELL ══════════════ -->
+    <div class="app-body">
+
+      <!-- Left Sidebar Navigation -->
+      <aside class="app-sidebar">
+        <div class="sidebar-top-actions">
+          <button class="btn-new-chat" id="newChatBtn" title="Start new conversation (Ctrl+N)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            <span>New Chat</span>
+          </button>
+          <button class="btn-sessions-list" id="sessionsHistoryBtn" title="View Saved Sessions & Chat History">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"/>
+              <polyline points="12 6 12 12 16 14"/>
+            </svg>
+            <span>Sessions</span>
+          </button>
+        </div>
+
+        <div class="sidebar-scroll">
+          <nav class="nav-tabs">
+
+            <div class="nav-section-label">Agent</div>
+            <button class="nav-tab active" data-tab="chat">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+              </svg>
+              <span>Agent Chat</span>
+            </button>
+
+            <button class="nav-tab" data-tab="history">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"/>
+                <polyline points="12 6 12 12 16 14"/>
+              </svg>
+              <span>Chat History</span>
+              <span class="tab-badge" id="historySessionsCountBadge">0</span>
+            </button>
+
+            <button class="nav-tab" data-tab="skills">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+              </svg>
+              <span>Skills & Tools</span>
+              <span class="tab-badge" id="skillsCountBadge">0</span>
+            </button>
+
+            <div class="nav-section-label">Workbench</div>
+            <button class="nav-tab" data-tab="files">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <polyline points="14 2 14 8 20 8"/>
+              </svg>
+              <span>Files & Editor</span>
+            </button>
+
+            <button class="nav-tab" data-tab="terminal">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="4 17 10 11 4 5"/>
+                <line x1="12" y1="19" x2="20" y2="19"/>
+              </svg>
+              <span>PowerShell</span>
+            </button>
+
+            <button class="nav-tab" data-tab="diffs">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="18" cy="18" r="3"/>
+                <circle cx="6" cy="6" r="3"/>
+                <path d="M13 6h3a2 2 0 0 1 2 2v7"/>
+                <line x1="6" y1="9" x2="6" y2="21"/>
+              </svg>
+              <span>Changes & Diffs</span>
+            </button>
+
+            <button class="nav-tab" data-tab="preview">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="2" y1="12" x2="22" y2="12"/>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+              </svg>
+              <span>Web Preview</span>
+            </button>
+
+            <div class="nav-section-label">System</div>
+            <button class="nav-tab" data-tab="upstream">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
+              </svg>
+              <span>Repo Sync</span>
+              <span class="tab-badge hidden" id="updateBadge">NEW</span>
+            </button>
+
+            <button class="nav-tab" data-tab="doctor">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+              </svg>
+              <span>Diagnostics</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="connection-status">
+            <span class="status-indicator online"></span>
+            <span class="status-text">Engine Online</span>
+          </div>
+          <button class="btn-clear-chat" id="clearChatBtn" title="Clear conversation history">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="3 6 5 6 21 6"/>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+            </svg>
+            <span>Clear History</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Panels Area -->
+      <main class="app-main">
+
+        <!-- ═══════ 1. CHAT ═══════ -->
+        <section class="tab-panel active" id="panel-chat">
+          <div class="chat-container">
+            <div class="chat-messages" id="chatMessages">
+              <div class="welcome-card">
+                <div class="welcome-hero">
+                  <div class="welcome-icon">⚡</div>
+                  <div class="welcome-hero-text">
+                    <span class="welcome-eyebrow">Autonomous AI Coding Agent · Microsoft Windows</span>
+                    <h2>Windows Harness Ready</h2>
+                    <p>Port of <strong>Sanuu7/AndroidHarness</strong> — plan, build, test, and ship code natively with PowerShell, Git, and a live browser.</p>
+                  </div>
+                </div>
+                <div class="active-folder-badge">
+                  <span class="folder-pin">📍 Working Folder:</span>
+                  <span class="folder-path-display font-mono" id="welcomeFolderText">D:\Windows Harness</span>
+                  <button class="btn-text-action" id="welcomeSwitchBtn">Change Folder</button>
+                </div>
+                <div class="quick-chips">
+                  <button class="chip-btn" data-prompt="/init">📝 /init AGENTS.md</button>
+                  <button class="chip-btn" data-prompt="/doctor">🔍 Diagnostics</button>
+                  <button class="chip-btn" data-prompt="/compact">⚡ Compact Context</button>
+                  <button class="chip-btn" data-prompt="List all files in the workspace and explain the project structure.">📂 Explore Workspace</button>
+                  <button class="chip-btn" data-prompt="Create an interactive HTML5 dashboard concept with preview.">🎨 Build Concept Artifact</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="action-alert-box hidden" id="actionAlertBox"></div>
+
+            <div class="composer-container">
+              <div class="autocomplete-popover hidden" id="autocompletePopover">
+                <div class="autocomplete-header">
+                  <span id="autocompleteTitle">Suggestions</span>
+                  <span class="autocomplete-kbd">Tab / Enter to select, Esc to dismiss</span>
+                </div>
+                <div class="autocomplete-list" id="autocompleteList"></div>
+              </div>
+
+              <div class="composer-folder-bar">
+                <div class="composer-folder-meta">
+                  <span class="composer-folder-label">📍 Workspace:</span>
+                  <span class="composer-folder-path font-mono" id="composerFolderText">D:\Windows Harness</span>
+                  <button class="btn-text-action" id="composerSwitchBtn">Change Project</button>
+                </div>
+                <div class="composer-controls-right">
+                  <button class="mode-pill-btn" id="composerModeToggleBtn" title="Toggle between Act Mode (execute tools) and Plan Mode (read-only plan)">
+                    <span class="mode-dot"></span>
+                    <span id="composerModeLabel">ACT MODE</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="composer-wrapper">
+                <textarea id="composerInput" rows="1" placeholder="Type a message, / for slash commands, @ to reference workspace files... (Ctrl+Enter to send)"></textarea>
+                <div class="composer-actions">
+                  <button class="btn-stop hidden" id="stopAgentBtn" title="Stop agent execution">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                      <rect x="6" y="6" width="12" height="12" rx="2"/>
+                    </svg>
+                    <span>Stop</span>
+                  </button>
+                  <button class="btn-send" id="sendBtn" title="Send message (Ctrl+Enter)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <line x1="22" y1="2" x2="11" y2="13"/>
+                      <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="composer-footer">
+                <div class="composer-quick-actions">
+                  <button class="btn-quick-tool" id="undoLastTurnBtn" title="Undo the agent's last file changes (Rollback checkpoint)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M3 7v6h6"/>
+                      <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
+                    </svg>
+                    <span>Undo Turn</span>
+                  </button>
+                  <button class="btn-quick-tool" id="compactHistoryBtn" title="Micro-compact older tool outputs to save context tokens">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="4 14 10 14 10 20"/>
+                      <polyline points="20 10 14 10 14 4"/>
+                      <line x1="14" y1="10" x2="21" y2="3"/>
+                      <line x1="3" y1="21" x2="10" y2="14"/>
+                    </svg>
+                    <span>Compact Context</span>
+                  </button>
+                  <button class="btn-quick-tool" id="composerHistoryBtn" title="View Chat History & Saved Sessions (Ctrl+H)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="12" r="10"/>
+                      <polyline points="12 6 12 12 16 14"/>
+                    </svg>
+                    <span>Sessions History</span>
+                  </button>
+                  <button class="btn-quick-tool" id="initAgentsBtn" title="Scan workspace and create/update AGENTS.md rulebook">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                      <polyline points="14 2 14 8 20 8"/>
+                      <line x1="12" y1="18" x2="12" y2="12"/>
+                      <line x1="9" y1="15" x2="15" y2="15"/>
+                    </svg>
+                    <span>/init AGENTS.md</span>
+                  </button>
+                  <button class="btn-quick-tool image-gallery-trigger" id="openImageGalleryBtn" title="View all images in this conversation">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                      <circle cx="8.5" cy="8.5" r="1.5"/>
+                      <path d="M21 15l-5-5L5 21"/>
+                    </svg>
+                    <span>Images</span>
+                    <span class="gallery-count-badge hidden" id="galleryCountBadge">0</span>
+                  </button>
+                </div>
+                <div class="composer-context-gauge" id="contextStatsBadge" title="Estimated conversation context window usage">
+                  <div class="gauge-bar-track">
+                    <div class="gauge-bar-fill" id="gaugeBarFill" style="width: 2%;"></div>
+                  </div>
+                  <span id="gaugeText">~0 / 128k (0%)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ═══════ 2. CHAT HISTORY ═══════ -->
+        <section class="tab-panel" id="panel-history">
+          <div class="history-container">
+            <div class="panel-header-banner">
+              <div class="panel-header-title">
+                <div class="panel-banner-icon">📜</div>
+                <div>
+                  <h2>Conversation & Chat History</h2>
+                  <p>Browse, resume, search, and export past agent turns and conversations.</p>
+                </div>
+              </div>
+              <div class="panel-header-actions">
+                <button class="btn-primary" id="btnHistoryTabNewChat">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <line x1="12" y1="5" x2="12" y2="19"/>
+                    <line x1="5" y1="12" x2="19" y2="12"/>
+                  </svg>
+                  <span>New Conversation</span>
+                </button>
+                <button class="btn-secondary" id="btnHistoryTabExportAll" title="Export all conversations to JSON">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                  </svg>
+                  <span>Export All</span>
+                </button>
+                <button class="btn-secondary danger" id="btnHistoryTabClearAll" title="Clear all saved history">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                  </svg>
+                  <span>Clear All</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="filter-toolbar">
+              <div class="search-wrapper">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="search-icon">
+                  <circle cx="11" cy="11" r="8"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input type="text" id="historyTabSearchInput" placeholder="Search conversations by user query, prompt, or content...">
+                <button class="btn-clear-search hidden" id="clearHistoryTabSearchBtn">&times;</button>
+              </div>
+              <div class="history-workspace-filters" id="historyWorkspaceFilters">
+                <button class="cat-pill active" data-ws="all">All Workspaces</button>
+                <button class="cat-pill" data-ws="current">Current Folder</button>
+              </div>
+              <div class="stats-pill" id="historyTabStatsCount">0 conversations</div>
+            </div>
+
+            <div class="history-list-grid" id="historyTabListContainer"></div>
+          </div>
+        </section>
+
+        <!-- ═══════ 3. FILES & EDITOR ═══════ -->
+        <section class="tab-panel" id="panel-files">
+          <div class="files-layout">
+            <div class="file-tree-sidebar">
+              <div class="file-tree-header">
+                <span>Workspace Files</span>
+                <button class="icon-btn-tiny" id="refreshFilesBtn" title="Refresh files">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="23 4 23 10 17 10"/>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="file-tree-list" id="fileTreeList">
+                <div class="loading-spinner">Loading files...</div>
+              </div>
+            </div>
+            <div class="file-editor-area">
+              <div class="editor-header">
+                <span id="activeFilePath">No file selected</span>
+                <button class="btn-primary-sm" id="saveFileBtn" disabled>Save File</button>
+              </div>
+              <textarea id="fileEditorContent" placeholder="Select a file from the left to view or edit its contents..." spellcheck="false"></textarea>
+            </div>
+          </div>
+        </section>
+
+        <!-- ═══════ 4. TERMINAL ═══════ -->
+        <section class="tab-panel" id="panel-terminal">
+          <div class="terminal-container">
+            <div class="terminal-header">
+              <div class="terminal-title">
+                <span class="dot-green"></span>
+                <span>Windows PowerShell Session</span>
+              </div>
+              <button class="btn-secondary-sm" id="clearTermBtn">Clear Terminal</button>
+            </div>
+            <div class="terminal-body" id="terminalOutput"></div>
+            <div class="terminal-input-bar">
+              <span class="prompt-symbol">PS&gt;</span>
+              <input type="text" id="terminalInput" placeholder="Enter PowerShell command..." autocomplete="off">
+            </div>
+          </div>
+        </section>
+
+        <!-- ═══════ 5. DIFFS ═══════ -->
+        <section class="tab-panel" id="panel-diffs">
+          <div class="diff-container">
+            <div class="diff-header">
+              <h3>Pending Workspace Changes (Git Diff)</h3>
+              <button class="btn-secondary-sm" id="refreshDiffBtn">Refresh Changes</button>
+            </div>
+            <pre class="diff-viewer" id="diffViewer">No changes detected in workspace.</pre>
+          </div>
+        </section>
+
+        <!-- ═══════ 6. BROWSER / WEB PREVIEW ═══════ -->
+        <section class="tab-panel" id="panel-preview">
+          <div class="browser-preview-layout">
+            <div class="browser-address-bar">
+              <div class="browser-nav-buttons">
+                <button class="btn-icon-subtle" id="browserBackBtn" title="Back">◀</button>
+                <button class="btn-icon-subtle" id="browserForwardBtn" title="Forward">▶</button>
+                <button class="btn-icon-subtle" id="browserReloadBtn" title="Reload">🔄</button>
+                <button class="btn-icon-subtle" id="browserHomeBtn" title="Home (new blank page)">🏠</button>
+              </div>
+              <div class="browser-url-box">
+                <span class="browser-protocol-badge" id="browserProtocolBadge">EDGE</span>
+                <input type="text" id="browserUrlInput" value="about:blank" placeholder="Enter URL or port (e.g. 3000, index.html)...">
+                <div class="browser-spinner hidden" id="browserSpinner" title="Loading…"></div>
+              </div>
+              <div class="browser-actions-group">
+                <button class="btn-secondary-sm" id="browserNavigateBtn">Navigate</button>
+                <button class="btn-secondary-sm" id="browserScreenshotBtn" title="Capture Screenshot">📸</button>
+                <button class="btn-secondary-sm" id="browserDomBtn" title="Inspect DOM Elements">🔍 DOM</button>
+                <div class="view-mode-toggle">
+                  <button class="btn-micro active" id="btnViewSession" title="Live Edge Browser Session">Agent Session</button>
+                  <button class="btn-micro" id="btnViewIframe" title="Direct Iframe View">Iframe</button>
+                  <button class="btn-micro" id="btnToggleNativeEdge" title="Toggle Visible Native Microsoft Edge Window on Windows Desktop">🖥️ Native Edge</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="browser-viewport-container">
+              <div class="browser-session-view" id="browserSessionView">
+                <div class="browser-meta-strip" id="browserMetaStrip">
+                  <div class="browser-meta-left">
+                    <span class="live-stream-badge" id="browserLivePill" title="Live Chrome DevTools Protocol Stream"><span class="pulse-dot"></span> Live Screen</span>
+                    <span class="meta-title" id="browserPageTitle">Microsoft Edge Viewport</span>
+                    <span class="meta-status" id="browserLiveStatus">Interactive • 1280×800</span>
+                  </div>
+                  <div class="browser-quick-inputs">
+                    <span class="kbd-status-badge" id="browserKbdStatusBadge" title="Click on the screen to type directly with your physical keyboard">⌨️ Click screen to type</span>
+                    <button class="btn-key-pill" id="btnQuickTab" title="Send Tab key (switch fields)">⇥ Tab</button>
+                    <button class="btn-key-pill" id="btnQuickEnter" title="Send Enter key">↵ Enter</button>
+                    <button class="btn-key-pill" id="btnQuickBackspace" title="Send Backspace">⌫ Backspace</button>
+                    <button class="btn-key-pill" id="btnQuickSelectAll" title="Select All (Ctrl+A)">Ctrl+A</button>
+                    <button class="btn-key-pill" id="btnQuickPaste" title="Paste text from clipboard">📋 Paste</button>
+                    <button class="btn-key-pill" id="btnQuickTypeText" title="Type arbitrary text into the focused element">⌨️ Type text…</button>
+                    <button class="btn-key-pill" id="btnQuickCopySelection" title="Copy text currently selected inside the page">📑 Copy selection</button>
+                    <button class="btn-key-pill" id="btnQuickEsc" title="Send Escape">Esc</button>
+                    <button class="btn-key-pill" id="btnToggleInspectOverlay" title="Toggle interactive elements overlay">🔍 Elements</button>
+                    <button class="btn-key-pill" id="btnToggleViewportScale" title="Toggle between Fit-to-screen and 1:1 Native Resolution">⛶ Fit / 1:1</button>
+                  </div>
+                </div>
+                <div class="browser-render-area mode-fit" id="browserRenderArea">
+                  <div class="viewport-wrapper" id="browserViewportWrapper" tabindex="0" title="Click anywhere on the screen to focus and type directly with your keyboard">
+                    <img id="browserLiveScreenshot" src="/api/browser/preview" alt="Browser Viewport" class="live-viewport-img" draggable="false">
+                    <div class="browser-click-overlay" id="browserClickOverlay"></div>
+                    <div class="browser-elements-overlay hidden" id="browserElementsOverlay"></div>
+                    <textarea id="browserKeyCapture" class="browser-key-capture" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" tabindex="-1"></textarea>
+                  </div>
+                  <div class="browser-drag-box hidden" id="browserDragBox"></div>
+                  <div class="browser-hover-tooltip hidden" id="browserHoverTooltip"></div>
+                  <div class="browser-coord-badge hidden" id="browserCoordBadge">X: 0, Y: 0</div>
+                  <div class="browser-typing-toolbar hidden" id="browserTypingToolbar">
+                    <span class="typing-toolbar-label">⌨️ Typing&nbsp;into&nbsp;page</span>
+                    <button class="btn-key-pill" data-typing="Tab">⇥</button>
+                    <button class="btn-key-pill" data-typing="Enter">↵</button>
+                    <button class="btn-key-pill" data-typing="Backspace">⌫</button>
+                    <button class="btn-key-pill" data-typing="Escape">Esc</button>
+                    <button class="btn-key-pill" data-typing="clear">Clear field</button>
+                    <button class="btn-key-pill" data-typing="text">Type text…</button>
+                  </div>
+                  <div class="browser-empty-overlay hidden" id="browserEmptyOverlay">
+                    <p>Browser is ready. Use <code>browser_navigate</code> or enter a URL above.</p>
+                  </div>
+                </div>
+              </div>
+
+              <iframe id="previewFrame" class="hidden" src="about:blank"></iframe>
+            </div>
+
+            <div class="browser-drawer" id="browserDrawer">
+              <div class="drawer-header">
+                <div class="drawer-tabs">
+                  <button class="drawer-tab active" data-drawertab="elements">Interactive Elements (<span id="domElementsCount">0</span>)</button>
+                  <button class="drawer-tab" data-drawertab="console">Console Logs (<span id="consoleLogsCount">0</span>)</button>
+                </div>
+                <button class="btn-icon-subtle" id="closeDrawerBtn">&times;</button>
+              </div>
+              <div class="drawer-body">
+                <div class="drawer-tab-content active" id="drawertab-elements">
+                  <div class="elements-list" id="domElementsList">
+                    <p class="empty-hint">Click "Inspect DOM" or run <code>browser_get_dom</code> to index interactive tags.</p>
+                  </div>
+                </div>
+                <div class="drawer-tab-content hidden" id="drawertab-console">
+                  <div class="console-logs-list" id="browserConsoleLogsList">
+                    <p class="empty-hint">No browser console messages captured yet.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ═══════ 7. UPSTREAM SYNC ═══════ -->
+        <section class="tab-panel" id="panel-upstream">
+          <div class="upstream-container">
+            <div class="upstream-card">
+              <div class="upstream-header-info">
+                <div>
+                  <h2>Sanuu7/AndroidHarness Upstream Synchronization</h2>
+                  <p>Tracks and automatically synchronizes with the original GitHub repository.</p>
+                </div>
+                <div class="upstream-actions">
+                  <button class="btn-secondary" id="checkUpdatesBtn">Check for Updates</button>
+                  <button class="btn-primary" id="syncNowBtn">Sync Upstream Now</button>
+                </div>
+              </div>
+
+              <div class="repo-meta-grid">
+                <div class="meta-box">
+                  <span class="meta-label">Local Commit SHA</span>
+                  <span class="meta-value font-mono" id="localShaText">Checking...</span>
+                </div>
+                <div class="meta-box">
+                  <span class="meta-label">Latest Upstream SHA</span>
+                  <span class="meta-value font-mono" id="remoteShaText">Checking...</span>
+                </div>
+                <div class="meta-box">
+                  <span class="meta-label">Sync Status</span>
+                  <span class="meta-value" id="syncStatusBadge">Checking...</span>
+                </div>
+              </div>
+
+              <div class="commits-section">
+                <h3>Recent Upstream Commits</h3>
+                <div class="commits-list" id="upstreamCommitsList">
+                  <div class="loading-spinner">Fetching commits from GitHub...</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ═══════ 8. DOCTOR / DIAGNOSTICS ═══════ -->
+        <section class="tab-panel" id="panel-doctor">
+          <div class="doctor-container">
+            <div class="doctor-card">
+              <div class="doctor-header">
+                <div>
+                  <h2>Windows Harness Diagnostics Self-Check (/doctor)</h2>
+                  <p>Verify PowerShell, Git, Node, Python, and upstream connectivity.</p>
+                </div>
+                <button class="btn-primary" id="runDoctorBtn">Run Diagnostic Checks</button>
+              </div>
+              <div class="doctor-results" id="doctorResults">
+                <p>Click "Run Diagnostic Checks" to verify the environment.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ═══════ 9. SKILLS & TOOLING HUB ═══════ -->
+        <section class="tab-panel" id="panel-skills">
+          <div class="skills-container">
+            <div class="panel-header-banner">
+              <div class="panel-header-title">
+                <div class="panel-banner-icon">⚡</div>
+                <div>
+                  <h2>Agent Skills & Tooling Hub</h2>
+                  <p>Equip Windows Harness with specialized engineering workflows, auto-testing, and security scans.</p>
+                </div>
+              </div>
+              <div class="panel-header-actions">
+                <button class="btn-secondary" id="btnRefreshSkills">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <polyline points="23 4 23 10 17 10"/>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                  </svg>
+                  <span>Refresh</span>
+                </button>
+                <button class="btn-secondary" id="btnImportSkillModal" title="Import Skill from JSON, Markdown file, or URL">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                  </svg>
+                  <span>Import Skill</span>
+                </button>
+                <button class="btn-primary" id="btnCreateSkillModal">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <line x1="12" y1="5" x2="12" y2="19"/>
+                    <line x1="5" y1="12" x2="19" y2="12"/>
+                  </svg>
+                  <span>+ New Custom Skill</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="quick-tools-bar">
+              <div class="quick-tools-label">Direct Tool Triggers:</div>
+              <div class="quick-tools-grid">
+                <button class="tool-quick-btn" id="directRunTestsBtn" title="Auto-detect and run workspace test suites">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="9 11 12 14 22 4"/>
+                  </svg>
+                  <span>Run Tests</span>
+                </button>
+                <button class="tool-quick-btn" id="directSecretScanBtn" title="Scan workspace for leaked tokens & secrets">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                  </svg>
+                  <span>Secret Audit</span>
+                </button>
+                <button class="tool-quick-btn" id="directCodeLintBtn" title="Run workspace linters (ESLint, Prettier, Ruff, Clippy)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+                    <polyline points="16 18 22 12 16 6"/>
+                    <polyline points="8 6 2 12 8 18"/>
+                  </svg>
+                  <span>Code Lint</span>
+                </button>
+                <button class="tool-quick-btn" id="directSystemInfoBtn" title="Inspect Windows OS, CPU, RAM and hardware status">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+                    <line x1="8" y1="21" x2="16" y2="21"/>
+                    <line x1="12" y1="17" x2="12" y2="21"/>
+                  </svg>
+                  <span>System Telemetry</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="tool-output-panel hidden" id="directToolOutputPanel">
+              <div class="tool-output-header">
+                <span class="tool-output-title" id="directToolOutputTitle">Tool Execution Output</span>
+                <button class="btn-clear-search" id="closeDirectToolOutputBtn">&times;</button>
+              </div>
+              <pre class="tool-output-code" id="directToolOutputPre"></pre>
+            </div>
+
+            <div class="filter-toolbar">
+              <div class="search-wrapper">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="search-icon">
+                  <circle cx="11" cy="11" r="8"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input type="text" id="skillsSearchInput" placeholder="Filter skills by name, description, tags...">
+              </div>
+              <div class="skills-category-tabs" id="skillsCategoryTabs">
+                <button class="cat-pill active" data-cat="all">All</button>
+                <button class="cat-pill" data-cat="testing">Testing</button>
+                <button class="cat-pill" data-cat="security">Security</button>
+                <button class="cat-pill" data-cat="refactoring">Refactoring</button>
+                <button class="cat-pill" data-cat="research">Research</button>
+                <button class="cat-pill" data-cat="windows">Windows</button>
+                <button class="cat-pill" data-cat="api">API</button>
+                <button class="cat-pill" data-cat="git">Git</button>
+              </div>
+            </div>
+
+            <div class="skills-grid" id="skillsGridContainer">
+              <div class="loading-spinner">Loading skills library...</div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- ══════════════ SETTINGS MODAL ══════════════ -->
+    <div class="modal-overlay hidden" id="settingsModal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="modal-title-svg">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            <h3>Settings & Configuration</h3>
+          </div>
+          <button class="close-modal" id="closeSettingsBtn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <div class="label-with-action-row">
+              <label for="settingProviderSelect">AI Provider</label>
+              <div class="label-row-actions">
+                <button type="button" class="btn-text-micro" id="btnAddCustomProvider" title="Add a new custom OpenAI-compatible provider">➕ Add Custom Provider</button>
+                <button type="button" class="btn-text-micro danger hidden" id="btnDeleteCustomProvider" title="Delete this custom provider">🗑️ Delete</button>
+              </div>
+            </div>
+            <select id="settingProviderSelect">
+              <optgroup id="settingCustomOptgroup" label="Custom & Self-Hosted Providers">
+                <option value="custom">⚙️ Custom OpenAI-Compatible (vLLM, LiteLLM, Local, Gateway)</option>
+              </optgroup>
+              <optgroup label="Keyless / Free Providers (No API Key Required)">
+                <option value="harness">Harness Keyless Pool (Kilo Auto Free + Pollinations)</option>
+                <option value="kilo">Kilo Code / Gateway (kilo-auto/free, DeepSeek, Qwen)</option>
+                <option value="openrouter">OpenRouter (Free Models: DeepSeek R1, Llama 3.3, Gemini 2.0)</option>
+                <option value="pollinations">Pollinations AI (100% Free & Keyless: openai-fast, mistral)</option>
+                <option value="ollama">Ollama (Local Offline Zero-Key)</option>
+                <option value="lmstudio">LM Studio (Local Offline Zero-Key)</option>
+              </optgroup>
+              <optgroup label="Standard & Keyed Providers">
+                <option value="groq">Groq Cloud (Fast)</option>
+                <option value="deepseek">DeepSeek Official</option>
+                <option value="openai">OpenAI (Official: GPT-4o, o3-mini)</option>
+                <option value="anthropic">Anthropic Claude (3.7 Sonnet)</option>
+                <option value="gemini">Google Gemini (2.5 Flash)</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <div class="form-group hidden" id="settingProviderNameGroup">
+            <label>Provider Display Name</label>
+            <input type="text" id="settingProviderNameInput" placeholder="e.g. TokenHarbor, Local vLLM, Corporate LiteLLM">
+            <span class="field-hint">A recognizable label for this custom provider.</span>
+          </div>
+
+          <div class="form-group">
+            <div class="label-with-action-row">
+              <label>Model Selection</label>
+              <button class="btn-text-micro" id="btnFetchFreeCatalog" title="Query live model catalog from provider">⚡ Fetch Live Free Catalog</button>
+            </div>
+            <select id="settingModelPresetSelect" class="model-preset-select"></select>
+            <input type="text" id="settingModelInput" placeholder="e.g. kilo-auto/free, deepseek/deepseek-r1:free, gpt-4o">
+            <span class="field-hint" id="settingModelHint">Select from catalog presets or type any custom model ID supported by the provider.</span>
+          </div>
+
+          <div class="form-group">
+            <label>API Key</label>
+            <input type="password" id="settingApiKeyInput" placeholder="Enter API Key (Optional for Keyless / Local Providers)">
+            <span class="field-hint">Keyless and local providers work without an API key. For Custom, enter your key or bearer token if required.</span>
+          </div>
+
+          <div class="form-group">
+            <label>API Base URL</label>
+            <input type="text" id="settingBaseUrlInput" placeholder="https://api.openai.com/v1 or http://localhost:8000/v1">
+            <span class="field-hint">Target endpoint URL. For Custom, enter your server (e.g. <code>http://localhost:8000/v1</code>, vLLM, LiteLLM, or corporate gateway).</span>
+          </div>
+
+          <div class="form-group hidden" id="settingCustomHeadersGroup">
+            <label>Custom HTTP Headers (Optional JSON)</label>
+            <input type="text" id="settingCustomHeadersInput" placeholder='{"X-Custom-Auth": "token", "HTTP-Referer": "..."}'>
+            <span class="field-hint">Optional JSON dictionary of additional HTTP headers sent with every request.</span>
+          </div>
+
+          <div class="form-group">
+            <label>Default Permission Mode</label>
+            <select id="settingPermissionSelect">
+              <option value="FULL_AUTO">Full Auto (Run workspace tools automatically)</option>
+              <option value="CONFIRM_RISKY">Confirm Risky (Prompt on shell & deletion)</option>
+              <option value="CONFIRM_ALL">Confirm All (Prompt before every tool call)</option>
+              <option value="FULL_ACCESS">Full Access (Lift sandbox containment on Windows)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label>Auto-Update Upstream Repo</label>
+            <div class="toggle-row">
+              <input type="checkbox" id="settingAutoUpdate" checked>
+              <span>Automatically check for updates from Sanuu7/AndroidHarness</span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" id="cancelSettingsBtn">Cancel</button>
+          <button class="btn-primary" id="saveSettingsBtn">Save Settings</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ PROJECT & WORKSPACE MANAGER MODAL ══════════════ -->
+    <div class="modal-overlay hidden" id="projectModal">
+      <div class="modal-card modal-card-wide">
+        <div class="modal-header">
+          <div class="modal-title-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="modal-title-svg">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+            <h3>Project & Workspace Manager</h3>
+          </div>
+          <button class="close-modal" id="closeProjectModalBtn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="current-workspace-banner">
+            <div class="banner-label">📍 Currently Active Workspace:</div>
+            <div class="banner-path font-mono" id="modalActiveFolder">D:\Windows Harness</div>
+            <div class="banner-subtext">The agent only reads, creates, and executes code inside this directory.</div>
+          </div>
+
+          <div class="workspace-tabs">
+            <button class="ws-subtab active" data-wstab="explorer">📁 Browse PC Folders</button>
+            <button class="ws-subtab" data-wstab="github">🐙 Clone GitHub Repo</button>
+            <button class="ws-subtab" data-wstab="create">✨ Create New Project</button>
+            <button class="ws-subtab" data-wstab="recent">🕒 Recent Workspaces</button>
+          </div>
+
+          <div class="wstab-content active" id="wstab-explorer">
+            <div class="explorer-toolbar">
+              <div class="explorer-drives" id="explorerDrivesList">
+                <span class="drives-label">Drives:</span>
+              </div>
+              <button class="btn-picker-native" id="btnNativePicker" title="Open Standard Windows File Explorer Dialog">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+                  <line x1="8" y1="21" x2="16" y2="21"/>
+                  <line x1="12" y1="17" x2="12" y2="21"/>
+                </svg>
+                <span>Browse with Windows Explorer...</span>
+              </button>
+            </div>
+
+            <div class="explorer-breadcrumb-bar">
+              <button class="btn-icon-subtle" id="btnExplorerUp" title="Up to Parent Directory">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="12" y1="19" x2="12" y2="5"/>
+                  <polyline points="5 12 12 5 19 12"/>
+                </svg>
+                <span>Up</span>
+              </button>
+              <input type="text" class="explorer-path-input font-mono" id="explorerCurrentPathInput" readonly>
+              <button class="btn-icon-subtle" id="btnExplorerRefresh" title="Refresh Directory List">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="23 4 23 10 17 10"/>
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                </svg>
+              </button>
+            </div>
+
+            <div class="explorer-folders-view" id="explorerFoldersView">
+              <p class="empty-hint">Loading directories...</p>
+            </div>
+
+            <div class="explorer-bottom-bar">
+              <button class="btn-secondary-sm" id="btnExplorerNewFolder">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="12" y1="5" x2="12" y2="19"/>
+                  <line x1="5" y1="12" x2="19" y2="12"/>
+                </svg>
+                <span>New Folder</span>
+              </button>
+              <button class="btn-primary" id="btnSelectExplorerFolder">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                </svg>
+                <span>Select & Open This Folder</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="wstab-content hidden" id="wstab-github">
+            <div class="form-group">
+              <label>GitHub Repository URL</label>
+              <input type="text" id="gitCloneUrlInput" placeholder="e.g. https://github.com/facebook/react or https://github.com/user/my-repo.git">
+              <span class="field-hint">Paste any public or private GitHub repository URL. Git will clone the entire repository and branch history.</span>
+            </div>
+            <div class="form-group">
+              <label>Target Folder on Your Windows PC</label>
+              <div class="input-with-button-row">
+                <input type="text" id="gitCloneDestInput" placeholder="e.g. D:\Projects\my-repo">
+                <button class="btn-secondary-sm" id="btnBrowseCloneDest">Browse...</button>
+              </div>
+              <span class="field-hint">Where the repository will be cloned locally.</span>
+            </div>
+            <div class="git-clone-status hidden" id="gitCloneStatus">
+              <div class="spinner-small"></div>
+              <span id="gitCloneStatusText">Cloning repository from GitHub... This may take a few moments.</span>
+            </div>
+            <div class="modal-tab-actions">
+              <button class="btn-primary" id="btnGitClone">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
+                </svg>
+                <span>Clone & Open Project</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="wstab-content hidden" id="wstab-create">
+            <div class="form-group">
+              <label>New Project Folder Path</label>
+              <div class="input-with-button-row">
+                <input type="text" id="newProjectPathInput" placeholder="e.g. D:\Projects\MyNewApp">
+                <button class="btn-secondary-sm" id="btnBrowseCreateDest">Browse...</button>
+              </div>
+              <span class="field-hint">Windows Harness will create the directory if it doesn't exist and immediately switch the agent workspace to it.</span>
+            </div>
+            <div class="form-group">
+              <label>Optional Starter Template</label>
+              <select id="newProjectTemplateSelect">
+                <option value="empty">Empty Folder</option>
+                <option value="html5">Modern Web SPA (HTML / CSS / JS)</option>
+                <option value="nodejs">Node.js / Express Backend</option>
+                <option value="python">Python Automation / CLI Tool</option>
+              </select>
+            </div>
+            <div class="modal-tab-actions">
+              <button class="btn-primary" id="btnCreateProject">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="12" y1="5" x2="12" y2="19"/>
+                  <line x1="5" y1="12" x2="19" y2="12"/>
+                </svg>
+                <span>Create & Open Project</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="wstab-content hidden" id="wstab-recent">
+            <div class="recent-projects-list" id="recentProjectsContainer">
+              <p class="empty-hint">Loading recent workspaces...</p>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" id="cancelProjectModalBtn">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ SESSIONS HISTORY MODAL ══════════════ -->
+    <div class="modal-overlay hidden" id="sessionsModal">
+      <div class="modal-card modal-card-wide sessions-modal-card">
+        <div class="modal-header">
+          <div class="modal-title-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="modal-title-svg">
+              <circle cx="12" cy="12" r="10"/>
+              <polyline points="12 6 12 12 16 14"/>
+            </svg>
+            <div>
+              <h3>Chat Sessions & History</h3>
+              <p class="modal-subtitle">Browse, search, resume, export, or delete previous agent conversations</p>
+            </div>
+          </div>
+          <button class="close-modal" id="closeSessionsModalBtn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="sessions-toolbar">
+            <div class="sessions-search-wrapper">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="search-icon">
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input type="text" id="sessionSearchInput" placeholder="Search conversations by prompt, title, or workspace...">
+              <button class="btn-clear-search hidden" id="clearSessionSearchBtn" title="Clear search">&times;</button>
+            </div>
+            <div class="sessions-toolbar-actions">
+              <button class="btn-secondary-sm" id="btnExportAllSessions" title="Export all chat sessions to JSON">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span>Export All</span>
+              </button>
+              <button class="btn-primary-sm" id="modalNewChatBtn">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="12" y1="5" x2="12" y2="19"/>
+                  <line x1="5" y1="12" x2="19" y2="12"/>
+                </svg>
+                <span>New Chat</span>
+              </button>
+            </div>
+          </div>
+          <div class="sessions-meta-bar">
+            <span id="sessionsStatsCount">Loading sessions...</span>
+            <span class="sessions-storage-hint">Saved on disk in <code>.harness-data/sessions.json</code></span>
+          </div>
+          <div class="sessions-list-container" id="sessionsListContainer">
+            <p class="empty-hint">Loading sessions...</p>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" id="closeSessionsModalFooterBtn">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ COMMAND PALETTE MODAL (Ctrl+K) ══════════════ -->
+    <div class="modal-overlay hidden" id="commandPaletteModal">
+      <div class="cmd-palette-box">
+        <div class="cmd-palette-header">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="cmd-palette-search-icon">
+            <circle cx="11" cy="11" r="8"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input type="text" id="cmdPaletteInput" class="cmd-palette-input" placeholder="Type a command, tool, or skill (e.g. /test, /skill, doctor, lint)..." autocomplete="off" spellcheck="false">
+          <kbd class="cmd-palette-esc" id="closeCmdPaletteBtn">Esc</kbd>
+        </div>
+        <div class="cmd-palette-body">
+          <div class="cmd-palette-list" id="cmdPaletteList"></div>
+        </div>
+        <div class="cmd-palette-footer">
+          <span class="cmd-palette-hint"><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span>
+          <span class="cmd-palette-hint"><kbd>Enter</kbd> Select</span>
+          <span class="cmd-palette-hint"><kbd>Esc</kbd> Close</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ CREATE CUSTOM SKILL MODAL ══════════════ -->
+    <div class="modal-overlay hidden" id="createSkillModal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="modal-title-svg">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+            </svg>
+            <div>
+              <h3>Create Custom Agent Skill</h3>
+              <p class="modal-subtitle">Define an engineering workflow that Windows Harness can autonomously load and follow</p>
+            </div>
+          </div>
+          <button class="close-modal" id="closeCreateSkillModalBtn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <form id="createSkillForm">
+            <div class="form-group">
+              <label for="newSkillId">Skill Identifier (lowercase-hyphenated):</label>
+              <input type="text" id="newSkillId" placeholder="e.g. migrate-db, flutter-build, doc-generator" required>
+            </div>
+            <div class="form-group">
+              <label for="newSkillName">Display Name:</label>
+              <input type="text" id="newSkillName" placeholder="e.g. Database Migration Expert" required>
+            </div>
+            <div class="form-group">
+              <label for="newSkillCategory">Category:</label>
+              <select id="newSkillCategory">
+                <option value="testing">Testing & Verification</option>
+                <option value="security">Security & Audit</option>
+                <option value="refactoring">Refactoring & Architecture</option>
+                <option value="research">Research & Docs</option>
+                <option value="windows">Windows & PowerShell</option>
+                <option value="api">API & Web Services</option>
+                <option value="git">Git & Version Control</option>
+                <option value="custom" selected>Custom Workflow</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="newSkillDesc">Short Description:</label>
+              <input type="text" id="newSkillDesc" placeholder="Brief 1-sentence summary of when and how to use this skill" required>
+            </div>
+            <div class="form-group">
+              <label for="newSkillTags">Tags (comma separated):</label>
+              <input type="text" id="newSkillTags" placeholder="e.g. sql, migration, schema, postgres">
+            </div>
+            <div class="form-group">
+              <label for="newSkillPrompt">Prompt Instructions & Workflow Steps:</label>
+              <textarea id="newSkillPrompt" rows="6" placeholder="Provide step-by-step methodology, guardrails, and required tool sequences..." required></textarea>
+            </div>
+          </form>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" id="cancelCreateSkillBtn">Cancel</button>
+          <button class="btn-primary" id="saveCustomSkillBtn">Save Custom Skill</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ IMPORT SKILL MODAL ══════════════ -->
+    <div class="modal-overlay hidden" id="importSkillModal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="modal-title-svg">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <h3>Import Agent Skill</h3>
+          </div>
+          <button class="close-modal" id="closeImportSkillModalBtn">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="import-source-tabs">
+            <button class="cat-pill active" id="importTabFile" type="button" data-importtab="file">From File (.json / SKILL.md)</button>
+            <button class="cat-pill" id="importTabPaste" type="button" data-importtab="paste">Paste Text / JSON</button>
+            <button class="cat-pill" id="importTabUrl" type="button" data-importtab="url">From URL</button>
+          </div>
+
+          <div class="import-pane" id="importPaneFile">
+            <div class="file-drop-area" id="skillDropArea">
+              <input type="file" id="skillFileInput" accept=".json,.md,.txt" style="display:none;">
+              <div class="drop-icon">📁</div>
+              <p>Click or drag & drop a <code>.json</code> or <code>SKILL.md</code> file here</p>
+              <button type="button" class="btn-secondary-sm" id="btnBrowseSkillFile">Browse File</button>
+              <div id="selectedSkillFileName" class="selected-file-name hidden"></div>
+            </div>
+          </div>
+
+          <div class="import-pane hidden" id="importPanePaste">
+            <div class="form-group">
+              <label for="importSkillContent">Paste Skill JSON or Markdown (with YAML frontmatter):</label>
+              <textarea id="importSkillContent" rows="8" placeholder='{ "id": "my-skill", "name": "My Skill", "promptTemplate": "..." }'></textarea>
+            </div>
+          </div>
+
+          <div class="import-pane hidden" id="importPaneUrl">
+            <div class="form-group">
+              <label for="importSkillUrl">Remote Skill URL (GitHub raw, Gist, or HTTP endpoint):</label>
+              <input type="text" id="importSkillUrl" placeholder="https://raw.githubusercontent.com/.../SKILL.md">
+            </div>
+          </div>
+          <div id="importSkillError" class="form-error-msg hidden"></div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" id="cancelImportSkillBtn">Cancel</button>
+          <button class="btn-primary" id="submitImportSkillBtn">Import & Install Skill</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ IMAGE GALLERY MODAL ══════════════ -->
+  <div class="modal-overlay hidden" id="imageGalleryModal">
+    <div class="modal-card modal-card-wide image-gallery-card">
+      <div class="modal-header">
+        <div class="modal-title-with-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="modal-title-svg">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+            <circle cx="8.5" cy="8.5" r="1.5"/>
+            <path d="M21 15l-5-5L5 21"/>
+          </svg>
+          <div>
+            <h3>Conversation Images</h3>
+            <p class="modal-subtitle">Every image shared in this chat, newest first</p>
+          </div>
+        </div>
+        <div class="gallery-header-actions">
+          <span class="gallery-total-badge" id="galleryTotalBadge">0 images</span>
+          <button class="close-modal" id="closeImageGalleryBtn" title="Close (Esc)">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="image-gallery-grid" id="imageGalleryGrid">
+          <p class="empty-hint">No images in this conversation yet. Ask the agent to create or show images and they will appear here.</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-secondary" id="closeImageGalleryFooterBtn">Close</button>
+        <button class="btn-primary" id="imageGalleryRefreshBtn">Refresh</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ IMAGE LIGHTBOX MODAL ══════════════ -->
+  <div class="lightbox-modal hidden" id="imageLightboxModal">
+    <div class="lightbox-backdrop" onclick="closeImageLightbox()"></div>
+    <div class="lightbox-content">
+      <div class="lightbox-toolbar">
+        <div class="lightbox-title-area">
+          <span class="lightbox-icon">🖼️</span>
+          <span class="lightbox-title" id="lightboxTitle">Image Preview</span>
+        </div>
+        <div class="lightbox-actions">
+          <button class="icon-btn-micro" onclick="zoomLightbox(0.2)" title="Zoom In (Ctrl + +)">➕</button>
+          <button class="icon-btn-micro" onclick="zoomLightbox(-0.2)" title="Zoom Out (Ctrl + -)">➖</button>
+          <button class="icon-btn-micro" onclick="resetLightboxZoom()" title="Reset Zoom">↺</button>
+          <a class="icon-btn-micro" id="lightboxDownloadBtn" download="image" title="Download Image">⬇️</a>
+          <button class="icon-btn-micro close-btn" onclick="closeImageLightbox()" title="Close (Esc)">✕</button>
+        </div>
+      </div>
+      <div class="lightbox-img-wrapper" id="lightboxImgWrapper">
+        <img id="lightboxImg" src="" alt="Expanded Preview">
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script>
+    if (window.mermaid) {
+      mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose' });
+    }
+  </script>
+  <script src="app.js?v=4.0"></script>
+</body>
+</html>

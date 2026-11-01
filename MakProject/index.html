@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ferrari Virtual Showroom & Configurator</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;600;700;800;900&display=swap" rel="stylesheet">
+</head>
+<body>
+  <!-- Header Navigation -->
+  <header class="showroom-header">
+    <div class="brand">
+      <div class="prancing-horse">🐎</div>
+      <div class="brand-text">
+        <span class="brand-title">FERRARI</span>
+        <span class="brand-sub">OFFICIAL VIRTUAL SHOWROOM</span>
+      </div>
+    </div>
+    <div class="header-search">
+      <input type="text" id="modelSearchInput" placeholder="Search Ferrari models, series or specs..." />
+      <button id="searchBtn" class="btn-icon">🔍</button>
+    </div>
+    <div class="header-badges">
+      <span class="badge-pill live-indicator">● LIVE 3D ENGINE</span>
+      <span class="badge-pill" id="selectedModelBadge">SF90 Stradale</span>
+    </div>
+  </header>
+
+  <!-- Main Showroom Stage -->
+  <main class="showroom-container">
+    <!-- Left / Center: Interactive Visualizer Stage -->
+    <section class="visualizer-stage">
+      <div class="stage-overlay top-left">
+        <h2 id="activeCarTitle">Ferrari SF90 Stradale</h2>
+        <p id="activeCarSubtitle">Extreme sports car performance reimagined with PHEV hybrid architecture.</p>
+      </div>
+
+      <div class="stage-canvas-wrapper">
+        <canvas id="carCanvas" width="900" height="520"></canvas>
+      </div>
+
+      <!-- Quick Interactive View Controls -->
+      <div class="view-controls">
+        <button id="viewAngleSide" class="ctrl-btn active">Side Profile</button>
+        <button id="viewAngleFront" class="ctrl-btn">Front 3/4</button>
+        <button id="viewAngleRear" class="ctrl-btn">Rear Aero</button>
+        <button id="toggleLightsBtn" class="ctrl-btn">💡 Toggle Headlights</button>
+        <button id="engineRevBtn" class="ctrl-btn primary">🔊 Rev V8 Twin-Turbo</button>
+      </div>
+
+      <!-- Live Performance Telemetry Grid -->
+      <div class="telemetry-bar">
+        <div class="tele-item">
+          <span class="tele-label">MAX POWER</span>
+          <span class="tele-value" id="valHp">1000 CV</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-label">0-100 KM/H</span>
+          <span class="tele-value" id="valAccel">2.5 s</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-label">TOP SPEED</span>
+          <span class="tele-value" id="valSpeed">&gt; 340 km/h</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-label">POWERTRAIN</span>
+          <span class="tele-value" id="valEngine">4.0L V8 Turbo + 3 e-Motors</span>
+        </div>
+        <div class="tele-item">
+          <span class="tele-label">BASE PRICE</span>
+          <span class="tele-value highlight" id="valBasePrice">$528,765</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: Customizer & Order Configurator Panel -->
+    <aside class="configurator-panel">
+      <div class="panel-header">
+        <h3>Vehicle Customizer</h3>
+        <span class="step-badge">Interactive Atelier</span>
+      </div>
+
+      <div class="config-sections-scroll">
+        <!-- 1. Model Selection Tabs -->
+        <div class="config-group">
+          <label class="group-title">1. Select Supercar Model</label>
+          <div class="model-selector-grid">
+            <button class="model-btn active" data-model="sf90" id="btnModelSf90">SF90 Stradale</button>
+            <button class="model-btn" data-model="296gtb" id="btnModel296">296 GTB</button>
+            <button class="model-btn" data-model="daytona" id="btnModelDaytona">Daytona SP3</button>
+            <button class="model-btn" data-model="purosangue" id="btnModelPurosangue">Purosangue</button>
+          </div>
+        </div>
+
+        <!-- 2. Exterior Paint Finish -->
+        <div class="config-group">
+          <label class="group-title">2. Exterior Paint Color</label>
+          <div class="color-palette">
+            <button class="color-swatch active" data-color="#D40000" data-name="Rosso Corsa" id="swatchRosso" title="Rosso Corsa" style="background: #D40000;"></button>
+            <button class="color-swatch" data-color="#FFCC00" data-name="Giallo Modena" id="swatchGiallo" title="Giallo Modena" style="background: #FFCC00;"></button>
+            <button class="color-swatch" data-color="#0b2c63" data-name="Blu Tour de France" id="swatchBlu" title="Blu Tour de France" style="background: #0b2c63;"></button>
+            <button class="color-swatch" data-color="#151515" data-name="Nero Daytona" id="swatchNero" title="Nero Daytona" style="background: #151515;"></button>
+            <button class="color-swatch" data-color="#70767e" data-name="Grigio Silverstone" id="swatchGrigio" title="Grigio Silverstone" style="background: #70767e;"></button>
+            <button class="color-swatch" data-color="#ffffff" data-name="Bianco Cervino" id="swatchBianco" title="Bianco Cervino" style="background: #ffffff;"></button>
+          </div>
+          <div class="selected-color-name" id="currentColorLabel">Active Paint: <strong>Rosso Corsa</strong></div>
+        </div>
+
+        <!-- 3. Racing Upgrades & Packages -->
+        <div class="config-group">
+          <label class="group-title">3. Performance Packages</label>
+          <div class="checkbox-list">
+            <label class="check-item">
+              <input type="checkbox" id="chkFiorano" value="50000" />
+              <span>Assetto Fiorano Track Package (+ $50,000)</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="chkExhaust" value="12500" />
+              <span>Titanium Lightweight Sport Exhaust (+ $12,500)</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="chkCarbon" value="18400" />
+              <span>Full Carbon Fibre Exterior Pack (+ $18,400)</span>
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="chkTelemetry" value="8200" />
+              <span>Ferrari Track Telemetry & Dash Cam (+ $8,200)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 4. Client Reservation & Delivery Form -->
+        <div class="config-group">
+          <label class="group-title">4. Atelier Reservation Form</label>
+          <form id="reservationForm" onsubmit="return false;">
+            <div class="form-row">
+              <div class="form-field">
+                <label for="clientName">Client Full Name *</label>
+                <input type="text" id="clientName" placeholder="e.g. Leonardo Ferrari" required />
+              </div>
+              <div class="form-field">
+                <label for="clientEmail">Email Address *</label>
+                <input type="email" id="clientEmail" placeholder="client@ferrari-vip.com" required />
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-field">
+                <label for="clientCountry">Delivery Region</label>
+                <select id="clientCountry">
+                  <option value="IT">Italy / Maranello Atelier</option>
+                  <option value="US" selected>United States / North America</option>
+                  <option value="UK">United Kingdom</option>
+                  <option value="UAE">United Arab Emirates / Dubai</option>
+                  <option value="DE">Germany / Central Europe</option>
+                  <option value="JP">Japan / Tokyo</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label for="vanityPlate">Custom Vanity Plate</label>
+                <input type="text" id="vanityPlate" placeholder="e.g. SCUDERIA" maxlength="10" />
+              </div>
+            </div>
+
+            <!-- Total Price Calculation -->
+            <div class="price-summary-box">
+              <div class="price-row">
+                <span>Base MSRP:</span>
+                <span id="summaryBasePrice">$528,765</span>
+              </div>
+              <div class="price-row">
+                <span>Options & Packages:</span>
+                <span id="summaryOptionsPrice">$0</span>
+              </div>
+              <div class="price-row total">
+                <span>Estimated Atelier Total:</span>
+                <span id="summaryTotalPrice">$528,765</span>
+              </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="form-actions">
+              <button type="submit" id="submitReservationBtn" class="btn-order-primary">⚡ Confirm Atelier Reservation</button>
+              <button type="button" id="resetConfigBtn" class="btn-order-secondary">Reset Options</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Live Order Status Card (Appears after submission) -->
+        <div id="orderStatusCard" class="status-card hidden">
+          <div class="status-header">
+            <span class="status-icon">🏆</span>
+            <h4>Atelier Reservation Confirmed</h4>
+          </div>
+          <p id="statusMessage">Your bespoke Ferrari build order has been logged to the Maranello production queue.</p>
+          <div class="status-details" id="statusDetails"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>

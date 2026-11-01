@@ -1,0 +1,24 @@
+{
+  "env": {
+    "node": true,
+    "es2021": true
+  },
+  "plugins": [
+    "@babel"
+  ],
+  "extends": [
+    "eslint:recommended",
+    "plugin:@babel/recommended"
+  ],
+  "parserOptions": {
+    "ecmaVersion": 2021,
+    "sourceType": "module"
+  },
+  "rules": {
+    "indent": ["error", 2],
+    "quotes": ["error", "double"],
+    "semi": ["error", "always"],
+    "no-console": ["warn"],
+    "no-unused-vars": ["warn", {"ignoreRestSiblings": true}]
+  }
+}

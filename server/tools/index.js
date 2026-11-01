@@ -1,0 +1,1810 @@
+import fs from 'fs';
+import path from 'path';
+import os from 'os';
+import { exec, spawn } from 'child_process';
+import util from 'util';
+import { checkpointManager } from '../checkpoint.js';
+import { browserController } from '../browser/browserController.js';
+import { generateRepoMap } from '../repomap.js';
+import { skillsManager } from '../skills/index.js';
+import { assessCommandSafety } from '../lib/security.js';
+
+const execPromise = util.promisify(exec);
+
+// In-memory background processes registry
+const backgroundProcesses = new Map();
+
+export class ToolRegistry {
+  constructor(workspaceRoot) {
+    this.workspaceRoot = workspaceRoot || process.cwd();
+    browserController.setWorkspace(this.workspaceRoot);
+  }
+
+  setWorkspace(newRoot) {
+    this.workspaceRoot = newRoot;
+    browserController.setWorkspace(newRoot);
+  }
+
+  resolvePath(relPath) {
+    if (path.isAbsolute(relPath)) {
+      return relPath;
+    }
+    return path.resolve(this.workspaceRoot, relPath);
+  }
+
+  assertInsideWorkspace(targetPath, fullAccess = false) {
+    if (fullAccess) return;
+    const resolved = path.resolve(targetPath);
+    const root = path.resolve(this.workspaceRoot);
+    if (!resolved.startsWith(root)) {
+      throw new Error(`Access denied: path '${targetPath}' is outside workspace '${this.workspaceRoot}' (enable Full Access in settings if desired).`);
+    }
+  }
+
+  getToolSchemas(mode = 'ACT') {
+    const isPlan = mode === 'PLAN';
+    const allTools = [
+      {
+        name: 'read_file',
+        description: 'Read the contents of a file within the workspace. Supports startLine and lineCount pagination.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative path to the file' },
+            startLine: { type: 'integer', description: '1-indexed starting line (optional)' },
+            lineCount: { type: 'integer', description: 'Number of lines to read (optional)' }
+          },
+          required: ['path']
+        }
+      },
+      {
+        name: 'write_file',
+        description: 'Create or completely overwrite a file with given content. Parent directories are created automatically.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative path to the file' },
+            content: { type: 'string', description: 'Full text content to write' }
+          },
+          required: ['path', 'content']
+        }
+      },
+      {
+        name: 'edit_file',
+        description: 'Perform a targeted string replacement in an existing file. Replaces unique old_string with new_string.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative path to the file' },
+            old_string: { type: 'string', description: 'Exact text segment to replace' },
+            new_string: { type: 'string', description: 'Replacement text' }
+          },
+          required: ['path', 'old_string', 'new_string']
+        }
+      },
+      {
+        name: 'apply_patch',
+        description: 'Apply a unified diff patch to one or more files with automatic hunk matching and validation.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            patch: { type: 'string', description: 'Standard unified diff patch content' }
+          },
+          required: ['patch']
+        }
+      },
+      {
+        name: 'list_dir',
+        description: 'List files and directories in a folder with types and file sizes.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative folder path (defaults to workspace root)' },
+            recursive: { type: 'boolean', description: 'Whether to list subdirectories recursively' },
+            maxDepth: { type: 'integer', description: 'Max depth if recursive' }
+          }
+        }
+      },
+      {
+        name: 'search_files',
+        description: 'Search for files by filename matching a glob or substring pattern.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Filename substring or glob pattern to search for' },
+            path: { type: 'string', description: 'Subdirectory to search inside' }
+          },
+          required: ['query']
+        }
+      },
+      {
+        name: 'grep',
+        description: 'Search file contents using regular expressions or literal strings, returning matching lines and line numbers.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            pattern: { type: 'string', description: 'Regex or text pattern to search for' },
+            path: { type: 'string', description: 'Subdirectory or specific file' },
+            caseSensitive: { type: 'boolean', description: 'Whether search is case-sensitive' }
+          },
+          required: ['pattern']
+        }
+      },
+      {
+        name: 'file_info',
+        description: 'Get file metadata: size, line count, modified date, existence.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative path to the file' }
+          },
+          required: ['path']
+        }
+      },
+      {
+        name: 'move_file',
+        description: 'Move or rename a file or directory.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            source: { type: 'string', description: 'Source file path' },
+            destination: { type: 'string', description: 'Destination file path' },
+            overwrite: { type: 'boolean', description: 'Allow overwriting existing destination' }
+          },
+          required: ['source', 'destination']
+        }
+      },
+      {
+        name: 'delete_file',
+        description: 'Delete a file or directory inside the workspace.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Path to file or folder to delete' },
+            recursive: { type: 'boolean', description: 'Required when deleting non-empty directories' }
+          },
+          required: ['path']
+        }
+      },
+      {
+        name: 'shell',
+        description: 'Execute a command in Microsoft Windows (via PowerShell). Captures stdout, stderr, and exit code with a timeout.',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: 'The command string to execute in Windows PowerShell' },
+            cwd: { type: 'string', description: 'Working directory relative to workspace root (defaults to workspace)' },
+            timeoutMs: { type: 'integer', description: 'Timeout in milliseconds (defaults to 30000)' }
+          },
+          required: ['command']
+        }
+      },
+      {
+        name: 'shell_background',
+        description: 'Start, list, or stop long-running background processes (e.g. dev servers, watcher scripts) on Windows.',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['start', 'list', 'stop', 'logs'], description: 'Action to perform' },
+            command: { type: 'string', description: 'Command to run (for start)' },
+            id: { type: 'string', description: 'Background job ID (for stop or logs)' }
+          },
+          required: ['action']
+        }
+      },
+      {
+        name: 'git_status',
+        description: 'Run git status on the workspace and return staged/unstaged changes and current branch.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'git_diff',
+        description: 'Get git diff of changes in the workspace.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            staged: { type: 'boolean', description: 'Show staged diff if true' },
+            file: { type: 'string', description: 'Filter diff to a specific file' }
+          }
+        }
+      },
+      {
+        name: 'git_commit',
+        description: 'Stage modified files and create a git commit with a commit message.',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            message: { type: 'string', description: 'Commit message' },
+            files: { type: 'array', items: { type: 'string' }, description: 'Specific files to commit (or all)' }
+          },
+          required: ['message']
+        }
+      },
+      {
+        name: 'git_log',
+        description: 'Show recent git commit history.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            maxCount: { type: 'integer', description: 'Number of commits to return (defaults to 10)' }
+          }
+        }
+      },
+      {
+        name: 'git_pull',
+        description: 'Pull remote changes from GitHub or upstream git repository.',
+        readOnly: false,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'git_push',
+        description: 'Push committed changes to remote GitHub repository.',
+        readOnly: false,
+        isRisky: true,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'git_clone',
+        description: 'Clone a remote git repository (e.g. from GitHub) into a destination directory.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            url: { type: 'string', description: 'Git repository URL' },
+            destination: { type: 'string', description: 'Destination folder name or relative path' }
+          },
+          required: ['url']
+        }
+      },
+      {
+        name: 'web_search',
+        description: 'Search the web using DuckDuckGo to find documentation, libraries, or solutions.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Search keywords or query' }
+          },
+          required: ['query']
+        }
+      },
+      {
+        name: 'fetch_web_page',
+        description: 'Fetch content of a public URL and convert to markdown/text.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            url: { type: 'string', description: 'Public URL to fetch' }
+          },
+          required: ['url']
+        }
+      },
+      {
+        name: 'http_request',
+        description: 'Make an HTTP request (GET, POST, etc.) with custom headers and payload.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            url: { type: 'string', description: 'Destination URL' },
+            method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'DELETE'], description: 'HTTP method' },
+            headers: { type: 'object', description: 'Headers dictionary' },
+            body: { type: 'string', description: 'Request body' }
+          },
+          required: ['url']
+        }
+      },
+      {
+        name: 'fuzzy_edit',
+        description: 'Resilient file content replacement that handles line ending and whitespace indentation variations automatically.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative path to file' },
+            old_string: { type: 'string', description: 'Code block to locate and replace' },
+            new_string: { type: 'string', description: 'New replacement code' }
+          },
+          required: ['path', 'old_string', 'new_string']
+        }
+      },
+      {
+        name: 'run_tests',
+        description: 'Auto-detect and run workspace test suite (npm test, cargo test, pytest, go test, dotnet test) and return structured test status.',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: 'Custom test command (optional, auto-detected if omitted)' },
+            timeoutMs: { type: 'integer', description: 'Timeout in ms (default: 45000)' }
+          }
+        }
+      },
+      {
+        name: 'code_lint',
+        description: 'Auto-detect and run project linters (ESLint, Prettier, Ruff, Cargo Clippy) to verify code style and syntax.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: 'Custom lint command (optional, auto-detected if omitted)' }
+          }
+        }
+      },
+      {
+        name: 'symbol_search',
+        description: 'Fast symbol indexing and search across source files (functions, classes, interfaces, types, methods, structs).',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Symbol name or keyword to find' }
+          },
+          required: ['query']
+        }
+      },
+      {
+        name: 'secret_scan',
+        description: 'Deep security scanner detecting hardcoded secrets, leaked API keys (AWS, GitHub, OpenAI, Google, Stripe), and private keys in the workspace.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'skill_execute',
+        description: 'Consult and execute an expert methodology from the Windows Harness Skills Library (e.g. tdd-workflow, security-audit, performance-profiler, code-refactoring, web-researcher, windows-automation, api-craft, git-power).',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            skillId: { type: 'string', description: 'ID of skill to execute (e.g. tdd-workflow, security-audit, etc.)' }
+          },
+          required: ['skillId']
+        }
+      },
+      {
+        name: 'system_info',
+        description: 'Query native Windows system telemetry: CPU, RAM, Windows OS build, PowerShell version, architecture, and uptime.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'create_artifact',
+        description: 'Create an interactive offline concept/mockup (HTML/CSS/JS) that the user can preview in the app.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Title of the artifact' },
+            html: { type: 'string', description: 'Self-contained HTML with inline CSS/JS' },
+            artifactId: { type: 'string', description: 'Unique identifier for updates' }
+          },
+          required: ['title', 'html']
+        }
+      },
+      {
+        name: 'doctor',
+        description: 'Run diagnostic self-tests on the Windows environment (PowerShell, Git, Node, Python, upstream repo sync).',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'ask_user',
+        description: 'Ask the user a clarifying question with optional multiple-choice options when an ambiguous decision is needed.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            question: { type: 'string', description: 'Question text to present to the user' },
+            options: { type: 'array', items: { type: 'string' }, description: 'Selectable answer choices (optional)' },
+            multiSelect: { type: 'boolean', description: 'Allow user to pick more than one option' }
+          },
+          required: ['question']
+        }
+      },
+      {
+        name: 'todo_write',
+        description: 'Update the persistent task checklist for tracking multi-step workflows. Each item has id, task description, and status: pending, in_progress, completed.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            todos: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string', description: 'Unique task id e.g. task-1' },
+                  task: { type: 'string', description: 'Actionable description of the task' },
+                  status: { type: 'string', enum: ['pending', 'in_progress', 'completed'], description: 'Task status' }
+                },
+                required: ['id', 'task', 'status']
+              },
+              description: 'Complete updated list of tasks'
+            }
+          },
+          required: ['todos']
+        }
+      },
+      {
+        name: 'todo_read',
+        description: 'Read the current persistent task checklist to review pending and completed steps.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'repomap',
+        description: 'Query the AST and symbol-level map of the codebase, extracting classes, functions, routes, and exports.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Subdirectory path to map (defaults to workspace root)' },
+            maxDepth: { type: 'integer', description: 'Maximum directory depth (default: 3)' }
+          }
+        }
+      },
+      // 12 Dedicated Browser Automation Tools (Upstream AndroidHarness Port)
+      {
+        name: 'browser_navigate',
+        description: 'Navigate the dedicated browser to a remote URL, local server port (e.g. 3000), or workspace file path.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            url: { type: 'string', description: 'Destination URL (https://...), localhost port (e.g. "3000" or ":5173"), or relative workspace HTML file path' }
+          },
+          required: ['url']
+        }
+      },
+      {
+        name: 'browser_click',
+        description: 'Click an interactive DOM element using either its numeric [id] handle assigned by browser_get_dom or a CSS selector.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'integer', description: 'Numeric ID assigned to the interactive element in the DOM state' },
+            selector: { type: 'string', description: 'CSS selector (optional fallback if id is not specified)' }
+          }
+        }
+      },
+      {
+        name: 'browser_type',
+        description: 'Type text into an input or textarea element by numeric [id] or CSS selector.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            text: { type: 'string', description: 'Text string to type into the element' },
+            id: { type: 'integer', description: 'Numeric ID of the input element' },
+            selector: { type: 'string', description: 'CSS selector of the input element' },
+            clear_first: { type: 'boolean', description: 'Whether to clear existing text first (default: true)' },
+            press_enter: { type: 'boolean', description: 'Whether to press Enter immediately after typing to submit (default: false)' }
+          },
+          required: ['text']
+        }
+      },
+      {
+        name: 'browser_press_key',
+        description: 'Press a keyboard key (e.g. Enter, Escape, Tab, ArrowDown, PageDown) in the active browser page.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            key: { type: 'string', description: 'Key name (default: "Enter", or "Escape", "Tab", etc.)' }
+          }
+        }
+      },
+      {
+        name: 'browser_scroll',
+        description: 'Scroll the browser viewport in a specified direction.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: 'Scroll direction (default: down)' },
+            amount: { type: 'integer', description: 'Pixel distance to scroll (default: 400)' }
+          }
+        }
+      },
+      {
+        name: 'browser_get_dom',
+        description: 'Extract the active DOM interactive element index, current URL, document title, and text summary without navigating.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'browser_get_text',
+        description: 'Extract clean, readable text, markdown headings, tables, and lists from the active page or a specific CSS selector (e.g. "article", "main", ".markdown-body", "table"). Ideal for reading documentation, articles, and data without messy raw DOM tokens.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            selector: {
+              type: 'string',
+              description: 'Optional CSS selector to extract from (e.g. "article", "main", "#content", "table"). Defaults to main content area.'
+            },
+            include_links: {
+              type: 'boolean',
+              description: 'Whether to preserve links in [Text](url) markdown format. Default is true.'
+            },
+            max_length: {
+              type: 'number',
+              description: 'Maximum characters of text to return (default 8000).'
+            }
+          }
+        }
+      },
+      {
+        name: 'browser_screenshot',
+        description: 'Capture a high-resolution PNG screenshot of the current browser viewport to disk and return preview link.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'browser_eval',
+        description: 'Execute sandboxed async JavaScript in the page context and return the serialized result.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            code: { type: 'string', description: 'JavaScript code to evaluate' }
+          },
+          required: ['code']
+        }
+      },
+      {
+        name: 'browser_get_logs',
+        description: 'Retrieve buffered browser console logs (console.log, console.error, console.warn) and unhandled JS exceptions.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            level: { type: 'string', enum: ['LOG', 'WARN', 'ERROR', 'DEBUG'], description: 'Filter by console severity' },
+            source: { type: 'string', description: 'Filter by script source URL' },
+            clear: { type: 'boolean', description: 'Clear buffer after retrieving (default: false)' }
+          }
+        }
+      },
+      {
+        name: 'browser_wait_for',
+        description: 'Poll until a DOM element selector, text content, or URL substring appears, or timeout expires (max 30s).',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            condition: { type: 'string', enum: ['selector', 'text', 'url_contains'], description: 'Condition type' },
+            value: { type: 'string', description: 'Selector string, text substring, or URL fragment to match' },
+            timeout_ms: { type: 'integer', description: 'Timeout in milliseconds (default: 5000, max: 30000)' }
+          },
+          required: ['value']
+        }
+      },
+      {
+        name: 'browser_back',
+        description: 'Navigate backward in the dedicated browser history.',
+        readOnly: false,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'browser_forward',
+        description: 'Navigate forward in the dedicated browser history.',
+        readOnly: false,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'browser_refresh',
+        description: 'Reload the current page in the dedicated browser.',
+        readOnly: false,
+        parameters: { type: 'object', properties: {} }
+      },
+      {
+        name: 'browser_click_coords',
+        description: 'Click exact viewport coordinates (x, y) in the browser (e.g. for canvas, maps, custom UI, or click-to-focus).',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            x: { type: 'number', description: 'X coordinate in 1280px viewport width' },
+            y: { type: 'number', description: 'Y coordinate in 800px viewport height' }
+          },
+          required: ['x', 'y']
+        }
+      },
+      {
+        name: 'browser_type_text',
+        description: 'Type text directly into the active browser page or focused element.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            text: { type: 'string', description: 'Text characters to type' },
+            pressEnter: { type: 'boolean', description: 'Whether to press Enter after typing' }
+          },
+          required: ['text']
+        }
+      },
+      {
+        name: 'browser_select_option',
+        description: 'Select an option from a <select> dropdown element by its numeric [id] or CSS selector.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'number', description: 'Numeric ID assigned by browser_get_dom' },
+            selector: { type: 'string', description: 'CSS selector' },
+            value: { type: 'string', description: 'Option value to select' }
+          },
+          required: ['value']
+        }
+      },
+      {
+        name: 'browser_key_combination',
+        description: 'Press a keyboard combination such as "Control+A", "Control+C", "Escape", "Tab".',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            keys: { type: 'string', description: 'Key combination string e.g. "Control+A" or "Escape"' }
+          },
+          required: ['keys']
+        }
+      }
+    ];
+
+    // Normalize mode: 'ACT' -> 'CODE', 'PLAN' -> 'ARCHITECT'
+    let normMode = (mode || 'CODE').toUpperCase();
+    if (normMode === 'ACT') normMode = 'CODE';
+    if (normMode === 'PLAN') normMode = 'ARCHITECT';
+
+    if (normMode === 'ARCHITECT') {
+      const architectAllowed = new Set([
+        'read_file', 'list_dir', 'search_files', 'grep', 'file_info',
+        'repomap', 'symbol_search', 'todo_write', 'todo_read', 'create_artifact', 'ask_user',
+        'git_status', 'git_diff', 'git_log', 'skill_execute', 'system_info'
+      ]);
+      return allTools.filter(t => architectAllowed.has(t.name));
+    }
+
+    if (normMode === 'ASK') {
+      const askAllowed = new Set([
+        'read_file', 'list_dir', 'search_files', 'grep', 'file_info',
+        'repomap', 'symbol_search', 'git_status', 'git_diff', 'git_log', 'ask_user', 'doctor',
+        'browser_navigate', 'browser_get_dom', 'browser_get_text', 'browser_screenshot', 'browser_get_logs',
+        'skill_execute', 'system_info'
+      ]);
+      return allTools.filter(t => askAllowed.has(t.name));
+    }
+
+    if (normMode === 'DEBUG') {
+      const debugAllowed = new Set([
+        'read_file', 'list_dir', 'search_files', 'grep', 'file_info', 'repomap',
+        'symbol_search', 'edit_file', 'fuzzy_edit', 'apply_patch', 'run_tests', 'code_lint',
+        'shell', 'shell_background',
+        'browser_navigate', 'browser_click', 'browser_type', 'browser_scroll', 'browser_select_option',
+        'browser_key_combination', 'browser_press_key', 'browser_screenshot', 'browser_get_dom',
+        'browser_get_text', 'browser_click_coords', 'browser_type_text',
+        'browser_get_logs', 'browser_wait_for', 'browser_back', 'browser_forward', 'browser_refresh',
+        'todo_write', 'todo_read', 'doctor', 'ask_user', 'git_status', 'git_diff',
+        'skill_execute', 'system_info'
+      ]);
+      return allTools.filter(t => debugAllowed.has(t.name));
+    }
+
+    if (normMode === 'REVIEWER' || normMode === 'AUDIT') {
+      const reviewerAllowed = new Set([
+        'read_file', 'list_dir', 'search_files', 'grep', 'file_info', 'repomap',
+        'symbol_search', 'git_status', 'git_diff', 'git_log', 'code_lint', 'secret_scan',
+        'run_tests', 'ask_user', 'skill_execute', 'system_info'
+      ]);
+      return allTools.filter(t => reviewerAllowed.has(t.name));
+    }
+
+    if (normMode === 'RESEARCHER') {
+      const researcherAllowed = new Set([
+        'read_file', 'list_dir', 'search_files', 'grep', 'file_info', 'repomap',
+        'symbol_search', 'web_search', 'fetch_web_page', 'http_request',
+        'browser_navigate', 'browser_get_dom', 'browser_get_text', 'browser_click',
+        'browser_type', 'browser_scroll', 'browser_screenshot', 'browser_eval',
+        'browser_wait_for', 'browser_back', 'browser_forward', 'browser_refresh',
+        'ask_user', 'skill_execute', 'system_info'
+      ]);
+      return allTools.filter(t => researcherAllowed.has(t.name));
+    }
+
+    // Default: CODE mode (full autonomous tool suite)
+    return allTools;
+  }
+
+  async executeTool(name, args, options = {}) {
+    const fullAccess = options.fullAccess || false;
+
+    switch (name) {
+      case 'read_file': {
+        const filePath = this.resolvePath(args.path);
+        this.assertInsideWorkspace(filePath, fullAccess);
+        if (!fs.existsSync(filePath)) {
+          return { error: `File not found: ${args.path}` };
+        }
+        const stat = fs.statSync(filePath);
+        if (stat.isDirectory()) {
+          return { error: `Path '${args.path}' is a directory, not a file. Use list_dir instead.` };
+        }
+        const content = fs.readFileSync(filePath, 'utf-8');
+        const lines = content.split('\n');
+        const start = Math.max(1, args.startLine || 1);
+        const count = args.lineCount || lines.length;
+        const sliced = lines.slice(start - 1, start - 1 + count);
+        const formatted = sliced.map((line, idx) => `${start + idx}: ${line}`).join('\n');
+        return {
+          path: args.path,
+          totalLines: lines.length,
+          startLine: start,
+          lineCount: sliced.length,
+          content: formatted
+        };
+      }
+
+      case 'write_file': {
+        const filePath = this.resolvePath(args.path);
+        this.assertInsideWorkspace(filePath, fullAccess);
+        checkpointManager.recordBeforeEdit(filePath);
+        const dir = path.dirname(filePath);
+        if (!fs.existsSync(dir)) {
+          fs.mkdirSync(dir, { recursive: true });
+        }
+        fs.writeFileSync(filePath, args.content, 'utf-8');
+        return {
+          success: true,
+          path: args.path,
+          bytesWritten: Buffer.byteLength(args.content, 'utf-8'),
+          message: `Successfully wrote ${args.path}`
+        };
+      }
+
+      case 'edit_file': {
+        const filePath = this.resolvePath(args.path);
+        this.assertInsideWorkspace(filePath, fullAccess);
+        if (!fs.existsSync(filePath)) {
+          return { error: `File not found: ${args.path}` };
+        }
+        checkpointManager.recordBeforeEdit(filePath);
+        const content = fs.readFileSync(filePath, 'utf-8');
+        const occurrences = content.split(args.old_string).length - 1;
+        if (occurrences === 0) {
+          return {
+            error: `Target old_string was not found in ${args.path}. Read the file to check current contents.`
+          };
+        }
+        if (occurrences > 1) {
+          return {
+            error: `Target old_string appears ${occurrences} times in ${args.path}. Provide more surrounding lines for a unique match.`
+          };
+        }
+        const updated = content.replace(args.old_string, args.new_string);
+        fs.writeFileSync(filePath, updated, 'utf-8');
+        return {
+          success: true,
+          path: args.path,
+          message: `Successfully replaced text in ${args.path}`
+        };
+      }
+
+      case 'apply_patch': {
+        // Simple unified diff parser & applier
+        const patch = args.patch || '';
+        const lines = patch.split('\n');
+        let currentFile = null;
+        let fileHunks = [];
+
+        for (const line of lines) {
+          if (line.startsWith('--- a/') || line.startsWith('--- ')) {
+            currentFile = line.replace(/^---\s+(a\/)?/, '').trim();
+          } else if (line.startsWith('+++ b/') || line.startsWith('+++ ')) {
+            const dest = line.replace(/^\+\+\+\s+(b\/)?/, '').trim();
+            if (dest !== '/dev/null') currentFile = dest;
+          }
+        }
+
+        if (!currentFile) {
+          return { error: 'Could not determine target file from patch headers' };
+        }
+
+        const filePath = this.resolvePath(currentFile);
+        this.assertInsideWorkspace(filePath, fullAccess);
+        if (!fs.existsSync(filePath)) {
+          return { error: `Target file for patch not found: ${currentFile}` };
+        }
+        checkpointManager.recordBeforeEdit(filePath);
+
+        // Try git apply if available
+        try {
+          const tempPatchPath = path.join(this.workspaceRoot, '.harness-patch.tmp');
+          fs.writeFileSync(tempPatchPath, patch, 'utf-8');
+          await execPromise(`git apply --whitespace=fix "${tempPatchPath}"`, { cwd: this.workspaceRoot });
+          fs.unlinkSync(tempPatchPath);
+          return { success: true, file: currentFile, message: `Patch applied cleanly to ${currentFile}` };
+        } catch (e) {
+          return { error: `Failed to apply patch via git apply: ${e.message}` };
+        }
+      }
+
+      case 'list_dir': {
+        const folderPath = this.resolvePath(args.path || '.');
+        this.assertInsideWorkspace(folderPath, fullAccess);
+        if (!fs.existsSync(folderPath)) {
+          return { error: `Directory not found: ${args.path || '.'}` };
+        }
+
+        const entries = [];
+        const scan = (dir, depth = 0) => {
+          if (args.maxDepth && depth > args.maxDepth) return;
+          const items = fs.readdirSync(dir, { withFileTypes: true });
+          for (const item of items) {
+            if (item.name === '.git' || item.name === 'node_modules' || item.name === '.harness-data' || item.name === '.harness') continue;
+            const fullItemPath = path.join(dir, item.name);
+            const relItemPath = path.relative(this.workspaceRoot, fullItemPath);
+            const isDir = item.isDirectory();
+            let size = 0;
+            if (!isDir) {
+              try { size = fs.statSync(fullItemPath).size; } catch (e) {}
+            }
+            entries.push({
+              name: item.name,
+              path: relItemPath.replace(/\\/g, '/'),
+              type: isDir ? 'directory' : 'file',
+              sizeBytes: size
+            });
+            if (isDir && args.recursive) {
+              scan(fullItemPath, depth + 1);
+            }
+          }
+        };
+
+        scan(folderPath);
+        return {
+          path: args.path || '.',
+          totalEntries: entries.length,
+          entries: entries.slice(0, 200)
+        };
+      }
+
+      case 'search_files': {
+        const searchDir = this.resolvePath(args.path || '.');
+        this.assertInsideWorkspace(searchDir, fullAccess);
+        const q = (args.query || '').toLowerCase();
+        const results = [];
+
+        const scan = (dir) => {
+          if (results.length >= 100) return;
+          const items = fs.readdirSync(dir, { withFileTypes: true });
+          for (const item of items) {
+            if (item.name === '.git' || item.name === 'node_modules' || item.name === '.harness-data' || item.name === '.harness') continue;
+            const fullItemPath = path.join(dir, item.name);
+            const relItemPath = path.relative(this.workspaceRoot, fullItemPath).replace(/\\/g, '/');
+            if (item.name.toLowerCase().includes(q) || relItemPath.toLowerCase().includes(q)) {
+              results.push({
+                name: item.name,
+                path: relItemPath,
+                type: item.isDirectory() ? 'directory' : 'file'
+              });
+            }
+            if (item.isDirectory()) {
+              scan(fullItemPath);
+            }
+          }
+        };
+
+        scan(searchDir);
+        return { query: args.query, matches: results };
+      }
+
+      case 'grep': {
+        const searchDir = this.resolvePath(args.path || '.');
+        this.assertInsideWorkspace(searchDir, fullAccess);
+        const pattern = new RegExp(args.pattern, args.caseSensitive ? 'g' : 'gi');
+        const matches = [];
+
+        const grepFile = (fPath) => {
+          try {
+            const text = fs.readFileSync(fPath, 'utf-8');
+            const lines = text.split('\n');
+            lines.forEach((line, idx) => {
+              if (pattern.test(line)) {
+                matches.push({
+                  file: path.relative(this.workspaceRoot, fPath).replace(/\\/g, '/'),
+                  lineNumber: idx + 1,
+                  content: line.trim()
+                });
+              }
+            });
+          } catch (e) {
+            // Binary or inaccessible file
+          }
+        };
+
+        const scan = (dir) => {
+          if (matches.length >= 150) return;
+          const stat = fs.statSync(dir);
+          if (!stat.isDirectory()) {
+            grepFile(dir);
+            return;
+          }
+          const items = fs.readdirSync(dir, { withFileTypes: true });
+          for (const item of items) {
+            if (item.name === '.git' || item.name === 'node_modules' || item.name === '.harness-data') continue;
+            const fullItemPath = path.join(dir, item.name);
+            if (item.isDirectory()) {
+              scan(fullItemPath);
+            } else {
+              grepFile(fullItemPath);
+            }
+          }
+        };
+
+        scan(searchDir);
+        return { pattern: args.pattern, totalMatches: matches.length, matches: matches.slice(0, 100) };
+      }
+
+      case 'file_info': {
+        const filePath = this.resolvePath(args.path);
+        this.assertInsideWorkspace(filePath, fullAccess);
+        if (!fs.existsSync(filePath)) {
+          return { exists: false, path: args.path };
+        }
+        const stat = fs.statSync(filePath);
+        let lineCount = null;
+        if (!stat.isDirectory()) {
+          try {
+            const text = fs.readFileSync(filePath, 'utf-8');
+            lineCount = text.split('\n').length;
+          } catch (e) {}
+        }
+        return {
+          exists: true,
+          path: args.path,
+          isDirectory: stat.isDirectory(),
+          sizeBytes: stat.size,
+          lineCount,
+          created: stat.birthtime,
+          modified: stat.mtime
+        };
+      }
+
+      case 'move_file': {
+        const src = this.resolvePath(args.source);
+        const dest = this.resolvePath(args.destination);
+        this.assertInsideWorkspace(src, fullAccess);
+        this.assertInsideWorkspace(dest, fullAccess);
+        if (!fs.existsSync(src)) return { error: `Source not found: ${args.source}` };
+        if (fs.existsSync(dest) && !args.overwrite) {
+          return { error: `Destination already exists: ${args.destination}. Pass overwrite=true to replace.` };
+        }
+        checkpointManager.recordBeforeEdit(src);
+        if (fs.existsSync(dest)) checkpointManager.recordBeforeEdit(dest);
+        fs.renameSync(src, dest);
+        return { success: true, source: args.source, destination: args.destination };
+      }
+
+      case 'delete_file': {
+        const target = this.resolvePath(args.path);
+        this.assertInsideWorkspace(target, fullAccess);
+        if (!fs.existsSync(target)) return { error: `Target not found: ${args.path}` };
+        checkpointManager.recordBeforeEdit(target);
+        const stat = fs.statSync(target);
+        if (stat.isDirectory()) {
+          fs.rmSync(target, { recursive: !!args.recursive, force: true });
+        } else {
+          fs.unlinkSync(target);
+        }
+        return { success: true, path: args.path, message: `Deleted ${args.path}` };
+      }
+
+      case 'shell': {
+        const command = args.command;
+        const cwd = args.cwd ? this.resolvePath(args.cwd) : this.workspaceRoot;
+        this.assertInsideWorkspace(cwd, fullAccess);
+
+        // Guardrail: block destructive commands unless the user has
+        // explicitly enabled Full Access (which lifts the sandbox).
+        const guardrail = assessCommandSafety(command);
+        if (guardrail.blocked && !fullAccess) {
+          return {
+            error: `Command blocked by safety guardrail (${guardrail.reasons.join(', ')}). ` +
+                   `Refusing to execute: ${command}. Enable 'Full Access' in settings to override, or run it manually outside the harness.`,
+            guardrail
+          };
+        }
+
+        const timeout = Math.min(Math.max(args.timeoutMs || 30000, 1000), 120000);
+
+        try {
+          const { stdout, stderr } = await execPromise(command, {
+            cwd,
+            timeout,
+            shell: 'powershell.exe',
+            maxBuffer: 10 * 1024 * 1024
+          });
+          const result = {
+            command,
+            exitCode: 0,
+            stdout: stdout.trim(),
+            stderr: stderr.trim()
+          };
+          if (guardrail.risky) result.guardrail = guardrail;
+          return result;
+        } catch (err) {
+          const result = {
+            command,
+            exitCode: err.code || 1,
+            stdout: (err.stdout || '').trim(),
+            stderr: (err.stderr || err.message || '').trim(),
+            timedOut: err.killed && err.signal === 'SIGTERM'
+          };
+          if (guardrail.risky) result.guardrail = guardrail;
+          return result;
+        }
+      }
+
+      case 'shell_background': {
+        const { action, command, id } = args;
+        if (action === 'start') {
+          if (!command) return { error: 'Command is required to start background process' };
+          const jobId = `bg_${Date.now()}`;
+          const child = spawn('powershell.exe', ['-Command', command], {
+            cwd: this.workspaceRoot,
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe']
+          });
+
+          let logs = '';
+          child.stdout?.on('data', d => { logs += d.toString(); if (logs.length > 50000) logs = logs.slice(-50000); });
+          child.stderr?.on('data', d => { logs += d.toString(); if (logs.length > 50000) logs = logs.slice(-50000); });
+
+          backgroundProcesses.set(jobId, {
+            id: jobId,
+            command,
+            pid: child.pid,
+            process: child,
+            getLogs: () => logs,
+            startedAt: new Date().toISOString()
+          });
+
+          return {
+            success: true,
+            jobId,
+            pid: child.pid,
+            command,
+            message: `Background process started with id ${jobId} (PID: ${child.pid})`
+          };
+        } else if (action === 'list') {
+          const list = Array.from(backgroundProcesses.values()).map(p => ({
+            id: p.id,
+            pid: p.pid,
+            command: p.command,
+            startedAt: p.startedAt
+          }));
+          return { processes: list };
+        } else if (action === 'stop') {
+          if (!id || !backgroundProcesses.has(id)) return { error: `No process found with id '${id}'` };
+          const item = backgroundProcesses.get(id);
+          // Defensive PID guard ported from upstream commit d117977 (reject system/invalid PIDs)
+          if (!item.pid || item.pid <= 4) {
+            return { error: `Safety Guard: Refusing to terminate system or invalid PID (${item.pid})` };
+          }
+          try {
+            if (process.platform === 'win32') {
+              exec(`taskkill /pid ${item.pid} /T /F`, () => {});
+            } else {
+              process.kill(item.pid, 'SIGTERM');
+            }
+          } catch (e) {}
+          backgroundProcesses.delete(id);
+          return { success: true, message: `Stopped background job ${id} (PID: ${item.pid})` };
+        } else if (action === 'logs') {
+          if (!id || !backgroundProcesses.has(id)) return { error: `No process found with id '${id}'` };
+          const item = backgroundProcesses.get(id);
+          return { id, logs: item.getLogs() };
+        }
+        return { error: `Unknown background action '${action}'` };
+      }
+
+      case 'git_status': {
+        try {
+          const { stdout } = await execPromise('git status --short --branch', { cwd: this.workspaceRoot });
+          return { output: stdout.trim() || 'Working directory clean' };
+        } catch (e) {
+          return { error: e.message };
+        }
+      }
+
+      case 'git_diff': {
+        try {
+          const cmd = args.staged ? 'git diff --cached' : 'git diff';
+          const fileFilter = args.file ? ` -- "${args.file}"` : '';
+          const { stdout } = await execPromise(`${cmd}${fileFilter}`, { cwd: this.workspaceRoot });
+          return { diff: stdout.trim() || 'No changes detected' };
+        } catch (e) {
+          return { error: e.message };
+        }
+      }
+
+      case 'git_commit': {
+        try {
+          if (args.files && args.files.length > 0) {
+            for (const f of args.files) {
+              await execPromise(`git add "${f}"`, { cwd: this.workspaceRoot });
+            }
+          } else {
+            await execPromise('git add -A', { cwd: this.workspaceRoot });
+          }
+          const escapedMsg = (args.message || 'Auto-commit').replace(/"/g, '\\"');
+          const { stdout } = await execPromise(`git commit -m "${escapedMsg}"`, { cwd: this.workspaceRoot });
+          return { success: true, output: stdout.trim() };
+        } catch (e) {
+          return { error: `Git commit failed: ${e.message}` };
+        }
+      }
+
+      case 'git_log': {
+        try {
+          const count = args.maxCount || 10;
+          const { stdout } = await execPromise(`git log -n ${count} --oneline`, { cwd: this.workspaceRoot });
+          return { log: stdout.trim() };
+        } catch (e) {
+          return { error: e.message };
+        }
+      }
+
+      case 'git_pull': {
+        try {
+          const { stdout, stderr } = await execPromise('git pull', { cwd: this.workspaceRoot, timeout: 60000 });
+          return { success: true, output: (stdout + '\n' + stderr).trim() };
+        } catch (e) {
+          return { error: `Git pull failed: ${e.message}` };
+        }
+      }
+
+      case 'git_push': {
+        try {
+          const { stdout, stderr } = await execPromise('git push', { cwd: this.workspaceRoot, timeout: 60000 });
+          return { success: true, output: (stdout + '\n' + stderr).trim() };
+        } catch (e) {
+          return { error: `Git push failed: ${e.message}` };
+        }
+      }
+
+      case 'git_clone': {
+        try {
+          const target = args.destination ? this.resolvePath(args.destination) : path.join(this.workspaceRoot, 'cloned-repo');
+          const { stdout, stderr } = await execPromise(`git clone "${args.url}" "${target}"`, { timeout: 180000 });
+          return { success: true, path: target, output: (stdout + '\n' + stderr).trim() };
+        } catch (e) {
+          return { error: `Git clone failed: ${e.message}` };
+        }
+      }
+
+      case 'web_search': {
+        try {
+          const q = encodeURIComponent(args.query);
+          const res = await fetch(`https://html.duckduckgo.com/html/?q=${q}`, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+          });
+          const html = await res.text();
+          // Extract basic search snippets
+          const snippets = [];
+          const regex = /<a class="result__snippet[^>]*>([\s\S]*?)<\/a>/g;
+          let m;
+          while ((m = regex.exec(html)) !== null && snippets.length < 5) {
+            snippets.push(m[1].replace(/<[^>]+>/g, '').trim());
+          }
+          return { query: args.query, results: snippets };
+        } catch (e) {
+          return { error: `Search failed: ${e.message}` };
+        }
+      }
+
+      case 'fetch_web_page': {
+        try {
+          const res = await fetch(args.url, {
+            headers: { 'User-Agent': 'WindowsHarness/1.0' }
+          });
+          const text = await res.text();
+          const clean = text.replace(/<script[\s\S]*?<\/script>/gi, '')
+            .replace(/<style[\s\S]*?<\/style>/gi, '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .substring(0, 10000);
+          return { url: args.url, content: clean };
+        } catch (e) {
+          return { error: `Fetch failed: ${e.message}` };
+        }
+      }
+
+      case 'http_request': {
+        try {
+          const options = {
+            method: args.method || 'GET',
+            headers: args.headers || {}
+          };
+          if (args.body && options.method !== 'GET') {
+            options.body = args.body;
+          }
+          const res = await fetch(args.url, options);
+          const text = await res.text();
+          return {
+            status: res.status,
+            statusText: res.statusText,
+            headers: Object.fromEntries(res.headers.entries()),
+            body: text.substring(0, 8000)
+          };
+        } catch (e) {
+          return { error: `HTTP request failed: ${e.message}` };
+        }
+      }
+
+      case 'todo_write': {
+        const harnessDir = path.join(this.workspaceRoot, '.harness');
+        if (!fs.existsSync(harnessDir)) fs.mkdirSync(harnessDir, { recursive: true });
+        const todoFile = path.join(harnessDir, 'todos.json');
+        fs.writeFileSync(todoFile, JSON.stringify(args.todos || [], null, 2), 'utf-8');
+        return { success: true, count: (args.todos || []).length, todos: args.todos };
+      }
+
+      case 'create_artifact': {
+        const artifactsDir = path.join(this.workspaceRoot, '.harness', 'artifacts');
+        if (!fs.existsSync(artifactsDir)) fs.mkdirSync(artifactsDir, { recursive: true });
+        const id = args.artifactId || `artifact_${Date.now()}`;
+        const filePath = path.join(artifactsDir, `${id}.html`);
+        fs.writeFileSync(filePath, args.html, 'utf-8');
+        return {
+          success: true,
+          artifactId: id,
+          title: args.title,
+          previewUrl: `/api/artifacts/${id}.html`,
+          message: `Artifact '${args.title}' created successfully.`
+        };
+      }
+
+      case 'doctor': {
+        const checks = {};
+        // PowerShell
+        try {
+          const { stdout } = await execPromise('powershell.exe -Command "$PSVersionTable.PSVersion.ToString()"');
+          checks.powershell = { status: 'OK', version: stdout.trim() };
+        } catch (e) {
+          checks.powershell = { status: 'FAILED', error: e.message };
+        }
+        // Git
+        try {
+          const { stdout } = await execPromise('git --version');
+          checks.git = { status: 'OK', version: stdout.trim() };
+        } catch (e) {
+          checks.git = { status: 'FAILED', error: e.message };
+        }
+        // Node
+        checks.node = { status: 'OK', version: process.version };
+        // Python
+        try {
+          const { stdout } = await execPromise('python --version');
+          checks.python = { status: 'OK', version: stdout.trim() };
+        } catch (e) {
+          checks.python = { status: 'NOT_FOUND', note: 'Optional' };
+        }
+        // Workspace
+        checks.workspace = {
+          path: this.workspaceRoot,
+          exists: fs.existsSync(this.workspaceRoot)
+        };
+        // Upstream repo
+        const upstreamPath = path.join(process.cwd(), 'temp_repo');
+        checks.upstreamRepo = {
+          exists: fs.existsSync(upstreamPath),
+          path: upstreamPath
+        };
+        // Microsoft Edge Browser Automation
+        const edgeExe = browserController.findEdgeExecutable();
+        checks.edgeBrowser = {
+          status: edgeExe ? 'OK' : 'NOT_FOUND',
+          path: edgeExe || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+        };
+
+        return {
+          system: 'Microsoft Windows',
+          timestamp: new Date().toISOString(),
+          checks
+        };
+      }
+
+      case 'ask_user': {
+        // Handled by AgentEngine pause mechanism
+        return {
+          status: 'question_submitted',
+          question: args.question,
+          options: args.options
+        };
+      }
+
+      // --- Dedicated Browser Tool Execution Handlers ---
+      case 'browser_navigate': {
+        return await browserController.navigate(args.url);
+      }
+
+      case 'browser_click': {
+        return await browserController.click({ id: args.id, selector: args.selector });
+      }
+
+      case 'browser_type': {
+        return await browserController.type({
+          text: args.text,
+          id: args.id,
+          selector: args.selector,
+          clear_first: args.clear_first !== false,
+          press_enter: args.press_enter === true
+        });
+      }
+
+      case 'browser_press_key': {
+        return await browserController.pressKey({
+          key: args.key || 'Enter'
+        });
+      }
+
+      case 'browser_scroll': {
+        return await browserController.scroll({
+          direction: args.direction || 'down',
+          amount: args.amount || 400
+        });
+      }
+
+      case 'browser_get_dom': {
+        return await browserController.getDom();
+      }
+
+      case 'browser_get_text': {
+        return await browserController.getText({
+          selector: args.selector,
+          include_links: args.include_links !== false,
+          max_length: args.max_length || 8000
+        });
+      }
+
+      case 'browser_screenshot': {
+        return await browserController.screenshot();
+      }
+
+      case 'browser_eval': {
+        return await browserController.evalCode({ code: args.code });
+      }
+
+      case 'browser_get_logs': {
+        return await browserController.getLogs({
+          level: args.level,
+          source: args.source,
+          clear: args.clear === true
+        });
+      }
+
+      case 'browser_wait_for': {
+        return await browserController.waitFor({
+          condition: args.condition || 'selector',
+          value: args.value,
+          timeout_ms: args.timeout_ms || 5000
+        });
+      }
+
+      case 'browser_back': {
+        return await browserController.back();
+      }
+
+      case 'browser_forward': {
+        return await browserController.forward();
+      }
+
+      case 'browser_refresh': {
+        return await browserController.refresh();
+      }
+
+      case 'browser_click_coords': {
+        return await browserController.clickCoords({ x: args.x, y: args.y });
+      }
+
+      case 'browser_type_text': {
+        return await browserController.typeText({ text: args.text, pressEnter: args.pressEnter });
+      }
+
+      case 'browser_select_option': {
+        return await browserController.selectOption({ id: args.id, selector: args.selector, value: args.value });
+      }
+
+      case 'browser_key_combination': {
+        return await browserController.keyCombination({ keys: args.keys });
+      }
+
+      case 'todo_write': {
+        try {
+          const todos = Array.isArray(args.todos) ? args.todos : [];
+          const harnessDir = path.join(this.workspaceRoot, '.harness-data');
+          if (!fs.existsSync(harnessDir)) {
+            fs.mkdirSync(harnessDir, { recursive: true });
+          }
+          const todoPath = path.join(harnessDir, 'todos.json');
+          fs.writeFileSync(todoPath, JSON.stringify(todos, null, 2), 'utf-8');
+          const summary = todos.map(t => {
+            const icon = t.status === 'completed' ? '✅' : t.status === 'in_progress' ? '⏳' : '⭕';
+            return `${icon} [${t.id}] ${t.task} (${t.status})`;
+          }).join('\n');
+          return {
+            success: true,
+            count: todos.length,
+            summary: summary || 'No tasks defined.'
+          };
+        } catch (e) {
+          return { error: `Failed to update tasks: ${e.message}` };
+        }
+      }
+
+      case 'todo_read': {
+        try {
+          const todoPath = path.join(this.workspaceRoot, '.harness-data', 'todos.json');
+          if (!fs.existsSync(todoPath)) {
+            return { todos: [], summary: 'No tasks checklist currently active.' };
+          }
+          const raw = fs.readFileSync(todoPath, 'utf-8');
+          const todos = JSON.parse(raw);
+          const summary = todos.map(t => {
+            const icon = t.status === 'completed' ? '✅' : t.status === 'in_progress' ? '⏳' : '⭕';
+            return `${icon} [${t.id}] ${t.task} (${t.status})`;
+          }).join('\n');
+          return { todos, summary };
+        } catch (e) {
+          return { error: `Failed to read tasks: ${e.message}` };
+        }
+      }
+
+      case 'fuzzy_edit': {
+        const filePath = this.resolvePath(args.path);
+        this.assertInsideWorkspace(filePath, fullAccess);
+        if (!fs.existsSync(filePath)) {
+          return { error: `File not found: ${args.path}` };
+        }
+        checkpointManager.recordBeforeEdit(filePath);
+        let content = fs.readFileSync(filePath, 'utf-8');
+
+        // Normalize line endings
+        const targetOld = (args.old_string || '').replace(/\r\n/g, '\n');
+        const targetNew = (args.new_string || '').replace(/\r\n/g, '\n');
+        const normalizedContent = content.replace(/\r\n/g, '\n');
+
+        if (normalizedContent.includes(targetOld)) {
+          const replaced = normalizedContent.replace(targetOld, targetNew);
+          fs.writeFileSync(filePath, replaced, 'utf-8');
+          return {
+            success: true,
+            path: args.path,
+            matchType: 'exact',
+            message: `Successfully replaced target section in ${args.path}`
+          };
+        }
+
+        // Fuzzy whitespace matching
+        const targetLines = targetOld.split('\n').map(l => l.trim()).filter(Boolean);
+        const contentLines = normalizedContent.split('\n');
+
+        let matchIdx = -1;
+        for (let i = 0; i <= contentLines.length - targetLines.length; i++) {
+          let allMatch = true;
+          for (let j = 0; j < targetLines.length; j++) {
+            if (contentLines[i + j].trim() !== targetLines[j]) {
+              allMatch = false;
+              break;
+            }
+          }
+          if (allMatch) {
+            matchIdx = i;
+            break;
+          }
+        }
+
+        if (matchIdx >= 0) {
+          contentLines.splice(matchIdx, targetLines.length, targetNew);
+          fs.writeFileSync(filePath, contentLines.join('\n'), 'utf-8');
+          return {
+            success: true,
+            path: args.path,
+            matchType: 'fuzzy_whitespace',
+            line: matchIdx + 1,
+            message: `Fuzzy matched and replaced ${targetLines.length} lines starting at line ${matchIdx + 1}`
+          };
+        }
+
+        return {
+          error: `Could not locate old_string in ${args.path}. Please verify contents using read_file.`
+        };
+      }
+
+      case 'run_tests': {
+        let testCmd = args.command;
+        if (!testCmd) {
+          const pkgPath = path.join(this.workspaceRoot, 'package.json');
+          const cargoPath = path.join(this.workspaceRoot, 'Cargo.toml');
+          const goPath = path.join(this.workspaceRoot, 'go.mod');
+          if (fs.existsSync(pkgPath)) {
+            try {
+              const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+              if (pkg.scripts && pkg.scripts.test) testCmd = 'npm test';
+            } catch (e) {}
+          }
+          if (!testCmd && fs.existsSync(cargoPath)) testCmd = 'cargo test';
+          if (!testCmd && fs.existsSync(goPath)) testCmd = 'go test ./...';
+          if (!testCmd && (fs.existsSync(path.join(this.workspaceRoot, 'pytest.ini')) || fs.existsSync(path.join(this.workspaceRoot, 'tests')))) testCmd = 'pytest';
+          if (!testCmd) {
+            try {
+              const files = fs.readdirSync(this.workspaceRoot);
+              if (files.some(f => f.endsWith('.csproj') || f.endsWith('.sln'))) {
+                testCmd = 'dotnet test';
+              }
+            } catch (e) {}
+          }
+        }
+
+        if (!testCmd) {
+          return {
+            passed: false,
+            error: 'No automated test runner detected (e.g. package.json "test" script, cargo, pytest, dotnet test). Please specify a command.'
+          };
+        }
+
+        try {
+          const timeoutMs = args.timeoutMs || 45000;
+          const { stdout, stderr } = await execPromise(testCmd, {
+            cwd: this.workspaceRoot,
+            shell: 'powershell.exe',
+            timeout: timeoutMs,
+            maxBuffer: 10 * 1024 * 1024
+          });
+          const combined = (stdout + '\n' + stderr).trim();
+          return {
+            passed: true,
+            testCommand: testCmd,
+            summary: 'Tests completed successfully with exit code 0.',
+            output: combined.slice(-12000)
+          };
+        } catch (err) {
+          const combined = ((err.stdout || '') + '\n' + (err.stderr || '') + '\n' + err.message).trim();
+          return {
+            passed: false,
+            testCommand: testCmd,
+            exitCode: err.code || 1,
+            summary: `Tests failed with exit code ${err.code || 1}.`,
+            output: combined.slice(-12000)
+          };
+        }
+      }
+
+      case 'code_lint': {
+        let lintCmd = args.command;
+        if (!lintCmd) {
+          const pkgPath = path.join(this.workspaceRoot, 'package.json');
+          if (fs.existsSync(pkgPath)) {
+            try {
+              const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+              if (pkg.scripts && pkg.scripts.lint) lintCmd = 'npm run lint';
+            } catch (e) {}
+          }
+          if (!lintCmd && fs.existsSync(path.join(this.workspaceRoot, 'Cargo.toml'))) lintCmd = 'cargo clippy';
+          if (!lintCmd && fs.existsSync(path.join(this.workspaceRoot, 'pyproject.toml'))) lintCmd = 'ruff check .';
+        }
+
+        if (!lintCmd) {
+          return {
+            passed: true,
+            message: 'No linter detected in project configuration. Code inspection passed.'
+          };
+        }
+
+        try {
+          const { stdout, stderr } = await execPromise(lintCmd, {
+            cwd: this.workspaceRoot,
+            shell: 'powershell.exe',
+            timeout: 30000
+          });
+          return {
+            passed: true,
+            lintCommand: lintCmd,
+            output: (stdout + '\n' + stderr).trim() || 'No lint issues found.'
+          };
+        } catch (err) {
+          return {
+            passed: false,
+            lintCommand: lintCmd,
+            output: ((err.stdout || '') + '\n' + (err.stderr || '')).trim()
+          };
+        }
+      }
+
+      case 'symbol_search': {
+        const query = (args.query || '').trim().toLowerCase();
+        if (!query) return { error: 'Symbol query is required' };
+
+        const symbols = [];
+        const exts = new Set(['.js', '.jsx', '.ts', '.tsx', '.py', '.cs', '.go', '.rs', '.java', '.cpp', '.h']);
+        const root = this.workspaceRoot;
+
+        function scanDir(dir, depth = 0) {
+          if (depth > 5) return;
+          try {
+            const entries = fs.readdirSync(dir, { withFileTypes: true });
+            for (const ent of entries) {
+              if (ent.name.startsWith('.') || ent.name === 'node_modules' || ent.name === 'bin' || ent.name === 'obj') continue;
+              const full = path.join(dir, ent.name);
+              if (ent.isDirectory()) {
+                scanDir(full, depth + 1);
+              } else if (exts.has(path.extname(ent.name).toLowerCase())) {
+                try {
+                  const text = fs.readFileSync(full, 'utf-8');
+                  if (!text.toLowerCase().includes(query)) continue;
+                  const lines = text.split('\n');
+                  lines.forEach((line, idx) => {
+                    if (line.toLowerCase().includes(query)) {
+                      const isDef = /^\s*(export\s+)?(default\s+)?(async\s+)?(function|class|interface|type|const|let|var|enum|def|struct|fn|pub\s+fn|public\s+|private\s+)/.test(line);
+                      if (isDef) {
+                        symbols.push({
+                          file: path.relative(root, full),
+                          line: idx + 1,
+                          code: line.trim()
+                        });
+                      }
+                    }
+                  });
+                } catch (e) {}
+              }
+            }
+          } catch (e) {}
+        }
+
+        scanDir(this.workspaceRoot);
+        return {
+          query,
+          matchCount: symbols.length,
+          symbols: symbols.slice(0, 50)
+        };
+      }
+
+      case 'secret_scan': {
+        const patterns = [
+          { name: 'AWS Access Key', regex: /AKIA[0-9A-Z]{16}/g },
+          { name: 'GitHub Personal Token', regex: /gh[pousr]_[0-9a-zA-Z]{36}/g },
+          { name: 'OpenAI API Key', regex: /sk-[a-zA-Z0-9T3BlbkFJ]{20,}/g },
+          { name: 'Google API Key', regex: /AIza[0-9A-Za-z-_]{35}/g },
+          { name: 'Stripe Live Key', regex: /sk_live_[0-9a-zA-Z]{24}/g },
+          { name: 'Private Key Header', regex: /-----BEGIN\s+(RSA|EC|DSA|OPENSSH)?\s*PRIVATE KEY-----/g },
+          { name: 'Generic Secret in Code', regex: /(?:password|secret|api_key|apikey|auth_token)\s*[:=]\s*['"][a-zA-Z0-9_\-.~!@#$%^&*]{8,}['"]/gi }
+        ];
+
+        const findings = [];
+        const skipDirs = new Set(['node_modules', '.git', '.harness-data', 'bin', 'obj', 'dist', 'out']);
+        const root = this.workspaceRoot;
+
+        function walk(dir) {
+          try {
+            const list = fs.readdirSync(dir, { withFileTypes: true });
+            for (const item of list) {
+              if (skipDirs.has(item.name)) continue;
+              const full = path.join(dir, item.name);
+              if (item.isDirectory()) {
+                walk(full);
+              } else if (item.isFile() && item.name !== 'package-lock.json') {
+                try {
+                  const stat = fs.statSync(full);
+                  if (stat.size > 1024 * 1024) continue;
+                  const text = fs.readFileSync(full, 'utf-8');
+                  const rel = path.relative(root, full);
+                  for (const pat of patterns) {
+                    let match;
+                    while ((match = pat.regex.exec(text)) !== null) {
+                      findings.push({
+                        type: pat.name,
+                        file: rel,
+                        snippet: match[0].slice(0, 6) + '...' + match[0].slice(-4),
+                        index: match.index
+                      });
+                    }
+                  }
+                } catch (e) {}
+              }
+            }
+          } catch (e) {}
+        }
+
+        walk(this.workspaceRoot);
+        return {
+          clean: findings.length === 0,
+          totalFindings: findings.length,
+          findings: findings.slice(0, 30),
+          recommendation: findings.length === 0 ? 'No security leaks detected.' : 'Remove hardcoded secrets and store them in environment variables.'
+        };
+      }
+
+      case 'skill_execute': {
+        skillsManager.setWorkspace(this.workspaceRoot);
+        const skill = skillsManager.getSkill(args.skillId);
+        if (!skill) {
+          const available = skillsManager.getAllSkills().map(s => s.id);
+          return {
+            error: `Skill '${args.skillId}' not found. Available skills: ${available.join(', ')}`
+          };
+        }
+        return {
+          success: true,
+          skillId: skill.id,
+          name: skill.name,
+          category: skill.category,
+          origin: skill.origin || (skill.source === 'workspace' ? 'WORKSPACE' : 'GLOBAL'),
+          source: skill.source,
+          guidelines: skill.promptTemplate,
+          instructions: `Apply the '${skill.name}' methodology to fulfill the active task.`
+        };
+      }
+
+      case 'system_info': {
+        let psVersion = 'Unknown';
+        try {
+          const { stdout } = await execPromise('powershell -NoProfile -Command "$PSVersionTable.PSVersion.ToString()"', { timeout: 5000 });
+          psVersion = stdout.trim();
+        } catch (e) {}
+
+        return {
+          platform: 'win32',
+          osRelease: os.release(),
+          architecture: os.arch(),
+          totalMemoryGB: (os.totalmem() / (1024 ** 3)).toFixed(2),
+          freeMemoryGB: (os.freemem() / (1024 ** 3)).toFixed(2),
+          cpuCount: os.cpus().length,
+          cpuModel: os.cpus()[0]?.model || 'Unknown',
+          nodeVersion: process.version,
+          powershellVersion: psVersion,
+          hostname: os.hostname(),
+          uptimeHours: (os.uptime() / 3600).toFixed(1)
+        };
+      }
+
+      case 'repomap': {
+        try {
+          const mapResult = generateRepoMap(this.workspaceRoot, {
+            path: args.path,
+            maxDepth: args.maxDepth || 3
+          });
+          return mapResult;
+        } catch (e) {
+          return { error: `Failed to generate repo map: ${e.message}` };
+        }
+      }
+
+      default:
+        return { error: `Tool '${name}' is not recognized.` };
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "name": "windows-harness",
+  "version": "1.1.0",
+  "type": "module",
+  "description": "Windows Harness - Autonomous AI Coding Agent for Microsoft Windows (Ported from Sanuu7/AndroidHarness with Live Upstream Sync)",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "app": "node server/index.js --launch",
+    "check-updates": "node server/scripts/check-updates.js",
+    "test": "node --test \"tests/*.test.js\"",
+    "test:watch": "node --test --watch \"tests/*.test.js\"",
+    "lint": "eslint server/ public/app.js tests/",
+    "lint:fix": "eslint --fix server/ public/app.js tests/",
+    "format": "prettier --write \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"*.{js,json}\"",
+    "format:check": "prettier --check \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"*.{js,json}\"",
+    "verify": "npm run lint && npm test"
+  },
+  "keywords": [
+    "ai-agent",
+    "coding-agent",
+    "windows",
+    "androidharness",
+    "llm",
+    "autonomous"
+  ],
+  "author": "Windows Harness Contributors",
+  "license": "MIT",
+  "dependencies": {
+    "cors": "2.8.6",
+    "express": "4.22.3",
+    "puppeteer-core": "25.15.0",
+    "ws": "8.22.0"
+  },
+  "devDependencies": {
+    "eslint": "^10.0.0",
+    "prettier": "^3.3.0"
+  }
+}
