@@ -8,6 +8,9 @@ import { browserController } from '../browser/browserController.js';
 import { generateRepoMap } from '../repomap.js';
 import { skillsManager } from '../skills/index.js';
 import { assessCommandSafety } from '../lib/security.js';
+import { mcpManager } from '../mcpManager.js';
+import { agentMemory } from '../memory.js';
+import { summarizeContext } from '../lib/contextBudget.js';
 
 const execPromise = util.promisify(exec);
 
@@ -37,7 +40,9 @@ export class ToolRegistry {
     const resolved = path.resolve(targetPath);
     const root = path.resolve(this.workspaceRoot);
     if (!resolved.startsWith(root)) {
-      throw new Error(`Access denied: path '${targetPath}' is outside workspace '${this.workspaceRoot}' (enable Full Access in settings if desired).`);
+      throw new Error(
+        `Access denied: path '${targetPath}' is outside workspace '${this.workspaceRoot}' (enable Full Access in settings if desired).`,
+      );
     }
   }
 
@@ -53,37 +58,39 @@ export class ToolRegistry {
           properties: {
             path: { type: 'string', description: 'Relative path to the file' },
             startLine: { type: 'integer', description: '1-indexed starting line (optional)' },
-            lineCount: { type: 'integer', description: 'Number of lines to read (optional)' }
+            lineCount: { type: 'integer', description: 'Number of lines to read (optional)' },
           },
-          required: ['path']
-        }
+          required: ['path'],
+        },
       },
       {
         name: 'write_file',
-        description: 'Create or completely overwrite a file with given content. Parent directories are created automatically.',
+        description:
+          'Create or completely overwrite a file with given content. Parent directories are created automatically.',
         readOnly: false,
         parameters: {
           type: 'object',
           properties: {
             path: { type: 'string', description: 'Relative path to the file' },
-            content: { type: 'string', description: 'Full text content to write' }
+            content: { type: 'string', description: 'Full text content to write' },
           },
-          required: ['path', 'content']
-        }
+          required: ['path', 'content'],
+        },
       },
       {
         name: 'edit_file',
-        description: 'Perform a targeted string replacement in an existing file. Replaces unique old_string with new_string.',
+        description:
+          'Perform a targeted string replacement in an existing file. Replaces unique old_string with new_string.',
         readOnly: false,
         parameters: {
           type: 'object',
           properties: {
             path: { type: 'string', description: 'Relative path to the file' },
             old_string: { type: 'string', description: 'Exact text segment to replace' },
-            new_string: { type: 'string', description: 'Replacement text' }
+            new_string: { type: 'string', description: 'Replacement text' },
           },
-          required: ['path', 'old_string', 'new_string']
-        }
+          required: ['path', 'old_string', 'new_string'],
+        },
       },
       {
         name: 'apply_patch',
@@ -92,10 +99,10 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            patch: { type: 'string', description: 'Standard unified diff patch content' }
+            patch: { type: 'string', description: 'Standard unified diff patch content' },
           },
-          required: ['patch']
-        }
+          required: ['patch'],
+        },
       },
       {
         name: 'list_dir',
@@ -106,9 +113,9 @@ export class ToolRegistry {
           properties: {
             path: { type: 'string', description: 'Relative folder path (defaults to workspace root)' },
             recursive: { type: 'boolean', description: 'Whether to list subdirectories recursively' },
-            maxDepth: { type: 'integer', description: 'Max depth if recursive' }
-          }
-        }
+            maxDepth: { type: 'integer', description: 'Max depth if recursive' },
+          },
+        },
       },
       {
         name: 'search_files',
@@ -118,24 +125,25 @@ export class ToolRegistry {
           type: 'object',
           properties: {
             query: { type: 'string', description: 'Filename substring or glob pattern to search for' },
-            path: { type: 'string', description: 'Subdirectory to search inside' }
+            path: { type: 'string', description: 'Subdirectory to search inside' },
           },
-          required: ['query']
-        }
+          required: ['query'],
+        },
       },
       {
         name: 'grep',
-        description: 'Search file contents using regular expressions or literal strings, returning matching lines and line numbers.',
+        description:
+          'Search file contents using regular expressions or literal strings, returning matching lines and line numbers.',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
             pattern: { type: 'string', description: 'Regex or text pattern to search for' },
             path: { type: 'string', description: 'Subdirectory or specific file' },
-            caseSensitive: { type: 'boolean', description: 'Whether search is case-sensitive' }
+            caseSensitive: { type: 'boolean', description: 'Whether search is case-sensitive' },
           },
-          required: ['pattern']
-        }
+          required: ['pattern'],
+        },
       },
       {
         name: 'file_info',
@@ -144,10 +152,10 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            path: { type: 'string', description: 'Relative path to the file' }
+            path: { type: 'string', description: 'Relative path to the file' },
           },
-          required: ['path']
-        }
+          required: ['path'],
+        },
       },
       {
         name: 'move_file',
@@ -158,10 +166,10 @@ export class ToolRegistry {
           properties: {
             source: { type: 'string', description: 'Source file path' },
             destination: { type: 'string', description: 'Destination file path' },
-            overwrite: { type: 'boolean', description: 'Allow overwriting existing destination' }
+            overwrite: { type: 'boolean', description: 'Allow overwriting existing destination' },
           },
-          required: ['source', 'destination']
-        }
+          required: ['source', 'destination'],
+        },
       },
       {
         name: 'delete_file',
@@ -171,29 +179,34 @@ export class ToolRegistry {
           type: 'object',
           properties: {
             path: { type: 'string', description: 'Path to file or folder to delete' },
-            recursive: { type: 'boolean', description: 'Required when deleting non-empty directories' }
+            recursive: { type: 'boolean', description: 'Required when deleting non-empty directories' },
           },
-          required: ['path']
-        }
+          required: ['path'],
+        },
       },
       {
         name: 'shell',
-        description: 'Execute a command in Microsoft Windows (via PowerShell). Captures stdout, stderr, and exit code with a timeout.',
+        description:
+          'Execute a command in Microsoft Windows (via PowerShell). Captures stdout, stderr, and exit code with a timeout.',
         readOnly: false,
         isRisky: true,
         parameters: {
           type: 'object',
           properties: {
             command: { type: 'string', description: 'The command string to execute in Windows PowerShell' },
-            cwd: { type: 'string', description: 'Working directory relative to workspace root (defaults to workspace)' },
-            timeoutMs: { type: 'integer', description: 'Timeout in milliseconds (defaults to 30000)' }
+            cwd: {
+              type: 'string',
+              description: 'Working directory relative to workspace root (defaults to workspace)',
+            },
+            timeoutMs: { type: 'integer', description: 'Timeout in milliseconds (defaults to 30000)' },
           },
-          required: ['command']
-        }
+          required: ['command'],
+        },
       },
       {
         name: 'shell_background',
-        description: 'Start, list, or stop long-running background processes (e.g. dev servers, watcher scripts) on Windows.',
+        description:
+          'Start, list, or stop long-running background processes (e.g. dev servers, watcher scripts) on Windows.',
         readOnly: false,
         isRisky: true,
         parameters: {
@@ -201,16 +214,16 @@ export class ToolRegistry {
           properties: {
             action: { type: 'string', enum: ['start', 'list', 'stop', 'logs'], description: 'Action to perform' },
             command: { type: 'string', description: 'Command to run (for start)' },
-            id: { type: 'string', description: 'Background job ID (for stop or logs)' }
+            id: { type: 'string', description: 'Background job ID (for stop or logs)' },
           },
-          required: ['action']
-        }
+          required: ['action'],
+        },
       },
       {
         name: 'git_status',
         description: 'Run git status on the workspace and return staged/unstaged changes and current branch.',
         readOnly: true,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'git_diff',
@@ -220,9 +233,9 @@ export class ToolRegistry {
           type: 'object',
           properties: {
             staged: { type: 'boolean', description: 'Show staged diff if true' },
-            file: { type: 'string', description: 'Filter diff to a specific file' }
-          }
-        }
+            file: { type: 'string', description: 'Filter diff to a specific file' },
+          },
+        },
       },
       {
         name: 'git_commit',
@@ -233,10 +246,10 @@ export class ToolRegistry {
           type: 'object',
           properties: {
             message: { type: 'string', description: 'Commit message' },
-            files: { type: 'array', items: { type: 'string' }, description: 'Specific files to commit (or all)' }
+            files: { type: 'array', items: { type: 'string' }, description: 'Specific files to commit (or all)' },
           },
-          required: ['message']
-        }
+          required: ['message'],
+        },
       },
       {
         name: 'git_log',
@@ -245,22 +258,22 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            maxCount: { type: 'integer', description: 'Number of commits to return (defaults to 10)' }
-          }
-        }
+            maxCount: { type: 'integer', description: 'Number of commits to return (defaults to 10)' },
+          },
+        },
       },
       {
         name: 'git_pull',
         description: 'Pull remote changes from GitHub or upstream git repository.',
         readOnly: false,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'git_push',
         description: 'Push committed changes to remote GitHub repository.',
         readOnly: false,
         isRisky: true,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'git_clone',
@@ -270,10 +283,80 @@ export class ToolRegistry {
           type: 'object',
           properties: {
             url: { type: 'string', description: 'Git repository URL' },
-            destination: { type: 'string', description: 'Destination folder name or relative path' }
+            destination: { type: 'string', description: 'Destination folder name or relative path' },
           },
-          required: ['url']
-        }
+          required: ['url'],
+        },
+      },
+      {
+        name: 'git_branch',
+        description: 'List branches, create a new branch, or delete a branch in the current repository.',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['list', 'create', 'delete'],
+              description:
+                "Branch operation. 'list' (default) shows all branches. 'create' makes a new branch. 'delete' removes a branch.",
+            },
+            name: { type: 'string', description: 'Branch name (required for create/delete)' },
+            base: { type: 'string', description: 'Branch to branch from when creating (defaults to current HEAD)' },
+          },
+        },
+      },
+      {
+        name: 'git_checkout',
+        description: 'Switch to an existing branch or create and switch to a new branch.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            branch: { type: 'string', description: 'Branch name to switch to' },
+            create: { type: 'boolean', description: 'Create the branch if it does not exist before switching' },
+          },
+          required: ['branch'],
+        },
+      },
+      {
+        name: 'git_reset',
+        description:
+          'Reset the current branch to a previous commit. Use "soft" to keep changes staged, "mixed" to keep working changes, or "hard" to discard all changes (risky).',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            target: { type: 'string', description: 'Commit ref to reset to (defaults to HEAD)' },
+            mode: {
+              type: 'string',
+              enum: ['soft', 'mixed', 'hard'],
+              description:
+                "Reset mode. 'soft' keeps changes staged, 'mixed' keeps working changes unstaged (default), 'hard' discards all uncommitted changes.",
+            },
+          },
+        },
+      },
+      {
+        name: 'git_stash',
+        description: 'Stash uncommitted changes (save/list/pop) to work on something else and restore later.',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['save', 'list', 'pop', 'apply', 'drop'],
+              description:
+                "Stash operation. 'save' stashes working changes, 'list' shows stashes, 'pop' restores and removes the most recent stash, 'apply' restores without removing, 'drop' deletes a stash.",
+            },
+            message: { type: 'string', description: 'Optional message for a saved stash' },
+            index: { type: 'string', description: 'Stash reference for pop/apply/drop (defaults to stash@{0})' },
+          },
+        },
       },
       {
         name: 'web_search',
@@ -282,10 +365,10 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            query: { type: 'string', description: 'Search keywords or query' }
+            query: { type: 'string', description: 'Search keywords or query' },
           },
-          required: ['query']
-        }
+          required: ['query'],
+        },
       },
       {
         name: 'fetch_web_page',
@@ -294,10 +377,10 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            url: { type: 'string', description: 'Public URL to fetch' }
+            url: { type: 'string', description: 'Public URL to fetch' },
           },
-          required: ['url']
-        }
+          required: ['url'],
+        },
       },
       {
         name: 'http_request',
@@ -309,84 +392,94 @@ export class ToolRegistry {
             url: { type: 'string', description: 'Destination URL' },
             method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'DELETE'], description: 'HTTP method' },
             headers: { type: 'object', description: 'Headers dictionary' },
-            body: { type: 'string', description: 'Request body' }
+            body: { type: 'string', description: 'Request body' },
           },
-          required: ['url']
-        }
+          required: ['url'],
+        },
       },
       {
         name: 'fuzzy_edit',
-        description: 'Resilient file content replacement that handles line ending and whitespace indentation variations automatically.',
+        description:
+          'Resilient file content replacement that handles line ending and whitespace indentation variations automatically.',
         readOnly: false,
         parameters: {
           type: 'object',
           properties: {
             path: { type: 'string', description: 'Relative path to file' },
             old_string: { type: 'string', description: 'Code block to locate and replace' },
-            new_string: { type: 'string', description: 'New replacement code' }
+            new_string: { type: 'string', description: 'New replacement code' },
           },
-          required: ['path', 'old_string', 'new_string']
-        }
+          required: ['path', 'old_string', 'new_string'],
+        },
       },
       {
         name: 'run_tests',
-        description: 'Auto-detect and run workspace test suite (npm test, cargo test, pytest, go test, dotnet test) and return structured test status.',
+        description:
+          'Auto-detect and run workspace test suite (npm test, cargo test, pytest, go test, dotnet test) and return structured test status.',
         readOnly: false,
         isRisky: true,
         parameters: {
           type: 'object',
           properties: {
             command: { type: 'string', description: 'Custom test command (optional, auto-detected if omitted)' },
-            timeoutMs: { type: 'integer', description: 'Timeout in ms (default: 45000)' }
-          }
-        }
+            timeoutMs: { type: 'integer', description: 'Timeout in ms (default: 45000)' },
+          },
+        },
       },
       {
         name: 'code_lint',
-        description: 'Auto-detect and run project linters (ESLint, Prettier, Ruff, Cargo Clippy) to verify code style and syntax.',
+        description:
+          'Auto-detect and run project linters (ESLint, Prettier, Ruff, Cargo Clippy) to verify code style and syntax.',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
-            command: { type: 'string', description: 'Custom lint command (optional, auto-detected if omitted)' }
-          }
-        }
+            command: { type: 'string', description: 'Custom lint command (optional, auto-detected if omitted)' },
+          },
+        },
       },
       {
         name: 'symbol_search',
-        description: 'Fast symbol indexing and search across source files (functions, classes, interfaces, types, methods, structs).',
+        description:
+          'Fast symbol indexing and search across source files (functions, classes, interfaces, types, methods, structs).',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
-            query: { type: 'string', description: 'Symbol name or keyword to find' }
+            query: { type: 'string', description: 'Symbol name or keyword to find' },
           },
-          required: ['query']
-        }
+          required: ['query'],
+        },
       },
       {
         name: 'secret_scan',
-        description: 'Deep security scanner detecting hardcoded secrets, leaked API keys (AWS, GitHub, OpenAI, Google, Stripe), and private keys in the workspace.',
+        description:
+          'Deep security scanner detecting hardcoded secrets, leaked API keys (AWS, GitHub, OpenAI, Google, Stripe), and private keys in the workspace.',
         readOnly: true,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'skill_execute',
-        description: 'Consult and execute an expert methodology from the Windows Harness Skills Library (e.g. tdd-workflow, security-audit, performance-profiler, code-refactoring, web-researcher, windows-automation, api-craft, git-power).',
+        description:
+          'Consult and execute an expert methodology from the Windows Harness Skills Library (e.g. tdd-workflow, security-audit, performance-profiler, code-refactoring, web-researcher, windows-automation, api-craft, git-power).',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
-            skillId: { type: 'string', description: 'ID of skill to execute (e.g. tdd-workflow, security-audit, etc.)' }
+            skillId: {
+              type: 'string',
+              description: 'ID of skill to execute (e.g. tdd-workflow, security-audit, etc.)',
+            },
           },
-          required: ['skillId']
-        }
+          required: ['skillId'],
+        },
       },
       {
         name: 'system_info',
-        description: 'Query native Windows system telemetry: CPU, RAM, Windows OS build, PowerShell version, architecture, and uptime.',
+        description:
+          'Query native Windows system telemetry: CPU, RAM, Windows OS build, PowerShell version, architecture, and uptime.',
         readOnly: true,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'create_artifact',
@@ -397,34 +490,37 @@ export class ToolRegistry {
           properties: {
             title: { type: 'string', description: 'Title of the artifact' },
             html: { type: 'string', description: 'Self-contained HTML with inline CSS/JS' },
-            artifactId: { type: 'string', description: 'Unique identifier for updates' }
+            artifactId: { type: 'string', description: 'Unique identifier for updates' },
           },
-          required: ['title', 'html']
-        }
+          required: ['title', 'html'],
+        },
       },
       {
         name: 'doctor',
-        description: 'Run diagnostic self-tests on the Windows environment (PowerShell, Git, Node, Python, upstream repo sync).',
+        description:
+          'Run diagnostic self-tests on the Windows environment (PowerShell, Git, Node, Python, upstream repo sync).',
         readOnly: true,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'ask_user',
-        description: 'Ask the user a clarifying question with optional multiple-choice options when an ambiguous decision is needed.',
+        description:
+          'Ask the user a clarifying question with optional multiple-choice options when an ambiguous decision is needed.',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
             question: { type: 'string', description: 'Question text to present to the user' },
             options: { type: 'array', items: { type: 'string' }, description: 'Selectable answer choices (optional)' },
-            multiSelect: { type: 'boolean', description: 'Allow user to pick more than one option' }
+            multiSelect: { type: 'boolean', description: 'Allow user to pick more than one option' },
           },
-          required: ['question']
-        }
+          required: ['question'],
+        },
       },
       {
         name: 'todo_write',
-        description: 'Update the persistent task checklist for tracking multi-step workflows. Each item has id, task description, and status: pending, in_progress, completed.',
+        description:
+          'Update the persistent task checklist for tracking multi-step workflows. Each item has id, task description, and status: pending, in_progress, completed.',
         readOnly: false,
         parameters: {
           type: 'object',
@@ -436,58 +532,138 @@ export class ToolRegistry {
                 properties: {
                   id: { type: 'string', description: 'Unique task id e.g. task-1' },
                   task: { type: 'string', description: 'Actionable description of the task' },
-                  status: { type: 'string', enum: ['pending', 'in_progress', 'completed'], description: 'Task status' }
+                  status: { type: 'string', enum: ['pending', 'in_progress', 'completed'], description: 'Task status' },
                 },
-                required: ['id', 'task', 'status']
+                required: ['id', 'task', 'status'],
               },
-              description: 'Complete updated list of tasks'
-            }
+              description: 'Complete updated list of tasks',
+            },
           },
-          required: ['todos']
-        }
+          required: ['todos'],
+        },
       },
       {
         name: 'todo_read',
         description: 'Read the current persistent task checklist to review pending and completed steps.',
         readOnly: true,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
+      },
+      // Persistent Agent Memory tools (cross-session recall)
+      {
+        name: 'memory_store',
+        description:
+          'Persist a fact, decision, convention, or lesson learned to the agent\u2019s long-term memory for recall in this and future sessions. Use when you discover something worth remembering (e.g. a project convention, an environment quirk, a user preference, an architectural decision).',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            content: { type: 'string', description: 'The memory content / fact / decision to remember' },
+            tags: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Optional search tags (e.g. ["convention", "windows"])',
+            },
+            importance: { type: 'integer', description: 'Importance 1 (low) to 5 (critical). Default 3.' },
+          },
+          required: ['content'],
+        },
+      },
+      {
+        name: 'memory_recall',
+        description:
+          'Search long-term memory and return the most relevant remembered facts for a query. Use before starting a task that may relate to prior work, project conventions, or previously learned environment knowledge.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Keyword / topic to search for' },
+            limit: { type: 'integer', description: 'Maximum results to return (default 5)' },
+            minImportance: { type: 'integer', description: 'Only return memories at or above this importance (1-5)' },
+          },
+          required: ['query'],
+        },
+      },
+      {
+        name: 'memory_list',
+        description: 'List all stored memories, optionally filtered by tag.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            tag: { type: 'string', description: 'Optional tag filter' },
+            limit: { type: 'integer', description: 'Maximum results (default 100)' },
+          },
+        },
+      },
+      {
+        name: 'memory_forget',
+        description: 'Delete a memory entry by its id.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'integer', description: 'Memory entry id to delete' },
+          },
+          required: ['id'],
+        },
+      },
+      {
+        name: 'memory_stats',
+        description: 'Show memory store statistics (total entries, importance distribution).',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} },
+      },
+      // Context budget / awareness tool
+      {
+        name: 'context_status',
+        description:
+          'Report the current conversation context usage: estimated tokens, soft/hard limits, utilization, and largest message. Use when the task may be long or when history is large.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'repomap',
-        description: 'Query the AST and symbol-level map of the codebase, extracting classes, functions, routes, and exports.',
+        description:
+          'Query the AST and symbol-level map of the codebase, extracting classes, functions, routes, and exports.',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
             path: { type: 'string', description: 'Subdirectory path to map (defaults to workspace root)' },
-            maxDepth: { type: 'integer', description: 'Maximum directory depth (default: 3)' }
-          }
-        }
+            maxDepth: { type: 'integer', description: 'Maximum directory depth (default: 3)' },
+          },
+        },
       },
       // 12 Dedicated Browser Automation Tools (Upstream AndroidHarness Port)
       {
         name: 'browser_navigate',
-        description: 'Navigate the dedicated browser to a remote URL, local server port (e.g. 3000), or workspace file path.',
+        description:
+          'Navigate the dedicated browser to a remote URL, local server port (e.g. 3000), or workspace file path.',
         readOnly: false,
         parameters: {
           type: 'object',
           properties: {
-            url: { type: 'string', description: 'Destination URL (https://...), localhost port (e.g. "3000" or ":5173"), or relative workspace HTML file path' }
+            url: {
+              type: 'string',
+              description:
+                'Destination URL (https://...), localhost port (e.g. "3000" or ":5173"), or relative workspace HTML file path',
+            },
           },
-          required: ['url']
-        }
+          required: ['url'],
+        },
       },
       {
         name: 'browser_click',
-        description: 'Click an interactive DOM element using either its numeric [id] handle assigned by browser_get_dom or a CSS selector.',
+        description:
+          'Click an interactive DOM element using either its numeric [id] handle assigned by browser_get_dom or a CSS selector.',
         readOnly: false,
         parameters: {
           type: 'object',
           properties: {
             id: { type: 'integer', description: 'Numeric ID assigned to the interactive element in the DOM state' },
-            selector: { type: 'string', description: 'CSS selector (optional fallback if id is not specified)' }
-          }
-        }
+            selector: { type: 'string', description: 'CSS selector (optional fallback if id is not specified)' },
+          },
+        },
       },
       {
         name: 'browser_type',
@@ -500,10 +676,13 @@ export class ToolRegistry {
             id: { type: 'integer', description: 'Numeric ID of the input element' },
             selector: { type: 'string', description: 'CSS selector of the input element' },
             clear_first: { type: 'boolean', description: 'Whether to clear existing text first (default: true)' },
-            press_enter: { type: 'boolean', description: 'Whether to press Enter immediately after typing to submit (default: false)' }
+            press_enter: {
+              type: 'boolean',
+              description: 'Whether to press Enter immediately after typing to submit (default: false)',
+            },
           },
-          required: ['text']
-        }
+          required: ['text'],
+        },
       },
       {
         name: 'browser_press_key',
@@ -512,9 +691,9 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            key: { type: 'string', description: 'Key name (default: "Enter", or "Escape", "Tab", etc.)' }
-          }
-        }
+            key: { type: 'string', description: 'Key name (default: "Enter", or "Escape", "Tab", etc.)' },
+          },
+        },
       },
       {
         name: 'browser_scroll',
@@ -523,44 +702,52 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: 'Scroll direction (default: down)' },
-            amount: { type: 'integer', description: 'Pixel distance to scroll (default: 400)' }
-          }
-        }
+            direction: {
+              type: 'string',
+              enum: ['up', 'down', 'left', 'right'],
+              description: 'Scroll direction (default: down)',
+            },
+            amount: { type: 'integer', description: 'Pixel distance to scroll (default: 400)' },
+          },
+        },
       },
       {
         name: 'browser_get_dom',
-        description: 'Extract the active DOM interactive element index, current URL, document title, and text summary without navigating.',
+        description:
+          'Extract the active DOM interactive element index, current URL, document title, and text summary without navigating.',
         readOnly: true,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'browser_get_text',
-        description: 'Extract clean, readable text, markdown headings, tables, and lists from the active page or a specific CSS selector (e.g. "article", "main", ".markdown-body", "table"). Ideal for reading documentation, articles, and data without messy raw DOM tokens.',
+        description:
+          'Extract clean, readable text, markdown headings, tables, and lists from the active page or a specific CSS selector (e.g. "article", "main", ".markdown-body", "table"). Ideal for reading documentation, articles, and data without messy raw DOM tokens.',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
             selector: {
               type: 'string',
-              description: 'Optional CSS selector to extract from (e.g. "article", "main", "#content", "table"). Defaults to main content area.'
+              description:
+                'Optional CSS selector to extract from (e.g. "article", "main", "#content", "table"). Defaults to main content area.',
             },
             include_links: {
               type: 'boolean',
-              description: 'Whether to preserve links in [Text](url) markdown format. Default is true.'
+              description: 'Whether to preserve links in [Text](url) markdown format. Default is true.',
             },
             max_length: {
               type: 'number',
-              description: 'Maximum characters of text to return (default 8000).'
-            }
-          }
-        }
+              description: 'Maximum characters of text to return (default 8000).',
+            },
+          },
+        },
       },
       {
         name: 'browser_screenshot',
-        description: 'Capture a high-resolution PNG screenshot of the current browser viewport to disk and return preview link.',
+        description:
+          'Capture a high-resolution PNG screenshot of the current browser viewport to disk and return preview link.',
         readOnly: true,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'browser_eval',
@@ -569,68 +756,75 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            code: { type: 'string', description: 'JavaScript code to evaluate' }
+            code: { type: 'string', description: 'JavaScript code to evaluate' },
           },
-          required: ['code']
-        }
+          required: ['code'],
+        },
       },
       {
         name: 'browser_get_logs',
-        description: 'Retrieve buffered browser console logs (console.log, console.error, console.warn) and unhandled JS exceptions.',
+        description:
+          'Retrieve buffered browser console logs (console.log, console.error, console.warn) and unhandled JS exceptions.',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
-            level: { type: 'string', enum: ['LOG', 'WARN', 'ERROR', 'DEBUG'], description: 'Filter by console severity' },
+            level: {
+              type: 'string',
+              enum: ['LOG', 'WARN', 'ERROR', 'DEBUG'],
+              description: 'Filter by console severity',
+            },
             source: { type: 'string', description: 'Filter by script source URL' },
-            clear: { type: 'boolean', description: 'Clear buffer after retrieving (default: false)' }
-          }
-        }
+            clear: { type: 'boolean', description: 'Clear buffer after retrieving (default: false)' },
+          },
+        },
       },
       {
         name: 'browser_wait_for',
-        description: 'Poll until a DOM element selector, text content, or URL substring appears, or timeout expires (max 30s).',
+        description:
+          'Poll until a DOM element selector, text content, or URL substring appears, or timeout expires (max 30s).',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
             condition: { type: 'string', enum: ['selector', 'text', 'url_contains'], description: 'Condition type' },
             value: { type: 'string', description: 'Selector string, text substring, or URL fragment to match' },
-            timeout_ms: { type: 'integer', description: 'Timeout in milliseconds (default: 5000, max: 30000)' }
+            timeout_ms: { type: 'integer', description: 'Timeout in milliseconds (default: 5000, max: 30000)' },
           },
-          required: ['value']
-        }
+          required: ['value'],
+        },
       },
       {
         name: 'browser_back',
         description: 'Navigate backward in the dedicated browser history.',
         readOnly: false,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'browser_forward',
         description: 'Navigate forward in the dedicated browser history.',
         readOnly: false,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'browser_refresh',
         description: 'Reload the current page in the dedicated browser.',
         readOnly: false,
-        parameters: { type: 'object', properties: {} }
+        parameters: { type: 'object', properties: {} },
       },
       {
         name: 'browser_click_coords',
-        description: 'Click exact viewport coordinates (x, y) in the browser (e.g. for canvas, maps, custom UI, or click-to-focus).',
+        description:
+          'Click exact viewport coordinates (x, y) in the browser (e.g. for canvas, maps, custom UI, or click-to-focus).',
         readOnly: false,
         parameters: {
           type: 'object',
           properties: {
             x: { type: 'number', description: 'X coordinate in 1280px viewport width' },
-            y: { type: 'number', description: 'Y coordinate in 800px viewport height' }
+            y: { type: 'number', description: 'Y coordinate in 800px viewport height' },
           },
-          required: ['x', 'y']
-        }
+          required: ['x', 'y'],
+        },
       },
       {
         name: 'browser_type_text',
@@ -640,10 +834,10 @@ export class ToolRegistry {
           type: 'object',
           properties: {
             text: { type: 'string', description: 'Text characters to type' },
-            pressEnter: { type: 'boolean', description: 'Whether to press Enter after typing' }
+            pressEnter: { type: 'boolean', description: 'Whether to press Enter after typing' },
           },
-          required: ['text']
-        }
+          required: ['text'],
+        },
       },
       {
         name: 'browser_select_option',
@@ -654,10 +848,10 @@ export class ToolRegistry {
           properties: {
             id: { type: 'number', description: 'Numeric ID assigned by browser_get_dom' },
             selector: { type: 'string', description: 'CSS selector' },
-            value: { type: 'string', description: 'Option value to select' }
+            value: { type: 'string', description: 'Option value to select' },
           },
-          required: ['value']
-        }
+          required: ['value'],
+        },
       },
       {
         name: 'browser_key_combination',
@@ -666,11 +860,11 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            keys: { type: 'string', description: 'Key combination string e.g. "Control+A" or "Escape"' }
+            keys: { type: 'string', description: 'Key combination string e.g. "Control+A" or "Escape"' },
           },
-          required: ['keys']
-        }
-      }
+          required: ['keys'],
+        },
+      },
     ];
 
     // Normalize mode: 'ACT' -> 'CODE', 'PLAN' -> 'ARCHITECT'
@@ -680,55 +874,150 @@ export class ToolRegistry {
 
     if (normMode === 'ARCHITECT') {
       const architectAllowed = new Set([
-        'read_file', 'list_dir', 'search_files', 'grep', 'file_info',
-        'repomap', 'symbol_search', 'todo_write', 'todo_read', 'create_artifact', 'ask_user',
-        'git_status', 'git_diff', 'git_log', 'skill_execute', 'system_info'
+        'read_file',
+        'list_dir',
+        'search_files',
+        'grep',
+        'file_info',
+        'repomap',
+        'symbol_search',
+        'todo_write',
+        'todo_read',
+        'create_artifact',
+        'ask_user',
+        'git_status',
+        'git_diff',
+        'git_log',
+        'skill_execute',
+        'system_info',
       ]);
       return allTools.filter(t => architectAllowed.has(t.name));
     }
 
     if (normMode === 'ASK') {
       const askAllowed = new Set([
-        'read_file', 'list_dir', 'search_files', 'grep', 'file_info',
-        'repomap', 'symbol_search', 'git_status', 'git_diff', 'git_log', 'ask_user', 'doctor',
-        'browser_navigate', 'browser_get_dom', 'browser_get_text', 'browser_screenshot', 'browser_get_logs',
-        'skill_execute', 'system_info'
+        'read_file',
+        'list_dir',
+        'search_files',
+        'grep',
+        'file_info',
+        'repomap',
+        'symbol_search',
+        'git_status',
+        'git_diff',
+        'git_log',
+        'ask_user',
+        'doctor',
+        'browser_navigate',
+        'browser_get_dom',
+        'browser_get_text',
+        'browser_screenshot',
+        'browser_get_logs',
+        'skill_execute',
+        'system_info',
       ]);
       return allTools.filter(t => askAllowed.has(t.name));
     }
 
     if (normMode === 'DEBUG') {
       const debugAllowed = new Set([
-        'read_file', 'list_dir', 'search_files', 'grep', 'file_info', 'repomap',
-        'symbol_search', 'edit_file', 'fuzzy_edit', 'apply_patch', 'run_tests', 'code_lint',
-        'shell', 'shell_background',
-        'browser_navigate', 'browser_click', 'browser_type', 'browser_scroll', 'browser_select_option',
-        'browser_key_combination', 'browser_press_key', 'browser_screenshot', 'browser_get_dom',
-        'browser_get_text', 'browser_click_coords', 'browser_type_text',
-        'browser_get_logs', 'browser_wait_for', 'browser_back', 'browser_forward', 'browser_refresh',
-        'todo_write', 'todo_read', 'doctor', 'ask_user', 'git_status', 'git_diff',
-        'skill_execute', 'system_info'
+        'read_file',
+        'list_dir',
+        'search_files',
+        'grep',
+        'file_info',
+        'repomap',
+        'symbol_search',
+        'edit_file',
+        'fuzzy_edit',
+        'apply_patch',
+        'run_tests',
+        'code_lint',
+        'shell',
+        'shell_background',
+        'browser_navigate',
+        'browser_click',
+        'browser_type',
+        'browser_scroll',
+        'browser_select_option',
+        'browser_key_combination',
+        'browser_press_key',
+        'browser_screenshot',
+        'browser_get_dom',
+        'browser_get_text',
+        'browser_click_coords',
+        'browser_type_text',
+        'browser_get_logs',
+        'browser_wait_for',
+        'browser_back',
+        'browser_forward',
+        'browser_refresh',
+        'todo_write',
+        'todo_read',
+        'doctor',
+        'ask_user',
+        'git_status',
+        'git_diff',
+        'git_branch',
+        'git_checkout',
+        'git_stash',
+        'skill_execute',
+        'system_info',
       ]);
       return allTools.filter(t => debugAllowed.has(t.name));
     }
 
     if (normMode === 'REVIEWER' || normMode === 'AUDIT') {
       const reviewerAllowed = new Set([
-        'read_file', 'list_dir', 'search_files', 'grep', 'file_info', 'repomap',
-        'symbol_search', 'git_status', 'git_diff', 'git_log', 'code_lint', 'secret_scan',
-        'run_tests', 'ask_user', 'skill_execute', 'system_info'
+        'read_file',
+        'list_dir',
+        'search_files',
+        'grep',
+        'file_info',
+        'repomap',
+        'symbol_search',
+        'git_status',
+        'git_diff',
+        'git_log',
+        'git_branch',
+        'git_stash',
+        'code_lint',
+        'secret_scan',
+        'run_tests',
+        'ask_user',
+        'skill_execute',
+        'system_info',
       ]);
       return allTools.filter(t => reviewerAllowed.has(t.name));
     }
 
     if (normMode === 'RESEARCHER') {
       const researcherAllowed = new Set([
-        'read_file', 'list_dir', 'search_files', 'grep', 'file_info', 'repomap',
-        'symbol_search', 'web_search', 'fetch_web_page', 'http_request',
-        'browser_navigate', 'browser_get_dom', 'browser_get_text', 'browser_click',
-        'browser_type', 'browser_scroll', 'browser_screenshot', 'browser_eval',
-        'browser_wait_for', 'browser_back', 'browser_forward', 'browser_refresh',
-        'ask_user', 'skill_execute', 'system_info'
+        'read_file',
+        'list_dir',
+        'search_files',
+        'grep',
+        'file_info',
+        'repomap',
+        'symbol_search',
+        'web_search',
+        'fetch_web_page',
+        'http_request',
+        'browser_navigate',
+        'browser_get_dom',
+        'browser_get_text',
+        'browser_click',
+        'browser_type',
+        'browser_scroll',
+        'browser_screenshot',
+        'browser_eval',
+        'browser_wait_for',
+        'browser_back',
+        'browser_forward',
+        'browser_refresh',
+        'ask_user',
+        'skill_execute',
+        'system_info',
       ]);
       return allTools.filter(t => researcherAllowed.has(t.name));
     }
@@ -762,7 +1051,7 @@ export class ToolRegistry {
           totalLines: lines.length,
           startLine: start,
           lineCount: sliced.length,
-          content: formatted
+          content: formatted,
         };
       }
 
@@ -779,7 +1068,7 @@ export class ToolRegistry {
           success: true,
           path: args.path,
           bytesWritten: Buffer.byteLength(args.content, 'utf-8'),
-          message: `Successfully wrote ${args.path}`
+          message: `Successfully wrote ${args.path}`,
         };
       }
 
@@ -794,12 +1083,12 @@ export class ToolRegistry {
         const occurrences = content.split(args.old_string).length - 1;
         if (occurrences === 0) {
           return {
-            error: `Target old_string was not found in ${args.path}. Read the file to check current contents.`
+            error: `Target old_string was not found in ${args.path}. Read the file to check current contents.`,
           };
         }
         if (occurrences > 1) {
           return {
-            error: `Target old_string appears ${occurrences} times in ${args.path}. Provide more surrounding lines for a unique match.`
+            error: `Target old_string appears ${occurrences} times in ${args.path}. Provide more surrounding lines for a unique match.`,
           };
         }
         const updated = content.replace(args.old_string, args.new_string);
@@ -807,7 +1096,7 @@ export class ToolRegistry {
         return {
           success: true,
           path: args.path,
-          message: `Successfully replaced text in ${args.path}`
+          message: `Successfully replaced text in ${args.path}`,
         };
       }
 
@@ -862,19 +1151,27 @@ export class ToolRegistry {
           if (args.maxDepth && depth > args.maxDepth) return;
           const items = fs.readdirSync(dir, { withFileTypes: true });
           for (const item of items) {
-            if (item.name === '.git' || item.name === 'node_modules' || item.name === '.harness-data' || item.name === '.harness') continue;
+            if (
+              item.name === '.git' ||
+              item.name === 'node_modules' ||
+              item.name === '.harness-data' ||
+              item.name === '.harness'
+            )
+              continue;
             const fullItemPath = path.join(dir, item.name);
             const relItemPath = path.relative(this.workspaceRoot, fullItemPath);
             const isDir = item.isDirectory();
             let size = 0;
             if (!isDir) {
-              try { size = fs.statSync(fullItemPath).size; } catch (e) {}
+              try {
+                size = fs.statSync(fullItemPath).size;
+              } catch (e) {}
             }
             entries.push({
               name: item.name,
               path: relItemPath.replace(/\\/g, '/'),
               type: isDir ? 'directory' : 'file',
-              sizeBytes: size
+              sizeBytes: size,
             });
             if (isDir && args.recursive) {
               scan(fullItemPath, depth + 1);
@@ -886,7 +1183,7 @@ export class ToolRegistry {
         return {
           path: args.path || '.',
           totalEntries: entries.length,
-          entries: entries.slice(0, 200)
+          entries: entries.slice(0, 200),
         };
       }
 
@@ -896,18 +1193,24 @@ export class ToolRegistry {
         const q = (args.query || '').toLowerCase();
         const results = [];
 
-        const scan = (dir) => {
+        const scan = dir => {
           if (results.length >= 100) return;
           const items = fs.readdirSync(dir, { withFileTypes: true });
           for (const item of items) {
-            if (item.name === '.git' || item.name === 'node_modules' || item.name === '.harness-data' || item.name === '.harness') continue;
+            if (
+              item.name === '.git' ||
+              item.name === 'node_modules' ||
+              item.name === '.harness-data' ||
+              item.name === '.harness'
+            )
+              continue;
             const fullItemPath = path.join(dir, item.name);
             const relItemPath = path.relative(this.workspaceRoot, fullItemPath).replace(/\\/g, '/');
             if (item.name.toLowerCase().includes(q) || relItemPath.toLowerCase().includes(q)) {
               results.push({
                 name: item.name,
                 path: relItemPath,
-                type: item.isDirectory() ? 'directory' : 'file'
+                type: item.isDirectory() ? 'directory' : 'file',
               });
             }
             if (item.isDirectory()) {
@@ -926,7 +1229,7 @@ export class ToolRegistry {
         const pattern = new RegExp(args.pattern, args.caseSensitive ? 'g' : 'gi');
         const matches = [];
 
-        const grepFile = (fPath) => {
+        const grepFile = fPath => {
           try {
             const text = fs.readFileSync(fPath, 'utf-8');
             const lines = text.split('\n');
@@ -935,7 +1238,7 @@ export class ToolRegistry {
                 matches.push({
                   file: path.relative(this.workspaceRoot, fPath).replace(/\\/g, '/'),
                   lineNumber: idx + 1,
-                  content: line.trim()
+                  content: line.trim(),
                 });
               }
             });
@@ -944,7 +1247,7 @@ export class ToolRegistry {
           }
         };
 
-        const scan = (dir) => {
+        const scan = dir => {
           if (matches.length >= 150) return;
           const stat = fs.statSync(dir);
           if (!stat.isDirectory()) {
@@ -988,7 +1291,7 @@ export class ToolRegistry {
           sizeBytes: stat.size,
           lineCount,
           created: stat.birthtime,
-          modified: stat.mtime
+          modified: stat.mtime,
         };
       }
 
@@ -1031,9 +1334,10 @@ export class ToolRegistry {
         const guardrail = assessCommandSafety(command);
         if (guardrail.blocked && !fullAccess) {
           return {
-            error: `Command blocked by safety guardrail (${guardrail.reasons.join(', ')}). ` +
-                   `Refusing to execute: ${command}. Enable 'Full Access' in settings to override, or run it manually outside the harness.`,
-            guardrail
+            error:
+              `Command blocked by safety guardrail (${guardrail.reasons.join(', ')}). ` +
+              `Refusing to execute: ${command}. Enable 'Full Access' in settings to override, or run it manually outside the harness.`,
+            guardrail,
           };
         }
 
@@ -1044,13 +1348,13 @@ export class ToolRegistry {
             cwd,
             timeout,
             shell: 'powershell.exe',
-            maxBuffer: 10 * 1024 * 1024
+            maxBuffer: 10 * 1024 * 1024,
           });
           const result = {
             command,
             exitCode: 0,
             stdout: stdout.trim(),
-            stderr: stderr.trim()
+            stderr: stderr.trim(),
           };
           if (guardrail.risky) result.guardrail = guardrail;
           return result;
@@ -1060,7 +1364,7 @@ export class ToolRegistry {
             exitCode: err.code || 1,
             stdout: (err.stdout || '').trim(),
             stderr: (err.stderr || err.message || '').trim(),
-            timedOut: err.killed && err.signal === 'SIGTERM'
+            timedOut: err.killed && err.signal === 'SIGTERM',
           };
           if (guardrail.risky) result.guardrail = guardrail;
           return result;
@@ -1075,12 +1379,18 @@ export class ToolRegistry {
           const child = spawn('powershell.exe', ['-Command', command], {
             cwd: this.workspaceRoot,
             detached: true,
-            stdio: ['ignore', 'pipe', 'pipe']
+            stdio: ['ignore', 'pipe', 'pipe'],
           });
 
           let logs = '';
-          child.stdout?.on('data', d => { logs += d.toString(); if (logs.length > 50000) logs = logs.slice(-50000); });
-          child.stderr?.on('data', d => { logs += d.toString(); if (logs.length > 50000) logs = logs.slice(-50000); });
+          child.stdout?.on('data', d => {
+            logs += d.toString();
+            if (logs.length > 50000) logs = logs.slice(-50000);
+          });
+          child.stderr?.on('data', d => {
+            logs += d.toString();
+            if (logs.length > 50000) logs = logs.slice(-50000);
+          });
 
           backgroundProcesses.set(jobId, {
             id: jobId,
@@ -1088,7 +1398,7 @@ export class ToolRegistry {
             pid: child.pid,
             process: child,
             getLogs: () => logs,
-            startedAt: new Date().toISOString()
+            startedAt: new Date().toISOString(),
           });
 
           return {
@@ -1096,14 +1406,14 @@ export class ToolRegistry {
             jobId,
             pid: child.pid,
             command,
-            message: `Background process started with id ${jobId} (PID: ${child.pid})`
+            message: `Background process started with id ${jobId} (PID: ${child.pid})`,
           };
         } else if (action === 'list') {
           const list = Array.from(backgroundProcesses.values()).map(p => ({
             id: p.id,
             pid: p.pid,
             command: p.command,
-            startedAt: p.startedAt
+            startedAt: p.startedAt,
           }));
           return { processes: list };
         } else if (action === 'stop') {
@@ -1197,7 +1507,9 @@ export class ToolRegistry {
 
       case 'git_clone': {
         try {
-          const target = args.destination ? this.resolvePath(args.destination) : path.join(this.workspaceRoot, 'cloned-repo');
+          const target = args.destination
+            ? this.resolvePath(args.destination)
+            : path.join(this.workspaceRoot, 'cloned-repo');
           const { stdout, stderr } = await execPromise(`git clone "${args.url}" "${target}"`, { timeout: 180000 });
           return { success: true, path: target, output: (stdout + '\n' + stderr).trim() };
         } catch (e) {
@@ -1205,11 +1517,80 @@ export class ToolRegistry {
         }
       }
 
+      case 'git_branch': {
+        const action = args.action || 'list';
+        const name = (args.name || '').trim();
+        try {
+          if (action === 'list') {
+            const { stdout, stderr } = await execPromise('git branch -a', { cwd: this.workspaceRoot });
+            return { current: stdout.trim(), output: (stdout + '\n' + stderr).trim() };
+          }
+          if (action === 'create') {
+            if (!name) return { error: 'A branch name is required for create' };
+            const base = args.base ? ` "${args.base}"` : '';
+            const { stdout, stderr } = await execPromise(`git branch "${name}"${base}`, { cwd: this.workspaceRoot });
+            return { success: true, output: (stdout + '\n' + stderr).trim() };
+          }
+          if (action === 'delete') {
+            if (!name) return { error: 'A branch name is required for delete' };
+            const { stdout, stderr } = await execPromise(`git branch -d "${name}"`, { cwd: this.workspaceRoot });
+            return { success: true, output: (stdout + '\n' + stderr).trim() };
+          }
+          return { error: `Unknown git_branch action: ${action}` };
+        } catch (e) {
+          return { error: `Git branch failed: ${e.message}` };
+        }
+      }
+
+      case 'git_checkout': {
+        const branch = (args.branch || '').trim();
+        if (!branch) return { error: 'A branch name is required' };
+        try {
+          const flag = args.create ? '-b' : '';
+          const { stdout, stderr } = await execPromise(`git checkout ${flag} "${branch}"`, {
+            cwd: this.workspaceRoot,
+            timeout: 60000,
+          });
+          return { success: true, output: (stdout + '\n' + stderr).trim() };
+        } catch (e) {
+          return { error: `Git checkout failed: ${e.message}` };
+        }
+      }
+
+      case 'git_reset': {
+        const mode = args.mode || 'mixed';
+        const target = (args.target || '').trim() || 'HEAD';
+        try {
+          const { stdout, stderr } = await execPromise(`git reset --${mode} "${target}"`, {
+            cwd: this.workspaceRoot,
+          });
+          return { success: true, output: (stdout + '\n' + stderr).trim() };
+        } catch (e) {
+          return { error: `Git reset failed: ${e.message}` };
+        }
+      }
+
+      case 'git_stash': {
+        const action = args.action || 'save';
+        try {
+          let cmd = 'git stash';
+          if (action === 'list') cmd = 'git stash list';
+          else if (action === 'pop') cmd = `git stash pop ${args.index || 'stash@{0}'}`;
+          else if (action === 'apply') cmd = `git stash apply ${args.index || 'stash@{0}'}`;
+          else if (action === 'drop') cmd = `git stash drop ${args.index || 'stash@{0}'}`;
+          else if (action === 'save') cmd = args.message ? `git stash save "${args.message}"` : 'git stash push';
+          const { stdout, stderr } = await execPromise(cmd, { cwd: this.workspaceRoot, timeout: 60000 });
+          return { success: true, output: (stdout + '\n' + stderr).trim() };
+        } catch (e) {
+          return { error: `Git stash failed: ${e.message}` };
+        }
+      }
+
       case 'web_search': {
         try {
           const q = encodeURIComponent(args.query);
           const res = await fetch(`https://html.duckduckgo.com/html/?q=${q}`, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
           });
           const html = await res.text();
           // Extract basic search snippets
@@ -1228,10 +1609,11 @@ export class ToolRegistry {
       case 'fetch_web_page': {
         try {
           const res = await fetch(args.url, {
-            headers: { 'User-Agent': 'WindowsHarness/1.0' }
+            headers: { 'User-Agent': 'WindowsHarness/1.0' },
           });
           const text = await res.text();
-          const clean = text.replace(/<script[\s\S]*?<\/script>/gi, '')
+          const clean = text
+            .replace(/<script[\s\S]*?<\/script>/gi, '')
             .replace(/<style[\s\S]*?<\/style>/gi, '')
             .replace(/<[^>]+>/g, ' ')
             .replace(/\s+/g, ' ')
@@ -1247,7 +1629,7 @@ export class ToolRegistry {
         try {
           const options = {
             method: args.method || 'GET',
-            headers: args.headers || {}
+            headers: args.headers || {},
           };
           if (args.body && options.method !== 'GET') {
             options.body = args.body;
@@ -1258,7 +1640,7 @@ export class ToolRegistry {
             status: res.status,
             statusText: res.statusText,
             headers: Object.fromEntries(res.headers.entries()),
-            body: text.substring(0, 8000)
+            body: text.substring(0, 8000),
           };
         } catch (e) {
           return { error: `HTTP request failed: ${e.message}` };
@@ -1284,7 +1666,7 @@ export class ToolRegistry {
           artifactId: id,
           title: args.title,
           previewUrl: `/api/artifacts/${id}.html`,
-          message: `Artifact '${args.title}' created successfully.`
+          message: `Artifact '${args.title}' created successfully.`,
         };
       }
 
@@ -1316,25 +1698,25 @@ export class ToolRegistry {
         // Workspace
         checks.workspace = {
           path: this.workspaceRoot,
-          exists: fs.existsSync(this.workspaceRoot)
+          exists: fs.existsSync(this.workspaceRoot),
         };
         // Upstream repo
         const upstreamPath = path.join(process.cwd(), 'temp_repo');
         checks.upstreamRepo = {
           exists: fs.existsSync(upstreamPath),
-          path: upstreamPath
+          path: upstreamPath,
         };
         // Microsoft Edge Browser Automation
         const edgeExe = browserController.findEdgeExecutable();
         checks.edgeBrowser = {
           status: edgeExe ? 'OK' : 'NOT_FOUND',
-          path: edgeExe || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+          path: edgeExe || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
         };
 
         return {
           system: 'Microsoft Windows',
           timestamp: new Date().toISOString(),
-          checks
+          checks,
         };
       }
 
@@ -1343,7 +1725,7 @@ export class ToolRegistry {
         return {
           status: 'question_submitted',
           question: args.question,
-          options: args.options
+          options: args.options,
         };
       }
 
@@ -1362,20 +1744,20 @@ export class ToolRegistry {
           id: args.id,
           selector: args.selector,
           clear_first: args.clear_first !== false,
-          press_enter: args.press_enter === true
+          press_enter: args.press_enter === true,
         });
       }
 
       case 'browser_press_key': {
         return await browserController.pressKey({
-          key: args.key || 'Enter'
+          key: args.key || 'Enter',
         });
       }
 
       case 'browser_scroll': {
         return await browserController.scroll({
           direction: args.direction || 'down',
-          amount: args.amount || 400
+          amount: args.amount || 400,
         });
       }
 
@@ -1387,7 +1769,7 @@ export class ToolRegistry {
         return await browserController.getText({
           selector: args.selector,
           include_links: args.include_links !== false,
-          max_length: args.max_length || 8000
+          max_length: args.max_length || 8000,
         });
       }
 
@@ -1403,7 +1785,7 @@ export class ToolRegistry {
         return await browserController.getLogs({
           level: args.level,
           source: args.source,
-          clear: args.clear === true
+          clear: args.clear === true,
         });
       }
 
@@ -1411,7 +1793,7 @@ export class ToolRegistry {
         return await browserController.waitFor({
           condition: args.condition || 'selector',
           value: args.value,
-          timeout_ms: args.timeout_ms || 5000
+          timeout_ms: args.timeout_ms || 5000,
         });
       }
 
@@ -1452,14 +1834,16 @@ export class ToolRegistry {
           }
           const todoPath = path.join(harnessDir, 'todos.json');
           fs.writeFileSync(todoPath, JSON.stringify(todos, null, 2), 'utf-8');
-          const summary = todos.map(t => {
-            const icon = t.status === 'completed' ? '✅' : t.status === 'in_progress' ? '⏳' : '⭕';
-            return `${icon} [${t.id}] ${t.task} (${t.status})`;
-          }).join('\n');
+          const summary = todos
+            .map(t => {
+              const icon = t.status === 'completed' ? '✅' : t.status === 'in_progress' ? '⏳' : '⭕';
+              return `${icon} [${t.id}] ${t.task} (${t.status})`;
+            })
+            .join('\n');
           return {
             success: true,
             count: todos.length,
-            summary: summary || 'No tasks defined.'
+            summary: summary || 'No tasks defined.',
           };
         } catch (e) {
           return { error: `Failed to update tasks: ${e.message}` };
@@ -1474,14 +1858,83 @@ export class ToolRegistry {
           }
           const raw = fs.readFileSync(todoPath, 'utf-8');
           const todos = JSON.parse(raw);
-          const summary = todos.map(t => {
-            const icon = t.status === 'completed' ? '✅' : t.status === 'in_progress' ? '⏳' : '⭕';
-            return `${icon} [${t.id}] ${t.task} (${t.status})`;
-          }).join('\n');
+          const summary = todos
+            .map(t => {
+              const icon = t.status === 'completed' ? '✅' : t.status === 'in_progress' ? '⏳' : '⭕';
+              return `${icon} [${t.id}] ${t.task} (${t.status})`;
+            })
+            .join('\n');
           return { todos, summary };
         } catch (e) {
           return { error: `Failed to read tasks: ${e.message}` };
         }
+      }
+
+      // --- Persistent Agent Memory Tools ---
+      case 'memory_store': {
+        const res = agentMemory.add({
+          content: args.content,
+          tags: args.tags,
+          importance: args.importance,
+          scope: this.workspaceRoot,
+        });
+        if (res.error) return { error: res.error };
+        return {
+          success: true,
+          id: res.id,
+          message: `Memory #${res.id} stored. You can recall it later with memory_recall.`,
+        };
+      }
+
+      case 'memory_recall': {
+        const res = agentMemory.recall(args.query || '', {
+          limit: args.limit || 5,
+          scope: this.workspaceRoot,
+          minImportance: args.minImportance || 1,
+        });
+        if (res.results && res.results.length === 0) {
+          return { success: true, results: [], message: 'No matching memories found.' };
+        }
+        return { success: true, results: res.results };
+      }
+
+      case 'memory_list': {
+        const items = agentMemory.list({ tag: args.tag, limit: args.limit || 100 });
+        return { success: true, total: items.length, items };
+      }
+
+      case 'memory_forget': {
+        const res = agentMemory.remove(args.id);
+        return {
+          success: res.success,
+          message: res.success ? `Memory #${args.id} forgotten.` : `Memory #${args.id} not found.`,
+        };
+      }
+
+      case 'memory_stats': {
+        return agentMemory.stats();
+      }
+
+      case 'context_status': {
+        // The active conversation history is managed by the engine; this tool
+        // reports the persisted session context when available, otherwise a
+        // placeholder summary. Real-time per-run context is exposed by the
+        // engine directly.
+        try {
+          const stateFile = path.join(this.workspaceRoot, '.harness-data', 'context_state.json');
+          if (fs.existsSync(stateFile)) {
+            const raw = fs.readFileSync(stateFile, 'utf-8');
+            const state = JSON.parse(raw);
+            delete state.messages; // never leak full conversation via this tool
+            return { success: true, ...state };
+          }
+        } catch (e) {
+          /* ignore */
+        }
+        return {
+          success: true,
+          note: 'Context snapshot is available during an active agent run via the engine.',
+        };
       }
 
       case 'fuzzy_edit': {
@@ -1505,12 +1958,15 @@ export class ToolRegistry {
             success: true,
             path: args.path,
             matchType: 'exact',
-            message: `Successfully replaced target section in ${args.path}`
+            message: `Successfully replaced target section in ${args.path}`,
           };
         }
 
         // Fuzzy whitespace matching
-        const targetLines = targetOld.split('\n').map(l => l.trim()).filter(Boolean);
+        const targetLines = targetOld
+          .split('\n')
+          .map(l => l.trim())
+          .filter(Boolean);
         const contentLines = normalizedContent.split('\n');
 
         let matchIdx = -1;
@@ -1536,12 +1992,12 @@ export class ToolRegistry {
             path: args.path,
             matchType: 'fuzzy_whitespace',
             line: matchIdx + 1,
-            message: `Fuzzy matched and replaced ${targetLines.length} lines starting at line ${matchIdx + 1}`
+            message: `Fuzzy matched and replaced ${targetLines.length} lines starting at line ${matchIdx + 1}`,
           };
         }
 
         return {
-          error: `Could not locate old_string in ${args.path}. Please verify contents using read_file.`
+          error: `Could not locate old_string in ${args.path}. Please verify contents using read_file.`,
         };
       }
 
@@ -1559,7 +2015,12 @@ export class ToolRegistry {
           }
           if (!testCmd && fs.existsSync(cargoPath)) testCmd = 'cargo test';
           if (!testCmd && fs.existsSync(goPath)) testCmd = 'go test ./...';
-          if (!testCmd && (fs.existsSync(path.join(this.workspaceRoot, 'pytest.ini')) || fs.existsSync(path.join(this.workspaceRoot, 'tests')))) testCmd = 'pytest';
+          if (
+            !testCmd &&
+            (fs.existsSync(path.join(this.workspaceRoot, 'pytest.ini')) ||
+              fs.existsSync(path.join(this.workspaceRoot, 'tests')))
+          )
+            testCmd = 'pytest';
           if (!testCmd) {
             try {
               const files = fs.readdirSync(this.workspaceRoot);
@@ -1573,7 +2034,8 @@ export class ToolRegistry {
         if (!testCmd) {
           return {
             passed: false,
-            error: 'No automated test runner detected (e.g. package.json "test" script, cargo, pytest, dotnet test). Please specify a command.'
+            error:
+              'No automated test runner detected (e.g. package.json "test" script, cargo, pytest, dotnet test). Please specify a command.',
           };
         }
 
@@ -1583,14 +2045,14 @@ export class ToolRegistry {
             cwd: this.workspaceRoot,
             shell: 'powershell.exe',
             timeout: timeoutMs,
-            maxBuffer: 10 * 1024 * 1024
+            maxBuffer: 10 * 1024 * 1024,
           });
           const combined = (stdout + '\n' + stderr).trim();
           return {
             passed: true,
             testCommand: testCmd,
             summary: 'Tests completed successfully with exit code 0.',
-            output: combined.slice(-12000)
+            output: combined.slice(-12000),
           };
         } catch (err) {
           const combined = ((err.stdout || '') + '\n' + (err.stderr || '') + '\n' + err.message).trim();
@@ -1599,7 +2061,7 @@ export class ToolRegistry {
             testCommand: testCmd,
             exitCode: err.code || 1,
             summary: `Tests failed with exit code ${err.code || 1}.`,
-            output: combined.slice(-12000)
+            output: combined.slice(-12000),
           };
         }
       }
@@ -1621,7 +2083,7 @@ export class ToolRegistry {
         if (!lintCmd) {
           return {
             passed: true,
-            message: 'No linter detected in project configuration. Code inspection passed.'
+            message: 'No linter detected in project configuration. Code inspection passed.',
           };
         }
 
@@ -1629,18 +2091,18 @@ export class ToolRegistry {
           const { stdout, stderr } = await execPromise(lintCmd, {
             cwd: this.workspaceRoot,
             shell: 'powershell.exe',
-            timeout: 30000
+            timeout: 30000,
           });
           return {
             passed: true,
             lintCommand: lintCmd,
-            output: (stdout + '\n' + stderr).trim() || 'No lint issues found.'
+            output: (stdout + '\n' + stderr).trim() || 'No lint issues found.',
           };
         } catch (err) {
           return {
             passed: false,
             lintCommand: lintCmd,
-            output: ((err.stdout || '') + '\n' + (err.stderr || '')).trim()
+            output: ((err.stdout || '') + '\n' + (err.stderr || '')).trim(),
           };
         }
       }
@@ -1658,7 +2120,8 @@ export class ToolRegistry {
           try {
             const entries = fs.readdirSync(dir, { withFileTypes: true });
             for (const ent of entries) {
-              if (ent.name.startsWith('.') || ent.name === 'node_modules' || ent.name === 'bin' || ent.name === 'obj') continue;
+              if (ent.name.startsWith('.') || ent.name === 'node_modules' || ent.name === 'bin' || ent.name === 'obj')
+                continue;
               const full = path.join(dir, ent.name);
               if (ent.isDirectory()) {
                 scanDir(full, depth + 1);
@@ -1669,12 +2132,15 @@ export class ToolRegistry {
                   const lines = text.split('\n');
                   lines.forEach((line, idx) => {
                     if (line.toLowerCase().includes(query)) {
-                      const isDef = /^\s*(export\s+)?(default\s+)?(async\s+)?(function|class|interface|type|const|let|var|enum|def|struct|fn|pub\s+fn|public\s+|private\s+)/.test(line);
+                      const isDef =
+                        /^\s*(export\s+)?(default\s+)?(async\s+)?(function|class|interface|type|const|let|var|enum|def|struct|fn|pub\s+fn|public\s+|private\s+)/.test(
+                          line,
+                        );
                       if (isDef) {
                         symbols.push({
                           file: path.relative(root, full),
                           line: idx + 1,
-                          code: line.trim()
+                          code: line.trim(),
                         });
                       }
                     }
@@ -1689,7 +2155,7 @@ export class ToolRegistry {
         return {
           query,
           matchCount: symbols.length,
-          symbols: symbols.slice(0, 50)
+          symbols: symbols.slice(0, 50),
         };
       }
 
@@ -1701,7 +2167,10 @@ export class ToolRegistry {
           { name: 'Google API Key', regex: /AIza[0-9A-Za-z-_]{35}/g },
           { name: 'Stripe Live Key', regex: /sk_live_[0-9a-zA-Z]{24}/g },
           { name: 'Private Key Header', regex: /-----BEGIN\s+(RSA|EC|DSA|OPENSSH)?\s*PRIVATE KEY-----/g },
-          { name: 'Generic Secret in Code', regex: /(?:password|secret|api_key|apikey|auth_token)\s*[:=]\s*['"][a-zA-Z0-9_\-.~!@#$%^&*]{8,}['"]/gi }
+          {
+            name: 'Generic Secret in Code',
+            regex: /(?:password|secret|api_key|apikey|auth_token)\s*[:=]\s*['"][a-zA-Z0-9_\-.~!@#$%^&*]{8,}['"]/gi,
+          },
         ];
 
         const findings = [];
@@ -1729,7 +2198,7 @@ export class ToolRegistry {
                         type: pat.name,
                         file: rel,
                         snippet: match[0].slice(0, 6) + '...' + match[0].slice(-4),
-                        index: match.index
+                        index: match.index,
                       });
                     }
                   }
@@ -1744,7 +2213,10 @@ export class ToolRegistry {
           clean: findings.length === 0,
           totalFindings: findings.length,
           findings: findings.slice(0, 30),
-          recommendation: findings.length === 0 ? 'No security leaks detected.' : 'Remove hardcoded secrets and store them in environment variables.'
+          recommendation:
+            findings.length === 0
+              ? 'No security leaks detected.'
+              : 'Remove hardcoded secrets and store them in environment variables.',
         };
       }
 
@@ -1754,7 +2226,7 @@ export class ToolRegistry {
         if (!skill) {
           const available = skillsManager.getAllSkills().map(s => s.id);
           return {
-            error: `Skill '${args.skillId}' not found. Available skills: ${available.join(', ')}`
+            error: `Skill '${args.skillId}' not found. Available skills: ${available.join(', ')}`,
           };
         }
         return {
@@ -1765,14 +2237,17 @@ export class ToolRegistry {
           origin: skill.origin || (skill.source === 'workspace' ? 'WORKSPACE' : 'GLOBAL'),
           source: skill.source,
           guidelines: skill.promptTemplate,
-          instructions: `Apply the '${skill.name}' methodology to fulfill the active task.`
+          instructions: `Apply the '${skill.name}' methodology to fulfill the active task.`,
         };
       }
 
       case 'system_info': {
         let psVersion = 'Unknown';
         try {
-          const { stdout } = await execPromise('powershell -NoProfile -Command "$PSVersionTable.PSVersion.ToString()"', { timeout: 5000 });
+          const { stdout } = await execPromise(
+            'powershell -NoProfile -Command "$PSVersionTable.PSVersion.ToString()"',
+            { timeout: 5000 },
+          );
           psVersion = stdout.trim();
         } catch (e) {}
 
@@ -1780,14 +2255,14 @@ export class ToolRegistry {
           platform: 'win32',
           osRelease: os.release(),
           architecture: os.arch(),
-          totalMemoryGB: (os.totalmem() / (1024 ** 3)).toFixed(2),
-          freeMemoryGB: (os.freemem() / (1024 ** 3)).toFixed(2),
+          totalMemoryGB: (os.totalmem() / 1024 ** 3).toFixed(2),
+          freeMemoryGB: (os.freemem() / 1024 ** 3).toFixed(2),
           cpuCount: os.cpus().length,
           cpuModel: os.cpus()[0]?.model || 'Unknown',
           nodeVersion: process.version,
           powershellVersion: psVersion,
           hostname: os.hostname(),
-          uptimeHours: (os.uptime() / 3600).toFixed(1)
+          uptimeHours: (os.uptime() / 3600).toFixed(1),
         };
       }
 
@@ -1795,7 +2270,7 @@ export class ToolRegistry {
         try {
           const mapResult = generateRepoMap(this.workspaceRoot, {
             path: args.path,
-            maxDepth: args.maxDepth || 3
+            maxDepth: args.maxDepth || 3,
           });
           return mapResult;
         } catch (e) {

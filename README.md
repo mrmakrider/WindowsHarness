@@ -33,7 +33,7 @@ Windows Harness is a native Microsoft Windows application that brings the full p
   - `shell_background`: Manages long-running processes (e.g. dev servers, watcher scripts).
   - `read_file`, `write_file`, `edit_file`, `apply_patch`, `fuzzy_edit`: Atomic file manipulation.
   - `list_dir`, `search_files`, `grep`: Fast workspace file inspection.
-  - `git_status`, `git_diff`, `git_commit`, `git_log`, `git_branch`, `git_checkout`, `git_push`, `git_pull`: Complete Git version control.
+  - `git_status`, `git_diff`, `git_commit`, `git_log`, `git_branch`, `git_checkout`, `git_reset`, `git_stash`, `git_push`, `git_pull`: Complete Git version control (branch create/delete, checkout/switch, reset modes, stash).
   - `web_search` & `fetch_web_page`: Online documentation lookup.
   - `todo_write`: Real-time task progress tracker.
   - `create_artifact`: Interactive self-contained HTML/JS/CSS mockups.
