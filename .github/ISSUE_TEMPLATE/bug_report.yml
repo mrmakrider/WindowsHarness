@@ -1,0 +1,68 @@
+name: 🐞 Bug Report
+description: Report a bug in Windows Harness
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to fill out this bug report!
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Version of Windows Harness (from package.json or the app header)
+      placeholder: e.g. 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows / Environment
+      description: Windows version, Node.js version, PowerShell version
+      placeholder: e.g. Windows 11 23H2, Node 24, PowerShell 7.4
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Component
+      options:
+        - Agent loop / tools
+        - LLM provider
+        - Terminal / shell
+        - Filesystem / sandbox
+        - Browser controller
+        - UI / frontend
+        - Updater / repo sync
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Also tell us what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal, deterministic steps.
+      placeholder: |
+        1. Start app with `npm start`
+        2. Give agent the task "…"
+        3. Observe …
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs / errors
+      description: Paste any console output or stack traces.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Confirmation
+      options:
+        - label: I have searched for a similar existing issue before filing this one
+          required: true

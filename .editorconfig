@@ -1,0 +1,38 @@
+# ── Windows Harness · EditorConfig ─────────────────────────────────────────
+# Ensures consistent indentation, encoding, and line endings across editors.
+# https://editorconfig.org
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# .NET / C# launcher
+[*.cs]
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+
+# Markdown
+[*.md]
+trim_trailing_whitespace = false
+
+# Batch / PowerShell launchers (must keep CRLF on Windows for .bat)
+[*.bat]
+end_of_line = crlf
+[*.ps1]
+end_of_line = crlf
+
+# JSON / YAML / lockfiles
+[*.{json,yml,yaml,toml}]
+indent_size = 2
+
+# Generated / vendored content — leave untouched
+[package-lock.json]
+indent_size = 2
+trim_trailing_whitespace = false

@@ -10,6 +10,8 @@
     "check-updates": "node server/scripts/check-updates.js",
     "test": "node --test \"tests/*.test.js\"",
     "test:watch": "node --test --watch \"tests/*.test.js\"",
+    "coverage": "node --test --experimental-test-coverage \"tests/*.test.js\"",
+    "coverage:lcov": "node --test --experimental-test-coverage --test-reporter=lcov \"tests/*.test.js\" > coverage/lcov.info",
     "lint": "eslint server/ public/app.js tests/",
     "lint:fix": "eslint --fix server/ public/app.js tests/",
     "format": "prettier --write \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"*.{js,json}\"",

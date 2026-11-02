@@ -5,6 +5,10 @@ node_modules/
 .harness-data/
 .harness/
 
+# Local secrets (NEVER commit)
+.env
+*.local
+
 # Build output
 bin/
 obj/
@@ -13,12 +17,18 @@ out/
 build/
 coverage/
 
+# Generated media
+generated-images/
+
 # Upstream clone (managed separately)
 temp_repo/
 
 # Editor / OS
-.vscode/
 .idea/
+# Shared workspace config is tracked; ignore only personal VS Code state
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
 .DS_Store
 Thumbs.db
 

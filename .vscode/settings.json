@@ -1,0 +1,27 @@
+{
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "editor.codeActionsOnSave": {
+    "source.fixAll.eslint": "explicit"
+  },
+  "eslint.validate": ["javascript", "javascriptreact"],
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/coverage": true,
+    ".harness-data/**": true,
+    "temp_repo/**": true,
+    "generated-images/**": true
+  },
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    ".harness-data/**": true,
+    "temp_repo/**": true,
+    "generated-images/**": true
+  },
+  "javascript.preferences.importModuleSpecifier": "relative",
+  "javascript.format.semicolons": "insert"
+}
