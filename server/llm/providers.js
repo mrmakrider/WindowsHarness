@@ -15,7 +15,7 @@ export class LlmProvider {
 
 export class HarnessKeylessProvider extends LlmProvider {
   async streamChat(params, onEvent) {
-    const { config, systemPrompt, messages, tools, options } = params;
+    const { config, systemPrompt, messages, tools, options, signal } = params;
     const model = options?.model || config.defaultModel || 'kilo-auto/free';
 
     // If model is Pollinations
@@ -83,23 +83,31 @@ export class HarnessKeylessProvider extends LlmProvider {
           Authorization: 'Bearer harness-keyless',
         },
         body: JSON.stringify(body),
+        signal,
       });
 
       if (!res.ok) {
         const errText = await res.text();
+        if (signal?.aborted) {
+          throw new DOMException('The operation was aborted.', 'AbortError');
+        }
         console.warn(`Kilo gateway failed (${res.status}): ${errText}. Falling back to Pollinations...`);
         return this.streamPollinations(params, onEvent);
       }
 
-      await parseOpenAiSseStream(res, onEvent);
+      await parseOpenAiSseStream(res, onEvent, signal);
     } catch (err) {
+      // Cancellation should never trigger the fallback provider.
+      if (signal?.aborted || err?.name === 'AbortError') {
+        throw err;
+      }
       console.warn(`Kilo stream exception: ${err.message}. Trying Pollinations fallback...`);
       return this.streamPollinations(params, onEvent);
     }
   }
 
   async streamPollinations(params, onEvent) {
-    const { systemPrompt, messages, tools } = params;
+    const { systemPrompt, messages, tools, signal } = params;
     const url = 'https://text.pollinations.ai/openai/chat/completions';
     const formattedMessages = [
       ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
@@ -133,6 +141,7 @@ export class HarnessKeylessProvider extends LlmProvider {
         'User-Agent': 'WindowsHarness/1.0',
       },
       body: JSON.stringify(body),
+      signal,
     });
 
     if (!res.ok) {
@@ -140,13 +149,13 @@ export class HarnessKeylessProvider extends LlmProvider {
       throw new Error(`Pollinations HTTP ${res.status}: ${err}`);
     }
 
-    await parseOpenAiSseStream(res, onEvent);
+    await parseOpenAiSseStream(res, onEvent, signal);
   }
 }
 
 export class OpenAiCompatProvider extends LlmProvider {
   async streamChat(params, onEvent) {
-    const { config, systemPrompt, messages, tools, options } = params;
+    const { config, systemPrompt, messages, tools, options, signal } = params;
     let baseUrl = config.baseUrl || 'https://api.openai.com/v1';
     const isCloudflare = config.id === 'cloudflare' || baseUrl.includes('cloudflare.com');
     if (isCloudflare) {
@@ -256,6 +265,7 @@ export class OpenAiCompatProvider extends LlmProvider {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
+      signal,
     });
 
     if (!res.ok) {
