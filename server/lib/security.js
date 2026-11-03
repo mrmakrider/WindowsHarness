@@ -31,7 +31,7 @@ const BLOCKED_PATTERNS = [
   /\bwhile\s*\(\s*\$?\w+\s*\)\s*\{\s*(?:Start-Process|powershell|cmd|sh)\b/i,
   // Remove whole user profile / home
   /\bRemove-Item\s+.*\$env:USERPROFILE\b/i,
-  /\brm\s+-[rf]+\s+(?:~|\.\/?|\.)\b/i
+  /\brm\s+-[rf]+\s+(?:~|\.\/?|\.)\b/i,
 ];
 
 // Patterns that are operationally risky but sometimes legitimate. These
@@ -55,7 +55,7 @@ const RISKY_PATTERNS = [
   /\bcurl\s+.*\s+\|\s+(sh|powershell|bash)\b/i,
   /\bInvoke-Expression\s*\(.*\)/i,
   /\bSet-ExecutionPolicy\b/i,
-  /\bEnable-PSRemoting\b/i
+  /\bEnable-PSRemoting\b/i,
 ];
 
 /**
@@ -64,16 +64,12 @@ const RISKY_PATTERNS = [
  * @returns {{blocked:boolean, risky:boolean, reasons:string[]}}
  */
 export function assessCommandSafety(command) {
-  if (!command || typeof command !== "string") {
+  if (!command || typeof command !== 'string') {
     return { blocked: false, risky: false, reasons: [] };
   }
 
-  const blockedReasons = BLOCKED_PATTERNS.filter((p) => p.test(command)).map(
-    () => "destructive",
-  );
-  const riskyReasons = RISKY_PATTERNS.filter((p) => p.test(command)).map(
-    () => "risky-operational",
-  );
+  const blockedReasons = BLOCKED_PATTERNS.filter(p => p.test(command)).map(() => 'destructive');
+  const riskyReasons = RISKY_PATTERNS.filter(p => p.test(command)).map(() => 'risky-operational');
 
   return {
     blocked: blockedReasons.length > 0,
@@ -97,7 +93,7 @@ const SECRET_PATTERNS = [
   // Slack
   /xox[baprs]-[0-9a-zA-Z-]{10,}/g,
   // Private key headers
-  /-----BEGIN\s+(RSA|EC|DSA|OPENSSH)?\s*PRIVATE KEY-----/g
+  /-----BEGIN\s+(RSA|EC|DSA|OPENSSH)?\s*PRIVATE KEY-----/g,
 ];
 
 /**
@@ -107,10 +103,10 @@ const SECRET_PATTERNS = [
  * @returns {*}
  */
 export function maskSecrets(input) {
-  if (typeof input !== "string" || !input) return input;
+  if (typeof input !== 'string' || !input) return input;
   let out = input;
   for (const re of SECRET_PATTERNS) {
-    out = out.replace(re, (m) => `•••…${m.slice(-4)}`);
+    out = out.replace(re, m => `•••…${m.slice(-4)}`);
   }
   return out;
 }
@@ -122,9 +118,9 @@ export function maskSecrets(input) {
  * @returns {*}
  */
 export function maskSecretsInObject(obj) {
-  if (typeof obj === "string") return maskSecrets(obj);
-  if (Array.isArray(obj)) return obj.map((v) => maskSecretsInObject(v));
-  if (obj && typeof obj === "object") {
+  if (typeof obj === 'string') return maskSecrets(obj);
+  if (Array.isArray(obj)) return obj.map(v => maskSecretsInObject(v));
+  if (obj && typeof obj === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(obj)) {
       out[k] = maskSecretsInObject(v);

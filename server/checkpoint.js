@@ -37,7 +37,7 @@ export class CheckpointManager {
   loadFromDisk() {
     if (!this.persistenceDir) return;
     try {
-      const files = fs.readdirSync(this.persistenceDir).filter((f) => f.endsWith('.json'));
+      const files = fs.readdirSync(this.persistenceDir).filter(f => f.endsWith('.json'));
       files.sort();
       for (const f of files) {
         try {
@@ -61,7 +61,7 @@ export class CheckpointManager {
     this.currentCheckpoint = {
       turnId,
       timestamp: new Date().toISOString(),
-      files: new Map()
+      files: new Map(),
     };
   }
 
@@ -105,7 +105,7 @@ export class CheckpointManager {
       fs.writeFileSync(
         path.join(this.persistenceDir, `${Date.now()}_${safe}.json`),
         JSON.stringify({ turnId: cp.turnId, timestamp: cp.timestamp, files: filesObj }, null, 2),
-        'utf-8'
+        'utf-8',
       );
     } catch (e) {}
   }
@@ -153,14 +153,14 @@ export class CheckpointManager {
       success: true,
       turnId: last.turnId,
       timestamp: last.timestamp,
-      reverted
+      reverted,
     };
   }
 
   evictPersistedTurn(turnId) {
     if (!this.persistenceDir) return;
     try {
-      const files = fs.readdirSync(this.persistenceDir).filter((f) => f.endsWith('.json'));
+      const files = fs.readdirSync(this.persistenceDir).filter(f => f.endsWith('.json'));
       for (const f of files) {
         try {
           const data = JSON.parse(fs.readFileSync(path.join(this.persistenceDir, f), 'utf-8'));

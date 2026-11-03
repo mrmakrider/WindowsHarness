@@ -7,30 +7,30 @@
  * and for a rolling window.
  */
 
-import fs from "fs";
-import path from "path";
+import fs from 'fs';
+import path from 'path';
 
 // Per-1K-token prices (USD). Fallbacks give rough per-call estimates
 // when a model isn't in the table. [input, output] per 1K tokens.
 const MODEL_PRICES = {
-  "gpt-4o": [0.0025, 0.01],
-  "gpt-4o-mini": [0.00015, 0.0006],
-  "o1": [0.015, 0.06],
-  "o3-mini": [0.0011, 0.0044],
-  "claude-3-7-sonnet-20250219": [0.003, 0.015],
-  "claude-3-5-sonnet-20241022": [0.003, 0.015],
-  "claude-3-5-haiku-20241022": [0.0008, 0.004],
-  "gemini-2.5-flash": [0.0003, 0.0025],
-  "gemini-2.5-pro": [0.00125, 0.01],
-  "deepseek-chat": [0.00014, 0.00028],
-  "deepseek-reasoner": [0.00055, 0.00219],
-  "deepseek/deepseek-r1:free": [0.0, 0.0],
-  "deepseek/deepseek-chat:free": [0.0, 0.0],
-  "meta-llama/llama-3.3-70b-instruct:free": [0.0, 0.0],
-  "openai-fast": [0.0, 0.0],
-  "kilo-auto/free": [0.0, 0.0],
-  "qwen2.5-coder:latest": [0.0, 0.0],
-  "llama3.3:latest": [0.0, 0.0]
+  'gpt-4o': [0.0025, 0.01],
+  'gpt-4o-mini': [0.00015, 0.0006],
+  o1: [0.015, 0.06],
+  'o3-mini': [0.0011, 0.0044],
+  'claude-3-7-sonnet-20250219': [0.003, 0.015],
+  'claude-3-5-sonnet-20241022': [0.003, 0.015],
+  'claude-3-5-haiku-20241022': [0.0008, 0.004],
+  'gemini-2.5-flash': [0.0003, 0.0025],
+  'gemini-2.5-pro': [0.00125, 0.01],
+  'deepseek-chat': [0.00014, 0.00028],
+  'deepseek-reasoner': [0.00055, 0.00219],
+  'deepseek/deepseek-r1:free': [0.0, 0.0],
+  'deepseek/deepseek-chat:free': [0.0, 0.0],
+  'meta-llama/llama-3.3-70b-instruct:free': [0.0, 0.0],
+  'openai-fast': [0.0, 0.0],
+  'kilo-auto/free': [0.0, 0.0],
+  'qwen2.5-coder:latest': [0.0, 0.0],
+  'llama3.3:latest': [0.0, 0.0],
 };
 
 const DEFAULT_PRICE = [0.0004, 0.0016]; // generic OpenAI-ish fallback
@@ -62,7 +62,7 @@ export class CostLedger {
   load() {
     try {
       if (this.file && fs.existsSync(this.file)) {
-        const raw = JSON.parse(fs.readFileSync(this.file, "utf-8"));
+        const raw = JSON.parse(fs.readFileSync(this.file, 'utf-8'));
         if (Array.isArray(raw.entries)) this.entries = raw.entries;
       }
     } catch (e) {}
@@ -71,7 +71,7 @@ export class CostLedger {
   persist() {
     if (!this.file) return;
     try {
-      fs.writeFileSync(this.file, JSON.stringify({ entries: this.entries }, null, 2), "utf-8");
+      fs.writeFileSync(this.file, JSON.stringify({ entries: this.entries }, null, 2), 'utf-8');
     } catch (e) {}
   }
 
@@ -88,17 +88,15 @@ export class CostLedger {
     const inputTokens = rec.inputTokens || 0;
     const outputTokens = rec.outputTokens || 0;
     const costUsd =
-      typeof rec.costUsd === "number"
-        ? rec.costUsd
-        : estimateCost(rec.model || "", inputTokens, outputTokens);
+      typeof rec.costUsd === 'number' ? rec.costUsd : estimateCost(rec.model || '', inputTokens, outputTokens);
 
     const entry = {
-      provider: rec.provider || "unknown",
-      model: rec.model || "unknown",
+      provider: rec.provider || 'unknown',
+      model: rec.model || 'unknown',
       inputTokens,
       outputTokens,
       costUsd: Number(costUsd.toFixed(6)),
-      ts: rec.ts || new Date().toISOString()
+      ts: rec.ts || new Date().toISOString(),
     };
     this.entries.push(entry);
     if (this.entries.length > this.maxEntries) {
@@ -140,11 +138,11 @@ export class CostLedger {
       totalTokens: totalInput + totalOutput,
       totalCostUsd: Number(totalCost.toFixed(6)),
       byProvider: Object.fromEntries(
-        Object.entries(byProvider).map(([k, v]) => [k, { ...v, costUsd: Number(v.costUsd.toFixed(6)) }])
+        Object.entries(byProvider).map(([k, v]) => [k, { ...v, costUsd: Number(v.costUsd.toFixed(6)) }]),
       ),
       byModel: Object.fromEntries(
-        Object.entries(byModel).map(([k, v]) => [k, { ...v, costUsd: Number(v.costUsd.toFixed(6)) }])
-      )
+        Object.entries(byModel).map(([k, v]) => [k, { ...v, costUsd: Number(v.costUsd.toFixed(6)) }]),
+      ),
     };
   }
 
@@ -154,4 +152,4 @@ export class CostLedger {
   }
 }
 
-export const costLedger = new CostLedger(path.join(process.cwd(), ".harness-data", "cost-ledger.json"));
+export const costLedger = new CostLedger(path.join(process.cwd(), '.harness-data', 'cost-ledger.json'));

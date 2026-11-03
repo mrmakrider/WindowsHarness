@@ -61,8 +61,8 @@ export class RepoUpdater extends EventEmitter {
         signal: controller.signal,
         headers: {
           'User-Agent': 'WindowsHarness-Agent/1.0',
-          'Accept': 'application/vnd.github.v3+json'
-        }
+          Accept: 'application/vnd.github.v3+json',
+        },
       });
       clearTimeout(timeoutId);
 
@@ -80,7 +80,7 @@ export class RepoUpdater extends EventEmitter {
         title: c.commit && c.commit.message ? c.commit.message.split('\n')[0] : '',
         author: c.commit && c.commit.author ? c.commit.author.name : 'Unknown',
         date: c.commit && c.commit.author ? c.commit.author.date : '',
-        htmlUrl: c.html_url || ''
+        htmlUrl: c.html_url || '',
       }));
     } catch (err) {
       console.warn('GitHub commits fetch failed:', err.message);
@@ -97,8 +97,8 @@ export class RepoUpdater extends EventEmitter {
         signal: controller.signal,
         headers: {
           'User-Agent': 'WindowsHarness-Agent/1.0',
-          'Accept': 'application/vnd.github.v3+json'
-        }
+          Accept: 'application/vnd.github.v3+json',
+        },
       });
       clearTimeout(timeoutId);
       if (res.ok) {
@@ -108,7 +108,7 @@ export class RepoUpdater extends EventEmitter {
           name: release.name,
           publishedAt: release.published_at,
           body: release.body,
-          htmlUrl: release.html_url
+          htmlUrl: release.html_url,
         };
       }
     } catch (e) {
@@ -134,7 +134,7 @@ export class RepoUpdater extends EventEmitter {
         return {
           ...this.cachedStatus,
           offline: true,
-          offlineNotice: 'Using cached status (remote unreachable)'
+          offlineNotice: 'Using cached status (remote unreachable)',
         };
       }
       return {
@@ -152,13 +152,13 @@ export class RepoUpdater extends EventEmitter {
         recentCommits: [],
         lastChecked: new Date().toISOString(),
         offline: true,
-        offlineNotice: 'Remote repository currently unreachable or rate limited'
+        offlineNotice: 'Remote repository currently unreachable or rate limited',
       };
     }
 
     const latestRemoteCommit = commits[0];
     const isUpToDate = localSha && latestRemoteCommit && localSha === latestRemoteCommit.sha;
-    
+
     let commitsBehind = 0;
     if (localSha && commits.length > 0) {
       const idx = commits.findIndex(c => c.sha === localSha);
@@ -180,33 +180,150 @@ export class RepoUpdater extends EventEmitter {
       latestRelease: release,
       recentCommits: commits,
       lastChecked: this.lastChecked,
-      offline: false
+      offline: false,
     };
 
     return this.cachedStatus;
   }
 
-  async syncUpstream() {
+  // Resolve the remote tracking ref (handles main/master defaults).
+  async resolveRemoteRef() {
+    try {
+      const { stdout } = await execPromise('git symbolic-ref --short refs/remotes/origin/HEAD', {
+        cwd: this.localRepoPath,
+      });
+      const ref = stdout.trim();
+      if (ref) return ref;
+    } catch { /* fall through */ }
+    for (const cand of ['origin/main', 'origin/master']) {
+      try {
+        await execPromise(`git rev-parse --verify ${cand}`, { cwd: this.localRepoPath });
+        return cand;
+      } catch { /* try next */ }
+    }
+    return 'origin/main';
+  }
+
+  // Fresh ahead/behind counts vs the remote ref (must run after a fetch).
+  async getDiverge(remoteRef) {
+    try {
+      const { stdout } = await execPromise(
+        `git rev-list --left-right --count "${remoteRef}"...HEAD`,
+        { cwd: this.localRepoPath },
+      );
+      const [left, right] = stdout.trim().split(/\s+/).map(Number);
+      // left = commits only upstream (we don't have) => behind
+      // right = commits only in HEAD (local-only) => ahead
+      return { ahead: right || 0, behind: left || 0 };
+    } catch {
+      return { ahead: 0, behind: 0 };
+    }
+  }
+
+  async getWorkingTreeStatus() {
+    try {
+      const { stdout } = await execPromise('git status --porcelain', { cwd: this.localRepoPath });
+      const changes = stdout
+        .split('\n')
+        .filter(Boolean)
+        .map(line => ({ status: line.substring(0, 2).trim(), path: line.substring(3).trim() }));
+      return { dirty: changes.length > 0, changes };
+    } catch {
+      return { dirty: false, changes: [] };
+    }
+  }
+
+  async fetchIncomingCommits(remoteRef) {
+    try {
+      const { stdout } = await execPromise(
+        `git log --oneline -n 20 HEAD.."${remoteRef}"`,
+        { cwd: this.localRepoPath },
+      );
+      return stdout
+        .split('\n')
+        .filter(Boolean)
+        .map(line => {
+          const m = line.match(/^([0-9a-f]{7,40})\s+(.*)$/);
+          return { shortSha: m ? m[1].substring(0, 7) : '', title: m ? m[2] : line };
+        });
+    } catch {
+      return [];
+    }
+  }
+
+  // Non-destructive preview: fetches remote-tracking refs only (never touches the
+  // working tree) and reports divergence + what a sync would pull.
+  async previewSync() {
+    if (!fs.existsSync(this.localRepoPath)) {
+      throw new Error(`Local repo path ${this.localRepoPath} does not exist`);
+    }
+    await execPromise('git fetch origin --quiet', { cwd: this.localRepoPath, timeout: 15000 }).catch(() => {});
+    const remoteRef = await this.resolveRemoteRef();
+    const diverge = await this.getDiverge(remoteRef);
+    const incoming = await this.fetchIncomingCommits(remoteRef);
+    const working = await this.getWorkingTreeStatus();
+    return {
+      remoteRef,
+      ahead: diverge.ahead,
+      behind: diverge.behind,
+      diverged: diverge.ahead > 0 && diverge.behind > 0,
+      canFastForward: diverge.behind > 0 && diverge.ahead === 0,
+      upToDate: diverge.ahead === 0 && diverge.behind === 0,
+      localOnly: diverge.ahead > 0 && diverge.behind === 0,
+      incomingCount: incoming.length,
+      incomingCommits: incoming,
+      workingTreeDirty: working.dirty,
+      workingTreeChanges: working.changes,
+      workingTreeChangeCount: working.changes.length,
+    };
+  }
+
+  async syncUpstream({ dryRun = false, force = false } = {}) {
     if (!fs.existsSync(this.localRepoPath)) {
       throw new Error(`Local repo path ${this.localRepoPath} does not exist`);
     }
 
+    const preview = await this.previewSync();
+
+    if (dryRun) {
+      return { success: true, dryRun: true, preview };
+    }
+
+    // Safety guardrails — never let an upstream sync stomp on work we built.
+    if (preview.workingTreeDirty && !force) {
+      return {
+        success: false,
+        safeAbort: true,
+        preview,
+        error: 'Aborted: the local repo has uncommitted changes. Commit or stash them first, or re-sync with force.',
+      };
+    }
+    if (preview.diverged && !force) {
+      return {
+        success: false,
+        safeAbort: true,
+        preview,
+        error: `Aborted: local and upstream diverged (${preview.ahead} ahead / ${preview.behind} behind). Rebase, or explicitly force a sync.`,
+      };
+    }
+
     try {
       const { stdout: fetchOut } = await execPromise('git fetch origin', { cwd: this.localRepoPath });
-      const { stdout: pullOut } = await execPromise('git pull origin main --ff-only', { cwd: this.localRepoPath })
-        .catch(async () => {
-          // If default branch is master or detached
-          return await execPromise('git pull origin HEAD', { cwd: this.localRepoPath });
-        });
-
+      let pullOut = '';
+      try {
+        const pulled = await execPromise('git pull origin main --ff-only', { cwd: this.localRepoPath });
+        pullOut = pulled.stdout;
+      } catch (e) {
+        // Fallback for differently-named default branches (still fast-forward safe).
+        const pulled = await execPromise('git pull origin HEAD --ff-only', { cwd: this.localRepoPath });
+        pullOut = pulled.stdout;
+      }
       const updatedSha = await this.getLocalCommitSha();
-      const status = await this.checkUpdates();
-      
       return {
         success: true,
         output: `${fetchOut}\n${pullOut}`.trim(),
         updatedSha,
-        status
+        preview,
       };
     } catch (err) {
       throw new Error(`Sync failed: ${err.message}`);

@@ -29,7 +29,7 @@ const DEFAULT_SETTINGS = {
       apiKey: '',
       defaultModel: '',
       customHeaders: '',
-      models: []
+      models: [],
     },
     harness: {
       id: 'harness',
@@ -40,12 +40,22 @@ const DEFAULT_SETTINGS = {
       defaultModel: 'kilo-auto/free',
       isKeyless: true,
       models: [
-        { id: 'kilo-auto/free', name: 'Kilo Auto Free Router (Default)', note: 'Kilo · ~200 req/hr per IP' },
-        { id: 'openai-fast', name: 'Pollinations Fast', note: 'Pollinations · ~4 req/min per IP' },
-        { id: 'deepseek/deepseek-chat', name: 'DeepSeek V3 (Free Gateway)', note: 'Free Keyless' },
-        { id: 'qwen/qwen-2.5-coder-32b-instruct', name: 'Qwen 2.5 Coder 32B', note: 'Free Keyless' },
-        { id: 'meta-llama/llama-3.3-70b-instruct', name: 'Llama 3.3 70B', note: 'Free Keyless' }
-      ]
+        {
+          id: 'kilo-auto/free',
+          name: 'Kilo Auto Free Router (Default)',
+          category: 'Auto',
+          note: 'Kilo · ~200 req/hr per IP',
+        },
+        { id: 'openai-fast', name: 'Pollinations Fast', category: 'Fast', note: 'Pollinations · ~4 req/min per IP' },
+        { id: 'deepseek/deepseek-chat', name: 'DeepSeek V3 (Free Gateway)', category: 'General', note: 'Free Keyless' },
+        {
+          id: 'qwen/qwen-2.5-coder-32b-instruct',
+          name: 'Qwen 2.5 Coder 32B',
+          category: 'Coding',
+          note: 'Free Keyless',
+        },
+        { id: 'meta-llama/llama-3.3-70b-instruct', name: 'Llama 3.3 70B', category: 'General', note: 'Free Keyless' },
+      ],
     },
     kilo: {
       id: 'kilo',
@@ -56,12 +66,22 @@ const DEFAULT_SETTINGS = {
       defaultModel: 'kilo-auto/free',
       isKeyless: true,
       models: [
-        { id: 'kilo-auto/free', name: 'Kilo Auto Free Router', note: 'Free Gateway (~200 req/hr)' },
-        { id: 'deepseek/deepseek-chat', name: 'DeepSeek Chat (V3)', note: 'Free Gateway' },
-        { id: 'deepseek/deepseek-r1', name: 'DeepSeek R1 (Reasoning)', note: 'Free Gateway' },
-        { id: 'qwen/qwen-2.5-coder-32b-instruct', name: 'Qwen 2.5 Coder 32B', note: 'Free Gateway' },
-        { id: 'meta-llama/llama-3.3-70b-instruct', name: 'Llama 3.3 70B Instruct', note: 'Free Gateway' }
-      ]
+        { id: 'kilo-auto/free', name: 'Kilo Auto Free Router', category: 'Auto', note: 'Free Gateway (~200 req/hr)' },
+        { id: 'deepseek/deepseek-chat', name: 'DeepSeek Chat (V3)', category: 'General', note: 'Free Gateway' },
+        { id: 'deepseek/deepseek-r1', name: 'DeepSeek R1 (Reasoning)', category: 'Reasoning', note: 'Free Gateway' },
+        {
+          id: 'qwen/qwen-2.5-coder-32b-instruct',
+          name: 'Qwen 2.5 Coder 32B',
+          category: 'Coding',
+          note: 'Free Gateway',
+        },
+        {
+          id: 'meta-llama/llama-3.3-70b-instruct',
+          name: 'Llama 3.3 70B Instruct',
+          category: 'General',
+          note: 'Free Gateway',
+        },
+      ],
     },
     openrouter: {
       id: 'openrouter',
@@ -72,13 +92,43 @@ const DEFAULT_SETTINGS = {
       defaultModel: 'deepseek/deepseek-r1:free',
       isKeyless: true,
       models: [
-        { id: 'deepseek/deepseek-r1:free', name: 'DeepSeek R1 (Free)', note: 'OpenRouter Free Model' },
-        { id: 'deepseek/deepseek-chat:free', name: 'DeepSeek V3 (Free)', note: 'OpenRouter Free Model' },
-        { id: 'meta-llama/llama-3.3-70b-instruct:free', name: 'Llama 3.3 70B (Free)', note: 'OpenRouter Free Model' },
-        { id: 'google/gemini-2.0-flash-exp:free', name: 'Gemini 2.0 Flash Exp (Free)', note: 'OpenRouter Free Model' },
-        { id: 'mistralai/mistral-small-24b-instruct-2501:free', name: 'Mistral Small 24B (Free)', note: 'OpenRouter Free Model' },
-        { id: 'qwen/qwen-2.5-coder-32b-instruct:free', name: 'Qwen 2.5 Coder 32B (Free)', note: 'OpenRouter Free Model' }
-      ]
+        {
+          id: 'deepseek/deepseek-r1:free',
+          name: 'DeepSeek R1 (Free)',
+          category: 'Reasoning',
+          note: 'OpenRouter Free Model',
+        },
+        {
+          id: 'deepseek/deepseek-chat:free',
+          name: 'DeepSeek V3 (Free)',
+          category: 'General',
+          note: 'OpenRouter Free Model',
+        },
+        {
+          id: 'meta-llama/llama-3.3-70b-instruct:free',
+          name: 'Llama 3.3 70B (Free)',
+          category: 'General',
+          note: 'OpenRouter Free Model',
+        },
+        {
+          id: 'google/gemini-2.0-flash-exp:free',
+          name: 'Gemini 2.0 Flash Exp (Free)',
+          category: 'Fast',
+          note: 'OpenRouter Free Model',
+        },
+        {
+          id: 'mistralai/mistral-small-24b-instruct-2501:free',
+          name: 'Mistral Small 24B (Free)',
+          category: 'General',
+          note: 'OpenRouter Free Model',
+        },
+        {
+          id: 'qwen/qwen-2.5-coder-32b-instruct:free',
+          name: 'Qwen 2.5 Coder 32B (Free)',
+          category: 'Coding',
+          note: 'OpenRouter Free Model',
+        },
+      ],
     },
     pollinations: {
       id: 'pollinations',
@@ -89,11 +139,16 @@ const DEFAULT_SETTINGS = {
       defaultModel: 'openai-fast',
       isKeyless: true,
       models: [
-        { id: 'openai-fast', name: 'OpenAI Fast (Default)', note: '100% Free Keyless' },
-        { id: 'openai', name: 'GPT-4o Mini via Pollinations', note: '100% Free Keyless' },
-        { id: 'mistral', name: 'Mistral Large via Pollinations', note: '100% Free Keyless' },
-        { id: 'deepseek', name: 'DeepSeek Reasoning via Pollinations', note: '100% Free Keyless' }
-      ]
+        { id: 'openai-fast', name: 'OpenAI Fast (Default)', category: 'Fast', note: '100% Free Keyless' },
+        { id: 'openai', name: 'GPT-4o Mini via Pollinations', category: 'General', note: '100% Free Keyless' },
+        { id: 'mistral', name: 'Mistral Large via Pollinations', category: 'General', note: '100% Free Keyless' },
+        {
+          id: 'deepseek',
+          name: 'DeepSeek Reasoning via Pollinations',
+          category: 'Reasoning',
+          note: '100% Free Keyless',
+        },
+      ],
     },
     ollama: {
       id: 'ollama',
@@ -104,10 +159,10 @@ const DEFAULT_SETTINGS = {
       defaultModel: 'qwen2.5-coder:latest',
       isKeyless: true,
       models: [
-        { id: 'qwen2.5-coder:latest', name: 'Qwen 2.5 Coder', note: 'Local Offline' },
-        { id: 'llama3.3:latest', name: 'Llama 3.3', note: 'Local Offline' },
-        { id: 'deepseek-r1:latest', name: 'DeepSeek R1', note: 'Local Offline' }
-      ]
+        { id: 'qwen2.5-coder:latest', name: 'Qwen 2.5 Coder', category: 'Coding', note: 'Local Offline' },
+        { id: 'llama3.3:latest', name: 'Llama 3.3', category: 'General', note: 'Local Offline' },
+        { id: 'deepseek-r1:latest', name: 'DeepSeek R1', category: 'Reasoning', note: 'Local Offline' },
+      ],
     },
     lmstudio: {
       id: 'lmstudio',
@@ -118,8 +173,8 @@ const DEFAULT_SETTINGS = {
       defaultModel: 'local-model',
       isKeyless: true,
       models: [
-        { id: 'local-model', name: 'Active Loaded Model in LM Studio', note: 'Local Offline' }
-      ]
+        { id: 'local-model', name: 'Active Loaded Model in LM Studio', category: 'Local', note: 'Local Offline' },
+      ],
     },
     groq: {
       id: 'groq',
@@ -129,9 +184,9 @@ const DEFAULT_SETTINGS = {
       apiKey: '',
       defaultModel: 'llama-3.3-70b-versatile',
       models: [
-        { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B' },
-        { id: 'deepseek-r1-distill-llama-70b', name: 'DeepSeek R1 Distill 70B' }
-      ]
+        { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', category: 'General' },
+        { id: 'deepseek-r1-distill-llama-70b', name: 'DeepSeek R1 Distill 70B', category: 'Reasoning' },
+      ],
     },
     deepseek: {
       id: 'deepseek',
@@ -141,9 +196,9 @@ const DEFAULT_SETTINGS = {
       apiKey: '',
       defaultModel: 'deepseek-chat',
       models: [
-        { id: 'deepseek-chat', name: 'DeepSeek V3' },
-        { id: 'deepseek-reasoner', name: 'DeepSeek R1' }
-      ]
+        { id: 'deepseek-chat', name: 'DeepSeek V3', category: 'General' },
+        { id: 'deepseek-reasoner', name: 'DeepSeek R1', category: 'Reasoning' },
+      ],
     },
     openai: {
       id: 'openai',
@@ -153,11 +208,11 @@ const DEFAULT_SETTINGS = {
       apiKey: '',
       defaultModel: 'gpt-4o',
       models: [
-        { id: 'gpt-4o', name: 'GPT-4o' },
-        { id: 'gpt-4o-mini', name: 'GPT-4o Mini' },
-        { id: 'o1', name: 'o1 (Reasoning)' },
-        { id: 'o3-mini', name: 'o3-mini' }
-      ]
+        { id: 'gpt-4o', name: 'GPT-4o', category: 'General' },
+        { id: 'gpt-4o-mini', name: 'GPT-4o Mini', category: 'Fast' },
+        { id: 'o1', name: 'o1 (Reasoning)', category: 'Reasoning' },
+        { id: 'o3-mini', name: 'o3-mini', category: 'Reasoning' },
+      ],
     },
     anthropic: {
       id: 'anthropic',
@@ -167,10 +222,10 @@ const DEFAULT_SETTINGS = {
       apiKey: '',
       defaultModel: 'claude-3-7-sonnet-20250219',
       models: [
-        { id: 'claude-3-7-sonnet-20250219', name: 'Claude 3.7 Sonnet (Hybrid Thinking)' },
-        { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet' },
-        { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku' }
-      ]
+        { id: 'claude-3-7-sonnet-20250219', name: 'Claude 3.7 Sonnet (Hybrid Thinking)', category: 'Reasoning' },
+        { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet', category: 'General' },
+        { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', category: 'Fast' },
+      ],
     },
     gemini: {
       id: 'gemini',
@@ -180,12 +235,73 @@ const DEFAULT_SETTINGS = {
       apiKey: '',
       defaultModel: 'gemini-2.5-flash',
       models: [
-        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
-        { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' },
-        { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash' }
-      ]
-    }
-  }
+        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', category: 'Fast' },
+        { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', category: 'General' },
+        { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', category: 'Fast' },
+      ],
+    },
+    cloudflare: {
+      id: 'cloudflare',
+      name: 'Cloudflare Workers AI (OpenAI-Compatible)',
+      type: 'OPENAI_COMPAT',
+      accountId: '',
+      apiToken: '',
+      defaultModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      models: [
+        { id: '@cf/openai/gpt-oss-120b', name: 'GPT-OSS 120B', category: 'General', note: 'OpenAI open-weight 120B' },
+        { id: '@cf/openai/gpt-oss-20b', name: 'GPT-OSS 20B', category: 'General', note: 'OpenAI open-weight 20B' },
+        {
+          id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+          name: 'Llama 3.3 70B FP8',
+          category: 'General',
+          note: 'Fast FP8 · solid default',
+        },
+        {
+          id: '@cf/qwen/qwen2.5-coder-32b-instruct',
+          name: 'Qwen 2.5 Coder 32B',
+          category: 'Coding',
+          note: 'Code specialist',
+        },
+        {
+          id: '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b',
+          name: 'DeepSeek R1 Distill 32B',
+          category: 'Reasoning',
+          note: 'Reasoning',
+        },
+        {
+          id: '@cf/deepseek-ai/deepseek-v4-flash-0731',
+          name: 'DeepSeek V4 Flash',
+          category: 'Fast',
+          note: 'Fast everyday tasks',
+        },
+        {
+          id: '@cf/deepseek-ai/deepseek-v4-pro-0813',
+          name: 'DeepSeek V4 Pro',
+          category: 'Reasoning',
+          note: '1M context',
+        },
+        { id: '@cf/moonshotai/kimi-k2.6', name: 'Kimi K2.6', category: 'Agentic', note: '1T agentic' },
+        { id: '@cf/zai-org/glm-5.3', name: 'GLM-5.3', category: 'Coding', note: 'Agentic coding' },
+        { id: '@cf/zai-org/glm-4.7-flash', name: 'GLM-4.7 Flash', category: 'Fast', note: 'Multilingual' },
+        { id: '@cf/qwen/qwen3-30b-a3b-fp8', name: 'Qwen3 30B MoE', category: 'General', note: 'Mixture-of-experts' },
+        { id: '@cf/qwen/qwq-32b', name: 'QwQ 32B', category: 'Reasoning', note: 'Reasoning' },
+        {
+          id: '@cf/mistralai/mistral-small-3.1-24b-instruct',
+          name: 'Mistral Small 3.1 24B',
+          category: 'General',
+          note: 'Text + vision',
+        },
+        { id: '@cf/google/gemma-4-26b-a4b-it', name: 'Gemma 4 26B', category: 'General', note: '' },
+        { id: '@cf/nvidia/nemotron-3-120b-a12b', name: 'Nemotron 3 120B', category: 'Agentic', note: 'NVIDIA' },
+        {
+          id: '@cf/ibm-granite/granite-4.0-h-micro',
+          name: 'Granite 4.0 Micro',
+          category: 'Small',
+          note: 'Compact instruction model',
+        },
+      ],
+    },
+  },
 };
 
 export class ConfigManager {
@@ -218,17 +334,20 @@ export class ConfigManager {
         // them encrypted.
         const providers = {
           ...DEFAULT_SETTINGS.providers,
-          ...(parsed.providers || {})
+          ...(parsed.providers || {}),
         };
         for (const p of Object.values(providers)) {
           if (p && typeof p.apiKey === 'string') {
             p.apiKey = secureLoad(p.apiKey);
           }
+          if (p && typeof p.apiToken === 'string') {
+            p.apiToken = secureLoad(p.apiToken);
+          }
         }
         return {
           ...DEFAULT_SETTINGS,
           ...parsed,
-          providers
+          providers,
         };
       }
     } catch (e) {
@@ -240,7 +359,7 @@ export class ConfigManager {
   saveSettings(newSettings) {
     const nextProviders = {
       ...this.settings.providers,
-      ...(newSettings.providers || {})
+      ...(newSettings.providers || {}),
     };
     if (Array.isArray(newSettings.deletedProviders)) {
       for (const delId of newSettings.deletedProviders) {
@@ -254,14 +373,18 @@ export class ConfigManager {
     this.settings = {
       ...this.settings,
       ...cleanedSettings,
-      providers: nextProviders
+      providers: nextProviders,
     };
 
     // Build an on-disk snapshot with apiKey values encrypted (DPAPI).
     const diskProviders = {};
     for (const [k, p] of Object.entries(this.settings.providers)) {
       diskProviders[k] = p
-        ? { ...p, apiKey: typeof p.apiKey === 'string' ? secureStore(p.apiKey) : p.apiKey }
+        ? {
+            ...p,
+            apiKey: typeof p.apiKey === 'string' ? secureStore(p.apiKey) : p.apiKey,
+            apiToken: typeof p.apiToken === 'string' ? secureStore(p.apiToken) : p.apiToken,
+          }
         : p;
     }
     const diskSettings = { ...this.settings, providers: diskProviders };

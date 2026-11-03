@@ -14,10 +14,10 @@
  *     so callers can decide whether to fail or degrade gracefully.
  */
 
-import { execFileSync } from "child_process";
-import fs from "fs";
-import os from "os";
-import path from "path";
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 const PS_HELPER = `
 $ErrorActionPreference = 'Stop';
@@ -43,12 +43,12 @@ let _availability = null;
 export function isDpapiAvailable() {
   if (_availability !== null) return _availability;
   try {
-    const probe = execFileSync("powershell.exe", ["-NoProfile", "-Command", PS_HELPER, "protect", "probe"], {
-      encoding: "utf-8",
+    const probe = execFileSync('powershell.exe', ['-NoProfile', '-Command', PS_HELPER, 'protect', 'probe'], {
+      encoding: 'utf-8',
       timeout: 15000,
       windowsHide: true,
     });
-    _availability = typeof probe === "string" && probe.trim().length > 0;
+    _availability = typeof probe === 'string' && probe.trim().length > 0;
   } catch {
     _availability = false;
   }
@@ -62,11 +62,11 @@ export function isDpapiAvailable() {
  */
 export function protectText(plaintext) {
   if (!isDpapiAvailable()) {
-    return { ok: false, value: plaintext, error: "DPAPI unavailable" };
+    return { ok: false, value: plaintext, error: 'DPAPI unavailable' };
   }
   try {
-    const out = execFileSync("powershell.exe", ["-NoProfile", "-Command", PS_HELPER, "protect", plaintext], {
-      encoding: "utf-8",
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', PS_HELPER, 'protect', plaintext], {
+      encoding: 'utf-8',
       timeout: 20000,
       windowsHide: true,
       maxBuffer: 10 * 1024 * 1024,
@@ -74,7 +74,7 @@ export function protectText(plaintext) {
     const value = out.trim();
     // Sanity: base64 of at least a few bytes
     if (!value || value.length < 16) {
-      return { ok: false, value: plaintext, error: "DPAPI returned empty value" };
+      return { ok: false, value: plaintext, error: 'DPAPI returned empty value' };
     }
     return { ok: true, value };
   } catch (err) {
@@ -89,11 +89,11 @@ export function protectText(plaintext) {
  */
 export function unprotectText(b64) {
   if (!isDpapiAvailable()) {
-    return { ok: false, value: b64, error: "DPAPI unavailable" };
+    return { ok: false, value: b64, error: 'DPAPI unavailable' };
   }
   try {
-    const out = execFileSync("powershell.exe", ["-NoProfile", "-Command", PS_HELPER, "unprotect", b64], {
-      encoding: "utf-8",
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', PS_HELPER, 'unprotect', b64], {
+      encoding: 'utf-8',
       timeout: 20000,
       windowsHide: true,
       maxBuffer: 10 * 1024 * 1024,
@@ -106,7 +106,7 @@ export function unprotectText(b64) {
 
 // Marker so we can distinguish encrypted values from plaintext stored in
 // older settings files. Prefixes keep values identifiable after a round trip.
-export const ENCRYPTED_PREFIX = "dpapi1:";
+export const ENCRYPTED_PREFIX = 'dpapi1:';
 
 /**
  * Securely encrypt a value into a storable string. If DPAPI is
@@ -115,7 +115,7 @@ export const ENCRYPTED_PREFIX = "dpapi1:";
  * @returns {string}
  */
 export function secureStore(plaintext) {
-  if (typeof plaintext !== "string" || !plaintext) return plaintext;
+  if (typeof plaintext !== 'string' || !plaintext) return plaintext;
   if (plaintext.startsWith(ENCRYPTED_PREFIX)) return plaintext; // already encrypted
   const res = protectText(plaintext);
   if (res.ok) return ENCRYPTED_PREFIX + res.value;
@@ -128,7 +128,7 @@ export function secureStore(plaintext) {
  * @returns {string}
  */
 export function secureLoad(value) {
-  if (typeof value !== "string" || !value) return value;
+  if (typeof value !== 'string' || !value) return value;
   if (!value.startsWith(ENCRYPTED_PREFIX)) return value;
   const b64 = value.slice(ENCRYPTED_PREFIX.length);
   const res = unprotectText(b64);
@@ -138,13 +138,13 @@ export function secureLoad(value) {
 // Reserved for a future migration: where the workspace data directory
 // should live per-platform. Windows uses %APPDATA%.
 export function defaultDataDir() {
-  if (process.platform === "win32" && process.env.APPDATA) {
-    return path.join(process.env.APPDATA, "WindowsHarness");
+  if (process.platform === 'win32' && process.env.APPDATA) {
+    return path.join(process.env.APPDATA, 'WindowsHarness');
   }
   if (process.env.XDG_DATA_HOME) {
-    return path.join(process.env.XDG_DATA_HOME, "windows-harness");
+    return path.join(process.env.XDG_DATA_HOME, 'windows-harness');
   }
-  return path.join(os.homedir(), ".windows-harness");
+  return path.join(os.homedir(), '.windows-harness');
 }
 
 // Ensure data dir exists on demand.

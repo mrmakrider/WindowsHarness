@@ -1,0 +1,71 @@
+/* ═══════════════════════════════════════════════════════════════
+   Theme token overrides: Light and High-Contrast.
+   Default (dark) tokens live in base.css `:root`. Because every
+   component reads via var(--…), overriding the variables on the
+   <body> class re-themes the entire app.
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Light theme ──────────────────────────────────────────────── */
+body.light-theme {
+  --bg-app: #f4f5fa;
+  --bg-panel: #ffffff;
+  --bg-elevated: #eceef4;
+  --bg-elevated-hover: #e2e5ee;
+  --bg-input: #ffffff;
+  --bg-hover: rgba(15, 23, 42, 0.06);
+  --bg-active: rgba(99, 102, 241, 0.1);
+  --bg-glass: rgba(255, 255, 255, 0.9);
+
+  --border-color: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.24);
+  --border-focus: rgba(99, 102, 241, 0.6);
+
+  --text-1: #0f172a;
+  --text-2: #334155;
+  --text-3: #64748b;
+
+  --accent: #4f46e5;
+  --accent-2: #6366f1;
+  --accent-3: #818cf8;
+  --accent-soft: rgba(79, 70, 229, 0.12);
+  --accent-glow: 0 0 24px rgba(99, 102, 241, 0.25);
+
+  --shadow-1: 0 1px 3px rgba(15, 23, 42, 0.1);
+  --shadow-2: 0 8px 24px rgba(15, 23, 42, 0.12);
+  --shadow-3: 0 24px 64px rgba(15, 23, 42, 0.18);
+}
+
+/* ── High-contrast theme ──────────────────────────────────────── */
+body.high-contrast-theme {
+  --bg-app: #000000;
+  --bg-panel: #0a0a0a;
+  --bg-elevated: #111111;
+  --bg-elevated-hover: #1c1c1c;
+  --bg-input: #000000;
+  --bg-hover: rgba(255, 255, 255, 0.14);
+  --bg-active: rgba(255, 255, 255, 0.18);
+  --bg-glass: rgba(0, 0, 0, 0.94);
+
+  --border-color: rgba(255, 255, 255, 0.42);
+  --border-strong: rgba(255, 255, 255, 0.7);
+  --border-focus: #ffd54a;
+
+  --text-1: #ffffff;
+  --text-2: #e5e7eb;
+  --text-3: #cbd5e1;
+
+  --accent: #ffd54a;
+  --accent-2: #ffe082;
+  --accent-3: #ffee9a;
+  --accent-soft: rgba(255, 213, 74, 0.18);
+  --accent-glow: 0 0 24px rgba(255, 213, 74, 0.4);
+
+  --ok: #4ade80;
+  --ok-soft: rgba(74, 222, 128, 0.2);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.2);
+  --err: #fb7185;
+  --err-soft: rgba(251, 113, 133, 0.2);
+  --info: #22d3ee;
+  --info-soft: rgba(34, 211, 238, 0.2);
+}

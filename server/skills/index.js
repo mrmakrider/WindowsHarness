@@ -31,7 +31,8 @@ export class SkillsManager {
         name: 'Test-Driven Development (TDD)',
         category: 'Testing & Quality',
         icon: '🧪',
-        description: 'Enforces rigorous test-first development: detect test suite, write failing tests, implement minimal code, and verify all tests pass.',
+        description:
+          'Enforces rigorous test-first development: detect test suite, write failing tests, implement minimal code, and verify all tests pass.',
         author: 'Windows Harness Core',
         version: '1.2.0',
         tags: ['tdd', 'tests', 'jest', 'pytest', 'unit-tests', 'verification'],
@@ -40,14 +41,15 @@ export class SkillsManager {
 2. SPECIFY: Write clean, focused unit/integration tests that describe the expected feature behavior or bug fix BEFORE touching production code.
 3. RED: Run the test suite using run_tests or shell. Confirm that the new tests fail for the expected reason.
 4. GREEN: Implement the minimal, robust production code required to satisfy the tests.
-5. REFACTOR & VERIFY: Run the tests again to ensure 100% pass rate with zero regressions.`
+5. REFACTOR & VERIFY: Run the tests again to ensure 100% pass rate with zero regressions.`,
       },
       {
         id: 'security-audit',
         name: 'Deep Security & Vulnerability Audit',
         category: 'Security',
         icon: '🛡️',
-        description: 'Audits dependencies for CVEs, scans source code for hardcoded secrets/API keys, and detects injection or privilege escalation risks.',
+        description:
+          'Audits dependencies for CVEs, scans source code for hardcoded secrets/API keys, and detects injection or privilege escalation risks.',
         author: 'Windows Harness Core',
         version: '1.1.0',
         tags: ['security', 'cve', 'audit', 'secrets', 'sanitize', 'injection'],
@@ -55,14 +57,15 @@ export class SkillsManager {
 1. SECRET SCAN: Use secret_scan to detect leaked tokens, private keys, or API credentials.
 2. DEPENDENCY CHECK: Run security auditors via shell (e.g. 'npm audit', 'pip audit', 'cargo audit', or 'dotnet list package --vulnerable').
 3. CODE AUDIT: Search for unsafe patterns (eval, child_process injection, prototype pollution, path traversal, hardcoded passwords).
-4. REMEDIATION: Formulate a prioritized remediation plan and surgically patch vulnerable dependencies or insecure code.`
+4. REMEDIATION: Formulate a prioritized remediation plan and surgically patch vulnerable dependencies or insecure code.`,
       },
       {
         id: 'performance-profiler',
         name: 'Performance & Optimization Profiler',
         category: 'Optimization',
         icon: '⚡',
-        description: 'Analyzes algorithmic bottlenecks, excessive memory usage, unindexed database queries, and bundle bloat.',
+        description:
+          'Analyzes algorithmic bottlenecks, excessive memory usage, unindexed database queries, and bundle bloat.',
         author: 'Windows Harness Core',
         version: '1.0.0',
         tags: ['performance', 'memory', 'speed', 'optimization', 'profiling'],
@@ -70,14 +73,15 @@ export class SkillsManager {
 1. PROFILING: Identify computational hotspots, nested O(N^2) loops, redundant network calls, and unnecessary re-renders.
 2. MEMORY & ASSETS: Check file sizes, memory leaks, unclosed streams, and bundle dependencies.
 3. OPTIMIZE: Apply performance enhancements (memoization, indexing, streaming, async batching, lazy loading).
-4. BENCHMARK: Verify that performance has improved without breaking functionality.`
+4. BENCHMARK: Verify that performance has improved without breaking functionality.`,
       },
       {
         id: 'code-refactoring',
         name: 'Clean Code & Architectural Refactoring',
         category: 'Architecture',
         icon: '💎',
-        description: 'Transforms messy code into clean, modular, maintainable architecture following SOLID, DRY, and design pattern best practices.',
+        description:
+          'Transforms messy code into clean, modular, maintainable architecture following SOLID, DRY, and design pattern best practices.',
         author: 'Windows Harness Core',
         version: '1.1.0',
         tags: ['refactor', 'solid', 'clean-code', 'design-patterns', 'modular'],
@@ -85,14 +89,15 @@ export class SkillsManager {
 1. CODE SMELL ANALYSIS: Inspect the codebase using repomap, grep, and read_file. Identify long methods, god objects, duplication, and tight coupling.
 2. REFACTORING STRATEGY: Propose modularization, separation of concerns, and clean interface boundaries.
 3. INCREMENTAL REFACTOR: Apply changes using edit_file and fuzzy_edit in safe, verified steps.
-4. REGRESSION VERIFICATION: Run tests after each step to guarantee zero behavioral regressions.`
+4. REGRESSION VERIFICATION: Run tests after each step to guarantee zero behavioral regressions.`,
       },
       {
         id: 'web-researcher',
         name: 'Deep Web Research & Doc Synthesizer',
         category: 'Research',
         icon: '🌐',
-        description: 'Performs multi-turn web searches, extracts primary documentation and GitHub repos, and produces a structured technical briefing.',
+        description:
+          'Performs multi-turn web searches, extracts primary documentation and GitHub repos, and produces a structured technical briefing.',
         author: 'Windows Harness Core',
         version: '1.2.0',
         tags: ['research', 'web_search', 'documentation', 'synthesis', 'sources'],
@@ -100,14 +105,15 @@ export class SkillsManager {
 1. MULTI-QUERY SEARCH: Formulate diverse, precise search queries using web_search.
 2. DEEP FETCH: Fetch official documentation pages and GitHub READMEs using fetch_web_page.
 3. FACT EXTRACTION: Cross-verify technical specs, API signatures, and version compatibility.
-4. SYNTHESIS: Present an authoritative technical synthesis with markdown tables, code examples, and cited source URLs.`
+4. SYNTHESIS: Present an authoritative technical synthesis with markdown tables, code examples, and cited source URLs.`,
       },
       {
         id: 'windows-automation',
         name: 'Native Windows & PowerShell Automation',
         category: 'Windows Core',
         icon: '🪟',
-        description: 'Automates Windows administration: PowerShell 7/5 scripting, Registry inspection, Windows Services, Task Scheduler, and environment paths.',
+        description:
+          'Automates Windows administration: PowerShell 7/5 scripting, Registry inspection, Windows Services, Task Scheduler, and environment paths.',
         author: 'Windows Harness Core',
         version: '1.1.0',
         tags: ['windows', 'powershell', 'registry', 'services', 'automation', 'cli'],
@@ -115,14 +121,15 @@ export class SkillsManager {
 1. POWERSHELL MASTERY: Use Windows PowerShell idioms (cmdlets, pipeline, error handling with $ErrorActionPreference, try/catch).
 2. SYSTEM TELEMETRY: Query services (Get-Service), processes (Get-Process), environment variables (Get-ChildItem Env:), or disks using shell.
 3. AUTOMATION SCRIPTS: Author idempotent PowerShell scripts (.ps1) or batch files (.bat) with clear logging and exit codes.
-4. VERIFICATION: Test execution in native Windows environment and verify expected state.`
+4. VERIFICATION: Test execution in native Windows environment and verify expected state.`,
       },
       {
         id: 'api-craft',
         name: 'API Designer & Contract Tester',
         category: 'Backend',
         icon: '🔌',
-        description: 'Designs modern RESTful, GraphQL, and WebSocket APIs with OpenAPI 3.1 specifications, validation, and automated contract testing.',
+        description:
+          'Designs modern RESTful, GraphQL, and WebSocket APIs with OpenAPI 3.1 specifications, validation, and automated contract testing.',
         author: 'Windows Harness Core',
         version: '1.0.0',
         tags: ['api', 'rest', 'openapi', 'swagger', 'contract-test', 'http'],
@@ -130,14 +137,15 @@ export class SkillsManager {
 1. CONTRACT DESIGN: Specify clean REST endpoints with proper HTTP verbs, status codes, request bodies, and error formats.
 2. VALIDATION: Implement input validation, schema enforcement, and rate-limiting.
 3. TEST EXECUTION: Use http_request and shell to execute automated API contract tests.
-4. DOCUMENTATION: Provide complete OpenAPI / curl examples for every endpoint.`
+4. DOCUMENTATION: Provide complete OpenAPI / curl examples for every endpoint.`,
       },
       {
         id: 'git-power',
         name: 'Git Power Workflow & PR Assistant',
         category: 'Version Control',
         icon: '🌿',
-        description: 'Automates professional Git workflows: conventional commits, branch management, merge conflict resolution, and PR changelogs.',
+        description:
+          'Automates professional Git workflows: conventional commits, branch management, merge conflict resolution, and PR changelogs.',
         author: 'Windows Harness Core',
         version: '1.2.0',
         tags: ['git', 'version-control', 'branches', 'commit', 'diff', 'github'],
@@ -145,8 +153,8 @@ export class SkillsManager {
 1. STATUS & AUDIT: Inspect git status, branches, and diff using git_status and git_diff.
 2. CLEAN BRANCHING: Ensure work is performed on a descriptive feature/fix branch.
 3. CONVENTIONAL COMMITS: Craft atomic commits adhering to conventional commit specs (feat, fix, refactor, chore, docs, test).
-4. CHANGELOG & SUMMARY: Generate a polished markdown changelog detailing modified components and test coverage.`
-      }
+4. CHANGELOG & SUMMARY: Generate a polished markdown changelog detailing modified components and test coverage.`,
+      },
     ];
 
     for (const skill of builtin) {
@@ -164,13 +172,13 @@ export class SkillsManager {
           // Check for SKILL.md or skill.md inside directory
           const skillMd = path.join(fullPath, 'SKILL.md');
           const lowerSkillMd = path.join(fullPath, 'skill.md');
-          const targetMd = fs.existsSync(skillMd) ? skillMd : (fs.existsSync(lowerSkillMd) ? lowerSkillMd : null);
+          const targetMd = fs.existsSync(skillMd) ? skillMd : fs.existsSync(lowerSkillMd) ? lowerSkillMd : null;
           if (targetMd) {
             try {
               const raw = fs.readFileSync(targetMd, 'utf-8');
               const skill = this.parseSkillMarkdown(raw, ent.name, targetMd);
               skill.source = source;
-              skill.origin = source === 'workspace' ? 'WORKSPACE' : (source === 'custom' ? 'CUSTOM' : 'GLOBAL');
+              skill.origin = source === 'workspace' ? 'WORKSPACE' : source === 'custom' ? 'CUSTOM' : 'GLOBAL';
               skill.isCustom = true;
               if (!foundMap.has(skill.id) || source === 'workspace') {
                 foundMap.set(skill.id, skill);
@@ -187,8 +195,8 @@ export class SkillsManager {
                   ...data,
                   isCustom: true,
                   source,
-                  origin: source === 'workspace' ? 'WORKSPACE' : (source === 'custom' ? 'CUSTOM' : 'GLOBAL'),
-                  filePath: fullPath
+                  origin: source === 'workspace' ? 'WORKSPACE' : source === 'custom' ? 'CUSTOM' : 'GLOBAL',
+                  filePath: fullPath,
                 };
                 if (!foundMap.has(skill.id) || source === 'workspace') {
                   foundMap.set(skill.id, skill);
@@ -200,7 +208,7 @@ export class SkillsManager {
               const raw = fs.readFileSync(fullPath, 'utf-8');
               const skill = this.parseSkillMarkdown(raw, ent.name.replace(/\.md$/, ''), fullPath);
               skill.source = source;
-              skill.origin = source === 'workspace' ? 'WORKSPACE' : (source === 'custom' ? 'CUSTOM' : 'GLOBAL');
+              skill.origin = source === 'workspace' ? 'WORKSPACE' : source === 'custom' ? 'CUSTOM' : 'GLOBAL';
               skill.isCustom = true;
               if (!foundMap.has(skill.id) || source === 'workspace') {
                 foundMap.set(skill.id, skill);
@@ -226,7 +234,7 @@ export class SkillsManager {
         ...skill,
         origin: 'BUILT-IN',
         source: 'builtin',
-        isCustom: false
+        isCustom: false,
       });
     }
 
@@ -293,9 +301,14 @@ export class SkillsManager {
       description: skillData.description || '',
       author: skillData.author || 'User',
       version: skillData.version || '1.0.0',
-      tags: Array.isArray(skillData.tags) ? skillData.tags : (skillData.tags || '').split(',').map(t => t.trim()).filter(Boolean),
+      tags: Array.isArray(skillData.tags)
+        ? skillData.tags
+        : (skillData.tags || '')
+            .split(',')
+            .map(t => t.trim())
+            .filter(Boolean),
       promptTemplate: skillData.promptTemplate || '',
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
     };
 
     const targetFile = path.join(skillsDir, `${cleanId}.json`);
@@ -308,7 +321,7 @@ export class SkillsManager {
     let rawText = '';
     if (url) {
       const resp = await fetch(url, {
-        headers: { 'User-Agent': 'WindowsHarness/1.0' }
+        headers: { 'User-Agent': 'WindowsHarness/1.0' },
       });
       if (!resp.ok) {
         throw new Error(`Failed to fetch skill from URL: HTTP ${resp.status}`);
@@ -431,7 +444,10 @@ export class SkillsManager {
     if (Array.isArray(frontmatter.tags)) {
       tags = frontmatter.tags;
     } else if (typeof frontmatter.tags === 'string') {
-      tags = frontmatter.tags.split(',').map(t => t.trim()).filter(Boolean);
+      tags = frontmatter.tags
+        .split(',')
+        .map(t => t.trim())
+        .filter(Boolean);
     } else {
       tags = [id.split('-')[0], 'skill'].filter(Boolean);
     }
@@ -446,7 +462,7 @@ export class SkillsManager {
       version: frontmatter.version || '1.0.0',
       tags,
       promptTemplate,
-      filePath
+      filePath,
     };
   }
 

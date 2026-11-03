@@ -3,13 +3,8 @@
     "node": true,
     "es2021": true
   },
-  "plugins": [
-    "@babel"
-  ],
-  "extends": [
-    "eslint:recommended",
-    "plugin:@babel/recommended"
-  ],
+  "plugins": ["@babel"],
+  "extends": ["eslint:recommended", "plugin:@babel/recommended"],
   "parserOptions": {
     "ecmaVersion": 2021,
     "sourceType": "module"
@@ -19,6 +14,6 @@
     "quotes": ["error", "double"],
     "semi": ["error", "always"],
     "no-console": ["warn"],
-    "no-unused-vars": ["warn", {"ignoreRestSiblings": true}]
+    "no-unused-vars": ["warn", { "ignoreRestSiblings": true }]
   }
 }

@@ -8,7 +8,9 @@ try {
   console.log(`Repository:        ${status.repoUrl}`);
   console.log(`Local Commit:      ${status.localShortSha}`);
   console.log(`Latest Upstream:   ${status.latestRemoteShortSha}`);
-  console.log(`Update Available:  ${status.hasUpdate ? 'YES (' + status.commitsBehind + ' commits behind)' : 'NO (Up to date)'}`);
+  console.log(
+    `Update Available:  ${status.hasUpdate ? 'YES (' + status.commitsBehind + ' commits behind)' : 'NO (Up to date)'}`,
+  );
   console.log('----------------------------------------------------');
 
   if (status.latestCommit) {

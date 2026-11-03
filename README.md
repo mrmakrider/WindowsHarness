@@ -9,6 +9,15 @@
 
 Windows Harness is a native Microsoft Windows application that brings the full power of an autonomous coding agent directly to Windows 10 and 11. It reads and edits files, executes shell commands natively via Windows PowerShell, manages Git workflows, tests applications, renders live visual diffs, and streams the entire process into an interactive desktop interface.
 
+--- 
+
+## 📚 Documentation
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — system design, modules, data flow, conventions.
+- [`docs/CAPABILITY_REVIEW.md`](docs/CAPABILITY_REVIEW.md) — capability inventory, gap analysis, roadmap, and the continuous-improvement process.
+- [`docs/CAPABILITY_REPORT.md`](docs/CAPABILITY_REPORT.md) — auto-generated snapshot (run `npm run assess`).
+- `npm run assess` / `npm run assess:write` — regenerate the capability report.
+
 ---
 
 ## ✨ Key Capabilities

@@ -5,13 +5,30 @@ import { getProviderInstance, HarnessKeylessProvider } from './llm/providers.js'
 import { checkpointManager } from './checkpoint.js';
 import { generateRepoMap } from './repomap.js';
 import { skillsManager } from './skills/index.js';
+import { agentMemory } from './memory.js';
+import { compactMessages, summarizeContext } from './lib/contextBudget.js';
+import { getTieredMemory } from './lib/tieredMemory.js';
+import { getUserDataDir } from './lib/userIdentity.js';
 
 export class AgentEngine extends EventEmitter {
   constructor(toolRegistry, configManager) {
     super();
     this.toolRegistry = toolRegistry;
     this.configManager = configManager;
-    this.activeRun = null;
+    this.activeRuns = new Map(); // sessionId -> runState
+  }
+
+  get activeRun() {
+    for (const r of this.activeRuns.values()) {
+      if (!r.isDone && !r.isCancelled) return r;
+    }
+    return null;
+  }
+
+  set activeRun(val) {
+    if (val && val.sessionId) {
+      this.activeRuns.set(val.sessionId, val);
+    }
   }
 
   generateSystemPrompt(workspaceRoot, agentMode, permissionMode) {
@@ -62,7 +79,8 @@ export class AgentEngine extends EventEmitter {
           return `- [${s.category}${originTag}] ${s.name} (id: "${s.id}"): ${cleanDesc}`;
         });
 
-        skillsSummary = `\n=== ACTIVE SKILLS LIBRARY ===\n` +
+        skillsSummary =
+          `\n=== ACTIVE SKILLS LIBRARY ===\n` +
           `You have access to the specialized skills and domain methodologies listed below. When the user's request relates to any of these domains, workflows, or tools, you MUST call tool 'skill_execute' with the corresponding skillId to retrieve its complete step-by-step procedure and rules before executing.\n\n` +
           lines.join('\n') +
           `\n\nTo consult or execute any skill methodology, call tool 'skill_execute' with its skillId.\n`;
@@ -285,10 +303,12 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
     providerConfig,
     activeModel,
     onApprovalNeeded,
-    onQuestionNeeded
+    onQuestionNeeded,
   }) {
-    if (this.activeRun && !this.activeRun.isDone) {
-      throw new Error('An agent run is already in progress.');
+    const existing = this.activeRuns.get(sessionId);
+    if (existing && !existing.isDone && !existing.isCancelled) {
+      this.injectUserMessage(prompt, sessionId);
+      return { success: true, injected: true };
     }
 
     const runState = {
@@ -296,9 +316,10 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       isCancelled: false,
       isDone: false,
       pendingApproval: null,
-      pendingQuestion: null
+      pendingQuestion: null,
+      pendingInjections: [],
     };
-    this.activeRun = runState;
+    this.activeRuns.set(sessionId, runState);
     checkpointManager.startTurn(`turn_${sessionId}_${Date.now()}`);
 
     this.toolRegistry.setWorkspace(workspaceRoot);
@@ -336,12 +357,17 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       }
     }
 
-    const provider = pConfig.id === 'harness'
-      ? new HarnessKeylessProvider()
-      : getProviderInstance(pConfig.type);
+    const provider = pConfig.id === 'harness' ? new HarnessKeylessProvider() : getProviderInstance(pConfig.type);
 
     const systemPrompt = this.generateSystemPrompt(workspaceRoot, aMode, pMode);
     const tools = this.toolRegistry.getToolSchemas(aMode);
+
+    // Build a name -> parameters lookup so we can hint required fields when the
+    // agent sends empty arguments (ported from upstream ToolFailurePolicy).
+    const toolSchemaMap = new Map();
+    for (const t of tools || []) {
+      if (t && t.name) toolSchemaMap.set(t.name, t.parameters || null);
+    }
 
     const workingMessages = [...history];
     if (effectivePrompt) {
@@ -349,6 +375,32 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       if (!lastMsg || lastMsg.role !== 'user' || lastMsg.content !== effectivePrompt) {
         workingMessages.push({ role: 'user', content: effectivePrompt });
       }
+    }
+
+    // Tiered Sieve Memory: losslessly archive the conversation, then build a
+    // bounded resident view, auto-compacting the oldest segments when the soft
+    // token threshold is reached. Never loses the full conversation — the cold
+    // archive persists it verbatim.
+    let tieredMemory = null;
+    try {
+      tieredMemory = getTieredMemory({
+        sessionId,
+        dataDir: path.join(getUserDataDir(workspaceRoot || process.cwd()), 'tiered'),
+      });
+      tieredMemory.ingest(workingMessages);
+      const residentStart = await tieredMemory.buildResident(workingMessages);
+      if (residentStart.compacted) {
+        workingMessages.length = 0;
+        workingMessages.push(...residentStart.messages);
+        this.emit('context_compacted', {
+          sessionId,
+          compaction: residentStart.compaction,
+          utilization: tieredMemory.utilization(workingMessages),
+        });
+      }
+    } catch (tieredErr) {
+      // Tiered memory must never break the agent loop; degrade gracefully.
+      tieredMemory = null;
     }
 
     let iterations = 0;
@@ -359,8 +411,35 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
 
     try {
       while (iterations < maxIterations && !runState.isCancelled) {
+        // Drain any user messages injected before this LLM turn
+        if (runState.pendingInjections && runState.pendingInjections.length > 0) {
+          while (runState.pendingInjections.length > 0) {
+            const injected = runState.pendingInjections.shift();
+            workingMessages.push({ role: 'user', content: injected });
+          }
+        }
+
         iterations++;
-        this.emit('iteration_start', { iteration: iterations });
+        this.emit('iteration_start', { sessionId, iteration: iterations });
+
+        // Auto-compact on the fly if the growing resident view (tool results
+        // accumulate turn-over-turn) re-crosses the soft threshold.
+        if (tieredMemory && !runState.isCancelled) {
+          try {
+            const residentMid = await tieredMemory.buildResident(workingMessages);
+            if (residentMid.compacted) {
+              workingMessages.length = 0;
+              workingMessages.push(...residentMid.messages);
+              this.emit('context_compacted', {
+                sessionId,
+                compaction: residentMid.compaction,
+                utilization: tieredMemory.utilization(workingMessages),
+              });
+            }
+          } catch (tieredMidErr) {
+            // ignore — streaming must proceed regardless
+          }
+        }
 
         let currentAssistantText = '';
         let currentThinkingText = '';
@@ -372,24 +451,24 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
             systemPrompt,
             messages: workingMessages,
             tools,
-            options: { model }
+            options: { model },
           },
-          (event) => {
+          event => {
             if (runState.isCancelled) return;
 
             if (event.type === 'text') {
               currentAssistantText += event.delta;
-              this.emit('text_delta', { delta: event.delta });
+              this.emit('text_delta', { sessionId, delta: event.delta });
             } else if (event.type === 'thinking') {
               currentThinkingText += event.delta;
-              this.emit('thinking_delta', { delta: event.delta });
+              this.emit('thinking_delta', { sessionId, delta: event.delta });
             } else if (event.type === 'tool_call') {
               currentToolCalls.push(event.call);
-              this.emit('tool_call_staged', { call: event.call });
+              this.emit('tool_call_staged', { sessionId, call: event.call });
             } else if (event.type === 'usage') {
               if (event.outputTokens) totalOutputTokens += event.outputTokens;
             }
-          }
+          },
         );
 
         if (runState.isCancelled) break;
@@ -410,13 +489,16 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
           role: 'assistant',
           content: sanitizedContent,
           thinking: finalThinking.trim() || undefined,
-          toolCalls: currentToolCalls.length > 0 ? currentToolCalls : undefined
+          toolCalls: currentToolCalls.length > 0 ? currentToolCalls : undefined,
         };
         workingMessages.push(assistantMsg);
-        this.emit('assistant_turn_committed', assistantMsg);
+        this.emit('assistant_turn_committed', { sessionId, message: assistantMsg });
 
-        // If no tool calls, model completed turn
+        // If no tool calls, check if user injected a message to continue, else turn complete
         if (currentToolCalls.length === 0) {
+          if (runState.pendingInjections && runState.pendingInjections.length > 0) {
+            continue;
+          }
           break;
         }
 
@@ -424,33 +506,36 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
         for (const call of currentToolCalls) {
           if (runState.isCancelled) break;
 
-          this.emit('tool_started', { call });
+          this.emit('tool_started', { sessionId, call });
 
           // Permission gating
-          const isRisky = call.name === 'shell' || call.name === 'shell_background' || call.name === 'delete_file' || call.name === 'git_commit';
-          const needsApproval =
-            (pMode === 'CONFIRM_ALL') ||
-            (pMode === 'CONFIRM_RISKY' && isRisky);
+          const isRisky =
+            call.name === 'shell' ||
+            call.name === 'shell_background' ||
+            call.name === 'delete_file' ||
+            call.name === 'git_commit';
+          const needsApproval = pMode === 'CONFIRM_ALL' || (pMode === 'CONFIRM_RISKY' && isRisky);
 
           if (needsApproval && onApprovalNeeded) {
             this.emit('approval_needed', {
+              sessionId,
               callId: call.id,
               toolName: call.name,
-              arguments: call.arguments
+              arguments: call.arguments,
             });
-            const approved = await new Promise((resolve) => {
+            const approved = await new Promise(resolve => {
               runState.pendingApproval = { resolve };
             });
             runState.pendingApproval = null;
 
             if (!approved) {
               const deniedResult = { error: `Tool call ${call.name} was denied by the user.` };
-              this.emit('tool_finished', { callId: call.id, result: deniedResult });
+              this.emit('tool_finished', { sessionId, callId: call.id, result: deniedResult });
               workingMessages.push({
                 role: 'tool',
                 toolCallId: call.id,
                 toolName: call.name,
-                content: JSON.stringify(deniedResult)
+                content: JSON.stringify(deniedResult),
               });
               continue;
             }
@@ -459,23 +544,24 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
           // Handle ask_user tool pausing
           if (call.name === 'ask_user' && onQuestionNeeded) {
             this.emit('question_needed', {
+              sessionId,
               callId: call.id,
               question: call.arguments.question,
               options: call.arguments.options,
-              multiSelect: call.arguments.multiSelect
+              multiSelect: call.arguments.multiSelect,
             });
-            const answer = await new Promise((resolve) => {
+            const answer = await new Promise(resolve => {
               runState.pendingQuestion = { resolve };
             });
             runState.pendingQuestion = null;
 
             const questionResult = { answer: answer || 'User provided no answer.' };
-            this.emit('tool_finished', { callId: call.id, result: questionResult });
+            this.emit('tool_finished', { sessionId, callId: call.id, result: questionResult });
             workingMessages.push({
               role: 'tool',
               toolCallId: call.id,
               toolName: call.name,
-              content: JSON.stringify(questionResult)
+              content: JSON.stringify(questionResult),
             });
             continue;
           }
@@ -484,18 +570,31 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
           let result;
           try {
             result = await this.toolRegistry.executeTool(call.name, call.arguments, {
-              fullAccess: pMode === 'FULL_ACCESS'
+              fullAccess: pMode === 'FULL_ACCESS',
             });
           } catch (toolErr) {
             result = { error: toolErr.message };
           }
 
-          this.emit('tool_finished', { callId: call.id, result });
+          this.emit('tool_finished', { sessionId, callId: call.id, result });
+
+          // Ported hint (upstream ToolFailurePolicy): when the tool sends empty
+          // arguments but its schema requires fields, prefix guidance to the
+          // tool result so the model learns what to supply on the next attempt.
+          let toolContent = typeof result === 'string' ? result : JSON.stringify(result);
+          const hint = emptyArgumentsHint(call.name, call.arguments, toolSchemaMap.get(call.name));
+          if (hint) {
+            toolContent = typeof result === 'string' ? `${toolContent}\n\n${hint}` : toolContent;
+            if (typeof result !== 'string') {
+              toolContent = JSON.stringify({ ...result, agentHint: hint });
+            }
+          }
+
           workingMessages.push({
             role: 'tool',
             toolCallId: call.id,
             toolName: call.name,
-            content: typeof result === 'string' ? result : JSON.stringify(result)
+            content: toolContent,
           });
 
           // Loop Detection & Self-Correction
@@ -507,9 +606,17 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
             if (errorHistory.length >= 3 && errorHistory.slice(-3).every(e => e === errKey)) {
               workingMessages.push({
                 role: 'user',
-                content: `[SYSTEM NOTICE: Self-Correction Directive] Tool '${call.name}' has failed 3 consecutive times with error: "${result.error}". Stop repeating this action. Reflect on why it failed, inspect your assumptions, or use an alternative tool.`
+                content: `[SYSTEM NOTICE: Self-Correction Directive] Tool '${call.name}' has failed 3 consecutive times with error: "${result.error}". Stop repeating this action. Reflect on why it failed, inspect your assumptions, or use an alternative tool.`,
               });
             }
+          }
+        }
+
+        // Drain any user messages injected during tool execution before next iteration
+        if (runState.pendingInjections && runState.pendingInjections.length > 0) {
+          while (runState.pendingInjections.length > 0) {
+            const injected = runState.pendingInjections.shift();
+            workingMessages.push({ role: 'user', content: injected });
           }
         }
       }
@@ -522,47 +629,99 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       const durationMs = Date.now() - startTime;
       runState.isDone = true;
       checkpointManager.commitTurn();
+
+      // Persist the final conversation into the lossless cold archive.
+      if (tieredMemory) {
+        try {
+          tieredMemory.ingest(workingMessages);
+        } catch (tieredPersistErr) {
+          // ignore
+        }
+      }
+
       this.emit('run_finished', {
         sessionId,
         messages: workingMessages,
         durationMs,
         totalOutputTokens,
-        iterations
+        iterations,
       });
       return { success: true, messages: workingMessages };
     } catch (err) {
       runState.isDone = true;
-      this.emit('error', { message: err.message });
+      this.emit('error', { sessionId, message: err.message });
       throw err;
     } finally {
-      this.activeRun = null;
+      this.activeRuns.delete(sessionId);
     }
   }
 
-  cancel() {
-    if (this.activeRun) {
-      this.activeRun.isCancelled = true;
-      if (this.activeRun.pendingApproval) {
-        this.activeRun.pendingApproval.resolve(false);
+  cancel(sessionId = null) {
+    if (sessionId) {
+      const run = this.activeRuns.get(sessionId);
+      if (run) {
+        run.isCancelled = true;
+        if (run.pendingApproval) run.pendingApproval.resolve(false);
+        if (run.pendingQuestion) run.pendingQuestion.resolve('Cancelled');
+        this.activeRuns.delete(sessionId);
+        this.emit('cancelled', { sessionId });
       }
-      if (this.activeRun.pendingQuestion) {
-        this.activeRun.pendingQuestion.resolve('Cancelled');
+    } else {
+      for (const [sId, run] of this.activeRuns.entries()) {
+        run.isCancelled = true;
+        if (run.pendingApproval) run.pendingApproval.resolve(false);
+        if (run.pendingQuestion) run.pendingQuestion.resolve('Cancelled');
+        this.emit('cancelled', { sessionId: sId });
       }
-      this.activeRun = null;
-      this.emit('cancelled');
+      this.activeRuns.clear();
     }
   }
 
-  resolveApproval(approved) {
-    if (this.activeRun?.pendingApproval) {
-      this.activeRun.pendingApproval.resolve(approved);
+  resolveApproval(approved, sessionId = null) {
+    if (sessionId) {
+      const run = this.activeRuns.get(sessionId);
+      if (run?.pendingApproval) run.pendingApproval.resolve(approved);
+    } else {
+      for (const run of this.activeRuns.values()) {
+        if (run?.pendingApproval) {
+          run.pendingApproval.resolve(approved);
+          break;
+        }
+      }
     }
   }
 
-  resolveQuestion(answer) {
-    if (this.activeRun?.pendingQuestion) {
-      this.activeRun.pendingQuestion.resolve(answer);
+  resolveQuestion(answer, sessionId = null) {
+    if (sessionId) {
+      const run = this.activeRuns.get(sessionId);
+      if (run?.pendingQuestion) run.pendingQuestion.resolve(answer);
+    } else {
+      for (const run of this.activeRuns.values()) {
+        if (run?.pendingQuestion) {
+          run.pendingQuestion.resolve(answer);
+          break;
+        }
+      }
     }
+  }
+
+  injectUserMessage(text, sessionId = null) {
+    let run = null;
+    if (sessionId) {
+      run = this.activeRuns.get(sessionId);
+    } else {
+      for (const r of this.activeRuns.values()) {
+        if (!r.isDone && !r.isCancelled) {
+          run = r;
+          break;
+        }
+      }
+    }
+    if (!run || run.isDone || run.isCancelled) return false;
+    run.pendingInjections = run.pendingInjections || [];
+    run.pendingInjections.push(text);
+    this.emit('message_injected', { text, sessionId: run.sessionId });
+    return true;
   }
 }
 
@@ -589,10 +748,16 @@ export function unwrapJsonToText(text) {
   // 2. Check if the entire response is a JSON dictionary or array
   let candidate = trimmed;
   if (candidate.startsWith('```') && candidate.endsWith('```')) {
-    candidate = candidate.replace(/^```[a-z0-9_-]*\s*/i, '').replace(/\s*```$/, '').trim();
+    candidate = candidate
+      .replace(/^```[a-z0-9_-]*\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
   }
 
-  if ((candidate.startsWith('{') && candidate.endsWith('}')) || (candidate.startsWith('[') && candidate.endsWith(']'))) {
+  if (
+    (candidate.startsWith('{') && candidate.endsWith('}')) ||
+    (candidate.startsWith('[') && candidate.endsWith(']'))
+  ) {
     try {
       const parsed = JSON.parse(candidate);
       if (typeof parsed === 'object' && parsed !== null) {
@@ -604,6 +769,36 @@ export function unwrapJsonToText(text) {
   }
 
   return trimmed;
+}
+
+/**
+ * Ported from upstream (AndroidHarness) ToolFailurePolicy:
+ * A model that keeps sending `{}` to a tool with required parameters repeats its
+ * own mistake. Returns a short hint naming the required fields, or null when the
+ * arguments are populated / the tool has no required fields. Never blocks the
+ * tool call itself.
+ */
+export function emptyArgumentsHint(toolName, argumentsJson, schema) {
+  let args;
+  try {
+    args = typeof argumentsJson === 'object' && argumentsJson !== null ? argumentsJson : JSON.parse(argumentsJson || '{}');
+  } catch (e) {
+    args = {};
+  }
+  const empty = !args || typeof args !== 'object' || Object.keys(args).length === 0;
+  if (!empty) return null;
+
+  const parameters = schema && typeof schema === 'object' ? schema : null;
+  const required = Array.isArray(parameters && parameters.required) ? parameters.required : [];
+  const cleanRequired = required.filter(r => typeof r === 'string' && r.trim());
+  if (cleanRequired.length === 0) return null;
+
+  const example = cleanRequired[0];
+  return (
+    `${toolName} received empty arguments ({}). ` +
+    `Put the values inside the call's arguments object, for example {"${example}": ...}. ` +
+    `Required: ${cleanRequired.join(', ')}.`
+  );
 }
 
 export function formatJsonObjectToText(obj) {
@@ -630,7 +825,9 @@ export function formatJsonObjectToText(obj) {
     return `> ${title}${body}`.trim();
   }
   if (obj.type === 'steps' && Array.isArray(obj.steps)) {
-    return obj.steps.map((s, idx) => `${idx + 1}. ${typeof s === 'string' ? s : (s.title || s.step || JSON.stringify(s))}`).join('\n');
+    return obj.steps
+      .map((s, idx) => `${idx + 1}. ${typeof s === 'string' ? s : s.title || s.step || JSON.stringify(s)}`)
+      .join('\n');
   }
   if (obj.type === 'metrics' && Array.isArray(obj.items)) {
     return obj.items.map(m => `- **${m.label || m.name || 'Metric'}**: ${m.value}`).join('\n');
@@ -638,11 +835,13 @@ export function formatJsonObjectToText(obj) {
 
   // 3. Array of objects or strings
   if (Array.isArray(obj)) {
-    return obj.map((item, idx) => {
-      if (typeof item === 'string') return `- ${item}`;
-      if (typeof item === 'object' && item !== null) return formatJsonObjectToText(item);
-      return `- ${item}`;
-    }).join('\n');
+    return obj
+      .map((item, idx) => {
+        if (typeof item === 'string') return `- ${item}`;
+        if (typeof item === 'object' && item !== null) return formatJsonObjectToText(item);
+        return `- ${item}`;
+      })
+      .join('\n');
   }
 
   // 4. Multi-key dictionary: convert to clean, readable Markdown
@@ -669,4 +868,3 @@ export function formatJsonObjectToText(obj) {
 
   return lines.length > 0 ? lines.join('\n\n') : '';
 }
-

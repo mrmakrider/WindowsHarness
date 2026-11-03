@@ -5,7 +5,7 @@ import fs from 'fs';
 export class TerminalSession extends EventEmitter {
   constructor(cwd) {
     super();
-    this.cwd = (cwd && fs.existsSync(cwd)) ? cwd : process.cwd();
+    this.cwd = cwd && fs.existsSync(cwd) ? cwd : process.cwd();
     this.process = null;
     this.buffer = '';
     this.initProcess();
@@ -16,29 +16,29 @@ export class TerminalSession extends EventEmitter {
       this.process = spawn('powershell.exe', ['-NoLogo', '-NoExit'], {
         cwd: this.cwd,
         env: { ...process.env, TERM: 'dumb' },
-        stdio: ['pipe', 'pipe', 'pipe']
+        stdio: ['pipe', 'pipe', 'pipe'],
       });
 
-      this.process.on('error', (err) => {
+      this.process.on('error', err => {
         console.error('Failed to spawn PowerShell session:', err.message);
         this.emit('error', err);
       });
 
-      this.process.stdout.on('data', (data) => {
+      this.process.stdout.on('data', data => {
         const text = data.toString('utf-8');
         this.buffer += text;
         if (this.buffer.length > 50000) this.buffer = this.buffer.slice(-50000);
         this.emit('data', text);
       });
 
-      this.process.stderr.on('data', (data) => {
+      this.process.stderr.on('data', data => {
         const text = data.toString('utf-8');
         this.buffer += text;
         if (this.buffer.length > 50000) this.buffer = this.buffer.slice(-50000);
         this.emit('data', text);
       });
 
-      this.process.on('close', (code) => {
+      this.process.on('close', code => {
         this.emit('close', code);
       });
     } catch (err) {

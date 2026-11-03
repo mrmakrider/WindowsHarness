@@ -14,12 +14,12 @@
  * tested against a scripted mock without spawning a real process.
  */
 
-import { spawn } from "child_process";
+import { spawn } from 'child_process';
 
 export class JsonRpcError extends Error {
   constructor(message, code = -32000, data = undefined) {
     super(message);
-    this.name = "JsonRpcError";
+    this.name = 'JsonRpcError';
     this.code = code;
     this.data = data;
   }
@@ -36,11 +36,11 @@ export class StdioMcpTransport {
     this.env = env;
     this.cwd = cwd;
     this.child = null;
-    this.buffer = "";
+    this.buffer = '';
     this.onMessage = null; // callback(message)
-    this.onStderr = null;  // callback(line)
-    this.onExit = null;    // callback(code)
-    this.onError = null;   // callback(err)
+    this.onStderr = null; // callback(line)
+    this.onExit = null; // callback(code)
+    this.onError = null; // callback(err)
   }
 
   start() {
@@ -48,14 +48,14 @@ export class StdioMcpTransport {
       cwd: this.cwd,
       env: { ...process.env, ...this.env },
       shell: false,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
     });
 
-    this.child.stdout.on("data", (chunk) => {
-      this.buffer += chunk.toString("utf-8");
+    this.child.stdout.on('data', chunk => {
+      this.buffer += chunk.toString('utf-8');
       let idx;
-      while ((idx = this.buffer.indexOf("\n")) !== -1) {
+      while ((idx = this.buffer.indexOf('\n')) !== -1) {
         const line = this.buffer.slice(0, idx).trim();
         this.buffer = this.buffer.slice(idx + 1);
         if (!line) continue;
@@ -68,27 +68,27 @@ export class StdioMcpTransport {
       }
     });
 
-    this.child.stderr.on("data", (chunk) => {
-      const text = chunk.toString("utf-8");
+    this.child.stderr.on('data', chunk => {
+      const text = chunk.toString('utf-8');
       for (const line of text.split(/\r?\n/)) {
         if (line.trim()) this.onStderr && this.onStderr(line);
       }
     });
 
-    this.child.on("error", (err) => {
+    this.child.on('error', err => {
       this.onError && this.onError(err);
     });
 
-    this.child.on("exit", (code) => {
+    this.child.on('exit', code => {
       this.onExit && this.onExit(code);
     });
   }
 
   send(payload) {
     if (!this.child || this.child.stdin.destroyed) {
-      throw new Error("MCP transport not running");
+      throw new Error('MCP transport not running');
     }
-    this.child.stdin.write(JSON.stringify(payload) + "\n");
+    this.child.stdin.write(JSON.stringify(payload) + '\n');
   }
 
   close() {
@@ -136,7 +136,7 @@ export class McpClient {
       command: this.command,
       args: this.args,
       env: this.env,
-      cwd: this.cwd
+      cwd: this.cwd,
     });
   }
 
@@ -145,19 +145,19 @@ export class McpClient {
     if (!this.transport) {
       this.transport = this._makeTransport();
     }
-    this.transport.onMessage = (msg) => this._handleMessage(msg);
-    this.transport.onError = (err) => this._rejectAll(err);
+    this.transport.onMessage = msg => this._handleMessage(msg);
+    this.transport.onError = err => this._rejectAll(err);
     this.transport.start();
     this.connected = true;
 
     // Protocol handshake
-    await this.request("initialize", {
-      protocolVersion: "2024-11-05",
+    await this.request('initialize', {
+      protocolVersion: '2024-11-05',
       capabilities: {},
-      clientInfo: { name: "windows-harness", version: "1.1.0" }
+      clientInfo: { name: 'windows-harness', version: '1.1.0' },
     });
     // Notify the server that we are initialized.
-    await this.request("notifications/initialized", {}).catch(() => null);
+    await this.request('notifications/initialized', {}).catch(() => null);
     return true;
   }
 
@@ -166,7 +166,7 @@ export class McpClient {
       const { resolve, reject } = this.pending.get(msg.id);
       this.pending.delete(msg.id);
       if (msg.error) {
-        reject(new JsonRpcError(msg.error.message || "MCP error", msg.error.code, msg.error.data));
+        reject(new JsonRpcError(msg.error.message || 'MCP error', msg.error.code, msg.error.data));
       } else {
         resolve(msg.result);
       }
@@ -185,7 +185,7 @@ export class McpClient {
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       try {
-        this.transport.send({ jsonrpc: "2.0", id, method, params });
+        this.transport.send({ jsonrpc: '2.0', id, method, params });
       } catch (err) {
         this.pending.delete(id);
         reject(err);
@@ -194,13 +194,13 @@ export class McpClient {
   }
 
   async listTools() {
-    const result = await this.request("tools/list", {});
+    const result = await this.request('tools/list', {});
     this.tools = Array.isArray(result && result.tools) ? result.tools : [];
     return this.tools;
   }
 
   async callTool(name, args = {}) {
-    const result = await this.request("tools/call", { name, arguments: args });
+    const result = await this.request('tools/call', { name, arguments: args });
     return result && result.content ? result.content : [];
   }
 
@@ -209,7 +209,7 @@ export class McpClient {
     this._closed = true;
     this.connected = false;
     for (const { reject } of this.pending.values()) {
-      reject(new Error("MCP client closed"));
+      reject(new Error('MCP client closed'));
     }
     this.pending.clear();
     if (this.transport) {

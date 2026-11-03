@@ -12,8 +12,10 @@
     "test:watch": "node --test --watch \"tests/*.test.js\"",
     "coverage": "node --test --experimental-test-coverage \"tests/*.test.js\"",
     "coverage:lcov": "node --test --experimental-test-coverage --test-reporter=lcov \"tests/*.test.js\" > coverage/lcov.info",
-    "lint": "eslint server/ public/app.js tests/",
-    "lint:fix": "eslint --fix server/ public/app.js tests/",
+    "lint": "eslint server/ public/ tests/",
+    "lint:fix": "eslint --fix server/ public/ tests/",
+    "assess": "node scripts/self-assessment.mjs",
+    "assess:write": "node scripts/self-assessment.mjs --write",
     "format": "prettier --write \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"*.{js,json}\"",
     "format:check": "prettier --check \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"*.{js,json}\"",
     "verify": "npm run lint && npm test"

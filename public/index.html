@@ -5,14 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Windows Harness — AI Coding Agent</title>
   <meta name="description" content="Autonomous AI Coding Agent for Microsoft Windows. Native PowerShell, Git, browser automation, and multi-provider LLM support.">
+  <meta name="theme-color" content="#0a0e16">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="alternate icon" href="favicon.ico">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <!-- Stylesheets split into ordered partials (same cascade order as the legacy style.css monolith). -->
+  <link rel="stylesheet" href="css/base.css?v=6.0">
+  <link rel="stylesheet" href="css/themes.css?v=6.0">
+  <link rel="stylesheet" href="css/layout.css?v=6.0">
+  <link rel="stylesheet" href="css/chat.css?v=6.0">
+  <link rel="stylesheet" href="css/files.css?v=6.0">
+  <link rel="stylesheet" href="css/browser.css?v=6.0">
+  <link rel="stylesheet" href="css/modals.css?v=6.0">
+  <link rel="stylesheet" href="css/responsive.css?v=6.0">
 </head>
 <body class="dark-theme">
+  <a href="#panel-chat" class="skip-to-content" style="position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden;z-index:10000;padding:12px 24px;background:var(--accent);color:#fff;font-weight:600;border-radius:0 0 8px 0;text-decoration:none;font-size:14px;" onfocus="this.style.left='0';this.style.width='auto';this.style.height='auto';" onblur="this.style.left='-9999px';this.style.width='1px';this.style.height='1px';">Skip to main content</a>
 
   <div id="app" class="app-layout">
 
@@ -20,6 +30,7 @@
     <header class="app-header">
 
       <div class="header-left">
+        <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle navigation menu">☰</button>
         <div class="app-brand" title="Windows Harness — Autonomous AI Coding Agent">
           <div class="brand-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -32,7 +43,7 @@
           </div>
         </div>
 
-        <div class="workspace-pill" id="workspaceBtn" title="Click to open or switch Project / Workspace">
+        <div class="workspace-pill" id="workspaceBtn" title="Click to open or switch Project / Workspace" role="button" tabindex="0" aria-haspopup="dialog" aria-expanded="false">
           <svg class="pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
           </svg>
@@ -51,8 +62,8 @@
           </svg>
           <span id="gitBranchName" class="git-branch-text">main</span>
           <div class="git-quick-actions">
-            <button class="icon-btn-micro" id="gitPullHeaderBtn" title="Git Pull">⬇</button>
-            <button class="icon-btn-micro" id="gitPushHeaderBtn" title="Git Push">⬆</button>
+            <button class="icon-btn-micro" id="gitPullHeaderBtn" title="Git Pull" aria-label="Git Pull">⬇</button>
+            <button class="icon-btn-micro" id="gitPushHeaderBtn" title="Git Push" aria-label="Git Push">⬆</button>
           </div>
         </div>
       </div>
@@ -64,7 +75,7 @@
           <div class="upstream-pill" id="upstreamBtn" title="Sync with Sanuu7/AndroidHarness">
             <span class="sync-dot"></span>
             <span id="upstreamStatusText">Repo: Up to date</span>
-            <button class="icon-btn-tiny" id="quickSyncBtn" title="Sync from Upstream">
+            <button class="icon-btn-tiny" id="quickSyncBtn" title="Sync from Upstream" aria-label="Sync from Upstream">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="23 4 23 10 17 10"/>
                 <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
@@ -99,7 +110,7 @@
             <kbd class="kbd-shortcut">Ctrl+K</kbd>
           </button>
 
-          <button class="icon-btn" id="toggleSoundBtn" title="Toggle Audio Feedback (Sound FX)">
+          <button class="icon-btn" id="toggleSoundBtn" title="Toggle Audio Feedback (Sound FX)" aria-label="Toggle Audio Feedback">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" id="soundIcon">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
               <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/>
@@ -114,10 +125,17 @@
             <span id="splitViewBtnText">Side-by-Side</span>
           </button>
 
-          <button class="icon-btn" id="openSettingsBtn" title="Settings">
+          <button class="icon-btn" id="openSettingsBtn" title="Settings" aria-label="Settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="3"/>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+
+          <button class="icon-btn" id="themeToggleBtn" title="Switch theme (Dark / Light / High Contrast)" aria-label="Switch theme">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" id="themeIcon">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
             </svg>
           </button>
         </div>
@@ -128,7 +146,7 @@
     <div class="app-body">
 
       <!-- Left Sidebar Navigation -->
-      <aside class="app-sidebar">
+      <aside class="app-sidebar" aria-label="Sidebar Navigation">
         <div class="sidebar-top-actions">
           <button class="btn-new-chat" id="newChatBtn" title="Start new conversation (Ctrl+N)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -147,17 +165,17 @@
         </div>
 
         <div class="sidebar-scroll">
-          <nav class="nav-tabs">
+          <nav class="nav-tabs" role="tablist" aria-label="Main Navigation">
 
-            <div class="nav-section-label">Agent</div>
-            <button class="nav-tab active" data-tab="chat">
+            <div class="nav-section-label" role="presentation">Agent</div>
+            <button class="nav-tab active" id="tab-chat" data-tab="chat" role="tab" aria-selected="true" aria-controls="panel-chat">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
               </svg>
               <span>Agent Chat</span>
             </button>
 
-            <button class="nav-tab" data-tab="history">
+            <button class="nav-tab" id="tab-history" data-tab="history" role="tab" aria-selected="false" aria-controls="panel-history">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="10"/>
                 <polyline points="12 6 12 12 16 14"/>
@@ -166,7 +184,7 @@
               <span class="tab-badge" id="historySessionsCountBadge">0</span>
             </button>
 
-            <button class="nav-tab" data-tab="skills">
+            <button class="nav-tab" id="tab-skills" data-tab="skills" role="tab" aria-selected="false" aria-controls="panel-skills">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
               </svg>
@@ -174,8 +192,8 @@
               <span class="tab-badge" id="skillsCountBadge">0</span>
             </button>
 
-            <div class="nav-section-label">Workbench</div>
-            <button class="nav-tab" data-tab="files">
+            <div class="nav-section-label" role="presentation">Workbench</div>
+            <button class="nav-tab" id="tab-files" data-tab="files" role="tab" aria-selected="false" aria-controls="panel-files">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                 <polyline points="14 2 14 8 20 8"/>
@@ -183,7 +201,7 @@
               <span>Files & Editor</span>
             </button>
 
-            <button class="nav-tab" data-tab="terminal">
+            <button class="nav-tab" id="tab-terminal" data-tab="terminal" role="tab" aria-selected="false" aria-controls="panel-terminal">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="4 17 10 11 4 5"/>
                 <line x1="12" y1="19" x2="20" y2="19"/>
@@ -191,7 +209,7 @@
               <span>PowerShell</span>
             </button>
 
-            <button class="nav-tab" data-tab="diffs">
+            <button class="nav-tab" id="tab-diffs" data-tab="diffs" role="tab" aria-selected="false" aria-controls="panel-diffs">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="18" cy="18" r="3"/>
                 <circle cx="6" cy="6" r="3"/>
@@ -201,7 +219,7 @@
               <span>Changes & Diffs</span>
             </button>
 
-            <button class="nav-tab" data-tab="preview">
+            <button class="nav-tab" id="tab-preview" data-tab="preview" role="tab" aria-selected="false" aria-controls="panel-preview">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="12" cy="12" r="10"/>
                 <line x1="2" y1="12" x2="22" y2="12"/>
@@ -210,8 +228,8 @@
               <span>Web Preview</span>
             </button>
 
-            <div class="nav-section-label">System</div>
-            <button class="nav-tab" data-tab="upstream">
+            <div class="nav-section-label" role="presentation">System</div>
+            <button class="nav-tab" id="tab-upstream" data-tab="upstream" role="tab" aria-selected="false" aria-controls="panel-upstream">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/>
               </svg>
@@ -219,7 +237,7 @@
               <span class="tab-badge hidden" id="updateBadge">NEW</span>
             </button>
 
-            <button class="nav-tab" data-tab="doctor">
+            <button class="nav-tab" id="tab-doctor" data-tab="doctor" role="tab" aria-selected="false" aria-controls="panel-doctor">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
               </svg>
@@ -242,34 +260,62 @@
           </button>
         </div>
       </aside>
+      <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
 
       <!-- Main Panels Area -->
       <main class="app-main">
 
         <!-- ═══════ 1. CHAT ═══════ -->
-        <section class="tab-panel active" id="panel-chat">
+        <section class="tab-panel active" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat">
           <div class="chat-container">
             <div class="chat-messages" id="chatMessages">
               <div class="welcome-card">
                 <div class="welcome-hero">
-                  <div class="welcome-icon">⚡</div>
+                  <div class="welcome-icon-glow">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+                    </svg>
+                  </div>
                   <div class="welcome-hero-text">
-                    <span class="welcome-eyebrow">Autonomous AI Coding Agent · Microsoft Windows</span>
-                    <h2>Windows Harness Ready</h2>
-                    <p>Port of <strong>Sanuu7/AndroidHarness</strong> — plan, build, test, and ship code natively with PowerShell, Git, and a live browser.</p>
+                    <span class="welcome-eyebrow">Autonomous AI Engineering Studio</span>
+                    <h2>What would you like to build?</h2>
+                    <p>Windows Harness plans, executes PowerShell commands, modifies files, and verifies changes with native Edge automation.</p>
                   </div>
                 </div>
                 <div class="active-folder-badge">
-                  <span class="folder-pin">📍 Working Folder:</span>
+                  <span class="folder-pin">📁 Active Workspace:</span>
                   <span class="folder-path-display font-mono" id="welcomeFolderText">D:\Windows Harness</span>
-                  <button class="btn-text-action" id="welcomeSwitchBtn">Change Folder</button>
+                  <button class="btn-text-action" id="welcomeSwitchBtn">Change Workspace</button>
                 </div>
-                <div class="quick-chips">
-                  <button class="chip-btn" data-prompt="/init">📝 /init AGENTS.md</button>
-                  <button class="chip-btn" data-prompt="/doctor">🔍 Diagnostics</button>
-                  <button class="chip-btn" data-prompt="/compact">⚡ Compact Context</button>
-                  <button class="chip-btn" data-prompt="List all files in the workspace and explain the project structure.">📂 Explore Workspace</button>
-                  <button class="chip-btn" data-prompt="Create an interactive HTML5 dashboard concept with preview.">🎨 Build Concept Artifact</button>
+                <div class="welcome-grid-suggestions">
+                  <button class="suggestion-tile chip-btn" data-prompt="/doctor">
+                    <div class="tile-icon">🔍</div>
+                    <div class="tile-text">
+                      <span class="tile-title">Health Check</span>
+                      <span class="tile-desc">Verify PowerShell, Git, Node & Python</span>
+                    </div>
+                  </button>
+                  <button class="suggestion-tile chip-btn" data-prompt="List all files in the workspace and explain the project structure.">
+                    <div class="tile-icon">📂</div>
+                    <div class="tile-text">
+                      <span class="tile-title">Explore Workspace</span>
+                      <span class="tile-desc">Scan architecture & key entrypoints</span>
+                    </div>
+                  </button>
+                  <button class="suggestion-tile chip-btn" data-prompt="/init">
+                    <div class="tile-icon">📝</div>
+                    <div class="tile-text">
+                      <span class="tile-title">Generate AGENTS.md</span>
+                      <span class="tile-desc">Detect tech stack & create agent rules</span>
+                    </div>
+                  </button>
+                  <button class="suggestion-tile chip-btn" data-prompt="Create an interactive HTML5 dashboard concept with preview.">
+                    <div class="tile-icon">🎨</div>
+                    <div class="tile-text">
+                      <span class="tile-title">Build Web Prototype</span>
+                      <span class="tile-desc">Generate interactive UI with Edge preview</span>
+                    </div>
+                  </button>
                 </div>
               </div>
             </div>
@@ -277,95 +323,121 @@
             <div class="action-alert-box hidden" id="actionAlertBox"></div>
 
             <div class="composer-container">
-              <div class="autocomplete-popover hidden" id="autocompletePopover">
-                <div class="autocomplete-header">
-                  <span id="autocompleteTitle">Suggestions</span>
-                  <span class="autocomplete-kbd">Tab / Enter to select, Esc to dismiss</span>
-                </div>
-                <div class="autocomplete-list" id="autocompleteList"></div>
-              </div>
-
-              <div class="composer-folder-bar">
-                <div class="composer-folder-meta">
-                  <span class="composer-folder-label">📍 Workspace:</span>
-                  <span class="composer-folder-path font-mono" id="composerFolderText">D:\Windows Harness</span>
-                  <button class="btn-text-action" id="composerSwitchBtn">Change Project</button>
-                </div>
-                <div class="composer-controls-right">
-                  <button class="mode-pill-btn" id="composerModeToggleBtn" title="Toggle between Act Mode (execute tools) and Plan Mode (read-only plan)">
-                    <span class="mode-dot"></span>
-                    <span id="composerModeLabel">ACT MODE</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="composer-wrapper">
-                <textarea id="composerInput" rows="1" placeholder="Type a message, / for slash commands, @ to reference workspace files... (Ctrl+Enter to send)"></textarea>
-                <div class="composer-actions">
-                  <button class="btn-stop hidden" id="stopAgentBtn" title="Stop agent execution">
-                    <svg viewBox="0 0 24 24" fill="currentColor">
-                      <rect x="6" y="6" width="12" height="12" rx="2"/>
-                    </svg>
-                    <span>Stop</span>
-                  </button>
-                  <button class="btn-send" id="sendBtn" title="Send message (Ctrl+Enter)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <line x1="22" y1="2" x2="11" y2="13"/>
-                      <polygon points="22 2 15 22 11 13 2 9 22 2"/>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-
-              <div class="composer-footer">
-                <div class="composer-quick-actions">
-                  <button class="btn-quick-tool" id="undoLastTurnBtn" title="Undo the agent's last file changes (Rollback checkpoint)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <path d="M3 7v6h6"/>
-                      <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
-                    </svg>
-                    <span>Undo Turn</span>
-                  </button>
-                  <button class="btn-quick-tool" id="compactHistoryBtn" title="Micro-compact older tool outputs to save context tokens">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <polyline points="4 14 10 14 10 20"/>
-                      <polyline points="20 10 14 10 14 4"/>
-                      <line x1="14" y1="10" x2="21" y2="3"/>
-                      <line x1="3" y1="21" x2="10" y2="14"/>
-                    </svg>
-                    <span>Compact Context</span>
-                  </button>
-                  <button class="btn-quick-tool" id="composerHistoryBtn" title="View Chat History & Saved Sessions (Ctrl+H)">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <circle cx="12" cy="12" r="10"/>
-                      <polyline points="12 6 12 12 16 14"/>
-                    </svg>
-                    <span>Sessions History</span>
-                  </button>
-                  <button class="btn-quick-tool" id="initAgentsBtn" title="Scan workspace and create/update AGENTS.md rulebook">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                      <polyline points="14 2 14 8 20 8"/>
-                      <line x1="12" y1="18" x2="12" y2="12"/>
-                      <line x1="9" y1="15" x2="15" y2="15"/>
-                    </svg>
-                    <span>/init AGENTS.md</span>
-                  </button>
-                  <button class="btn-quick-tool image-gallery-trigger" id="openImageGalleryBtn" title="View all images in this conversation">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-                      <circle cx="8.5" cy="8.5" r="1.5"/>
-                      <path d="M21 15l-5-5L5 21"/>
-                    </svg>
-                    <span>Images</span>
-                    <span class="gallery-count-badge hidden" id="galleryCountBadge">0</span>
-                  </button>
-                </div>
-                <div class="composer-context-gauge" id="contextStatsBadge" title="Estimated conversation context window usage">
-                  <div class="gauge-bar-track">
-                    <div class="gauge-bar-fill" id="gaugeBarFill" style="width: 2%;"></div>
+              <div class="composer-card-box">
+                <div class="autocomplete-popover hidden" id="autocompletePopover">
+                  <div class="autocomplete-header">
+                    <span id="autocompleteTitle">Suggestions</span>
+                    <span class="autocomplete-kbd">Tab / Enter to select, Esc to dismiss</span>
                   </div>
-                  <span id="gaugeText">~0 / 128k (0%)</span>
+                  <div class="autocomplete-list" id="autocompleteList"></div>
+                </div>
+
+                <div class="composer-folder-bar">
+                  <div class="composer-folder-meta">
+                    <span class="composer-folder-label">📍 Workspace:</span>
+                    <span class="composer-folder-path font-mono" id="composerFolderText">D:\Windows Harness</span>
+                    <button class="btn-text-action" id="composerSwitchBtn">Change Project</button>
+                  </div>
+                  <div class="composer-controls-right">
+                    <button class="mode-pill-btn" id="composerModeToggleBtn" title="Toggle between Act Mode (execute tools) and Plan Mode (read-only plan)">
+                      <span class="mode-dot"></span>
+                      <span id="composerModeLabel">ACT MODE</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Queued Messages Tray -->
+                <div class="message-queue-tray hidden" id="messageQueueTray"></div>
+
+                <div class="composer-wrapper">
+                  <textarea id="composerInput" rows="1" placeholder="Type a message, / for slash commands, @ to reference workspace files... (Ctrl+Enter to send)"></textarea>
+                  <div class="composer-actions">
+                    <button class="btn-stop hidden" id="stopAgentBtn" title="Stop agent execution">
+                      <svg viewBox="0 0 24 24" fill="currentColor">
+                        <rect x="6" y="6" width="12" height="12" rx="2"/>
+                      </svg>
+                      <span>Stop</span>
+                    </button>
+                    <button class="btn-send" id="sendBtn" title="Send message (Ctrl+Enter)">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="22" y1="2" x2="11" y2="13"/>
+                        <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="composer-footer">
+                  <div class="composer-quick-actions">
+                    <button class="btn-quick-tool" id="undoLastTurnBtn" title="Undo the agent's last file changes (Rollback checkpoint)">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M3 7v6h6"/>
+                        <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>
+                      </svg>
+                      <span>Undo Turn</span>
+                    </button>
+                    <button class="btn-quick-tool" id="compactHistoryBtn" title="Micro-compact older tool outputs to save context tokens">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="4 14 10 14 10 20"/>
+                        <polyline points="20 10 14 10 14 4"/>
+                        <line x1="14" y1="10" x2="21" y2="3"/>
+                        <line x1="3" y1="21" x2="10" y2="14"/>
+                      </svg>
+                      <span>Compact Context</span>
+                    </button>
+                    <button class="btn-quick-tool" id="composerHistoryBtn" title="View Chat History & Saved Sessions (Ctrl+H)">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"/>
+                        <polyline points="12 6 12 12 16 14"/>
+                      </svg>
+                      <span>Sessions History</span>
+                    </button>
+                    <button class="btn-quick-tool" id="initAgentsBtn" title="Scan workspace and create/update AGENTS.md rulebook">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                        <line x1="12" y1="18" x2="12" y2="12"/>
+                        <line x1="9" y1="15" x2="15" y2="15"/>
+                      </svg>
+                      <span>/init AGENTS.md</span>
+                    </button>
+                    <button class="btn-quick-tool" id="genImageBtn" title="Generate an image — choose provider & model (overrides settings for this chat)">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                        <circle cx="8.5" cy="8.5" r="1.5"/>
+                        <path d="M21 15l-5-5L5 21"/>
+                      </svg>
+                      <span>Generate</span>
+                    </button>
+                    <button class="btn-quick-tool image-gallery-trigger" id="openImageGalleryBtn" title="View all images in this conversation">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                        <circle cx="8.5" cy="8.5" r="1.5"/>
+                        <path d="M21 15l-5-5L5 21"/>
+                      </svg>
+                      <span>Images</span>
+                      <span class="gallery-count-badge hidden" id="galleryCountBadge">0</span>
+                    </button>
+                    <button class="btn-quick-tool" id="copyConversationBtn" title="Copy entire conversation text to clipboard">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                      </svg>
+                      <span>Copy Chat</span>
+                    </button>
+                  </div>
+                  <div class="composer-context-gauge" id="contextStatsBadge" title="Estimated conversation context window usage">
+                    <div class="gauge-bar-track">
+                      <div class="gauge-bar-fill" id="gaugeBarFill" style="width: 2%;"></div>
+                    </div>
+                    <span id="gaugeText">~0 / 128k (0%)</span>
+                    <button class="tiered-memory-badge" id="tieredMemoryBadge" title="Tiered Sieve Memory — lossless long-context archive" style="display:none">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
+                        <path d="M4 4h16v4H4zM4 10h16v4H4zM4 16h16v4H4z"/>
+                      </svg>
+                      <span class="tiered-badge-label" id="tieredBadgeLabel">—</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -373,7 +445,7 @@
         </section>
 
         <!-- ═══════ 2. CHAT HISTORY ═══════ -->
-        <section class="tab-panel" id="panel-history">
+        <section class="tab-panel" id="panel-history" role="tabpanel" aria-labelledby="tab-history">
           <div class="history-container">
             <div class="panel-header-banner">
               <div class="panel-header-title">
@@ -425,22 +497,42 @@
               <div class="stats-pill" id="historyTabStatsCount">0 conversations</div>
             </div>
 
+            <div class="history-bulk-toolbar" id="historyBulkToolbar">
+              <label class="bulk-select-all">
+                <input type="checkbox" id="historySelectAllShown">
+                <span>Select all shown</span>
+              </label>
+              <span class="bulk-count" id="historyBulkCount">0 selected</span>
+              <div class="bulk-actions">
+                <button class="btn-secondary" id="btnHistoryBulkExport" disabled>Export Selected</button>
+                <button class="btn-secondary danger" id="btnHistoryBulkDelete" disabled>Delete Selected</button>
+              </div>
+            </div>
+
             <div class="history-list-grid" id="historyTabListContainer"></div>
           </div>
         </section>
 
         <!-- ═══════ 3. FILES & EDITOR ═══════ -->
-        <section class="tab-panel" id="panel-files">
+        <section class="tab-panel" id="panel-files" role="tabpanel" aria-labelledby="tab-files">
           <div class="files-layout">
             <div class="file-tree-sidebar">
               <div class="file-tree-header">
-                <span>Workspace Files</span>
-                <button class="icon-btn-tiny" id="refreshFilesBtn" title="Refresh files">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="23 4 23 10 17 10"/>
-                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                <div class="file-tree-title-group">
+                  <svg class="file-tree-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
                   </svg>
-                </button>
+                  <span>Workspace Files</span>
+                </div>
+                <div class="file-tree-actions">
+                  <button class="icon-btn-tiny" id="newFileBtn" title="Create a new file in the workspace" aria-label="Create new file">＋</button>
+                  <button class="icon-btn-tiny" id="refreshFilesBtn" title="Refresh files" aria-label="Refresh files">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="23 4 23 10 17 10"/>
+                      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                    </svg>
+                  </button>
+                </div>
               </div>
               <div class="file-tree-list" id="fileTreeList">
                 <div class="loading-spinner">Loading files...</div>
@@ -448,21 +540,34 @@
             </div>
             <div class="file-editor-area">
               <div class="editor-header">
-                <span id="activeFilePath">No file selected</span>
-                <button class="btn-primary-sm" id="saveFileBtn" disabled>Save File</button>
+                <div class="editor-header-left">
+                  <svg class="editor-header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="16 18 22 12 16 6"/>
+                    <polyline points="8 6 2 12 8 18"/>
+                  </svg>
+                  <span id="activeFilePath">No file selected</span>
+                </div>
+                <div class="editor-header-actions">
+                  <button class="btn-secondary-sm" id="markdownPreviewBtn" disabled title="Render this file as markdown">Preview MD</button>
+                  <button class="btn-primary-sm" id="saveFileBtn" disabled>Save File</button>
+                </div>
               </div>
-              <textarea id="fileEditorContent" placeholder="Select a file from the left to view or edit its contents..." spellcheck="false"></textarea>
+              <div id="fileEditorPane">
+                <textarea id="fileEditorContent" placeholder="Select a file from the left to view or edit its contents..." spellcheck="false"></textarea>
+                <div id="markdownPreviewPane" class="markdown-preview" hidden></div>
+              </div>
             </div>
           </div>
         </section>
 
         <!-- ═══════ 4. TERMINAL ═══════ -->
-        <section class="tab-panel" id="panel-terminal">
+        <section class="tab-panel" id="panel-terminal" role="tabpanel" aria-labelledby="tab-terminal">
           <div class="terminal-container">
             <div class="terminal-header">
               <div class="terminal-title">
                 <span class="dot-green"></span>
                 <span>Windows PowerShell Session</span>
+                <span class="terminal-badge font-mono">pwsh.exe</span>
               </div>
               <button class="btn-secondary-sm" id="clearTermBtn">Clear Terminal</button>
             </div>
@@ -475,25 +580,43 @@
         </section>
 
         <!-- ═══════ 5. DIFFS ═══════ -->
-        <section class="tab-panel" id="panel-diffs">
+        <section class="tab-panel" id="panel-diffs" role="tabpanel" aria-labelledby="tab-diffs">
           <div class="diff-container">
             <div class="diff-header">
               <h3>Pending Workspace Changes (Git Diff)</h3>
               <button class="btn-secondary-sm" id="refreshDiffBtn">Refresh Changes</button>
             </div>
-            <pre class="diff-viewer" id="diffViewer">No changes detected in workspace.</pre>
+            <div class="diff-viewer" id="diffViewer">No changes detected in workspace.</div>
           </div>
         </section>
 
         <!-- ═══════ 6. BROWSER / WEB PREVIEW ═══════ -->
-        <section class="tab-panel" id="panel-preview">
+        <section class="tab-panel" id="panel-preview" role="tabpanel" aria-labelledby="tab-preview">
           <div class="browser-preview-layout">
             <div class="browser-address-bar">
               <div class="browser-nav-buttons">
-                <button class="btn-icon-subtle" id="browserBackBtn" title="Back">◀</button>
-                <button class="btn-icon-subtle" id="browserForwardBtn" title="Forward">▶</button>
-                <button class="btn-icon-subtle" id="browserReloadBtn" title="Reload">🔄</button>
-                <button class="btn-icon-subtle" id="browserHomeBtn" title="Home (new blank page)">🏠</button>
+                <button class="btn-icon-subtle" id="browserBackBtn" title="Back" aria-label="Back">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="15 18 9 12 15 6"/>
+                  </svg>
+                </button>
+                <button class="btn-icon-subtle" id="browserForwardBtn" title="Forward" aria-label="Forward">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </button>
+                <button class="btn-icon-subtle" id="browserReloadBtn" title="Reload" aria-label="Reload">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="23 4 23 10 17 10"/>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                  </svg>
+                </button>
+                <button class="btn-icon-subtle" id="browserHomeBtn" title="Home (new blank page)" aria-label="Home">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+                    <polyline points="9 22 9 12 15 12 15 22"/>
+                  </svg>
+                </button>
               </div>
               <div class="browser-url-box">
                 <span class="browser-protocol-badge" id="browserProtocolBadge">EDGE</span>
@@ -504,6 +627,7 @@
                 <button class="btn-secondary-sm" id="browserNavigateBtn">Navigate</button>
                 <button class="btn-secondary-sm" id="browserScreenshotBtn" title="Capture Screenshot">📸</button>
                 <button class="btn-secondary-sm" id="browserDomBtn" title="Inspect DOM Elements">🔍 DOM</button>
+                <button class="btn-secondary-sm" id="browserAskAgentBtn" title="Ask the agent about the page currently loaded">🤖 Ask agent</button>
                 <div class="view-mode-toggle">
                   <button class="btn-micro active" id="btnViewSession" title="Live Edge Browser Session">Agent Session</button>
                   <button class="btn-micro" id="btnViewIframe" title="Direct Iframe View">Iframe</button>
@@ -522,6 +646,20 @@
                   </div>
                   <div class="browser-quick-inputs">
                     <span class="kbd-status-badge" id="browserKbdStatusBadge" title="Click on the screen to type directly with your physical keyboard">⌨️ Click screen to type</span>
+                    <div class="browser-scroll-group" title="Scroll browser page in any direction">
+                      <button class="btn-key-pill" id="btnScrollUp" title="Scroll Page Up (Wheel / Arrow Up)">▲ Up</button>
+                      <button class="btn-key-pill" id="btnScrollDown" title="Scroll Page Down (Wheel / Arrow Down)">▼ Down</button>
+                      <button class="btn-key-pill" id="btnScrollLeft" title="Scroll Page Left (Arrow Left)">◀ Left</button>
+                      <button class="btn-key-pill" id="btnScrollRight" title="Scroll Page Right (Arrow Right)">▶ Right</button>
+                      <button class="btn-key-pill" id="btnScrollTop" title="Scroll to Top (Home)">⏫ Top</button>
+                    </div>
+                    <select class="browser-res-select" id="browserResSelect" title="Browser Internal Viewport Resolution">
+                      <option value="1280x800" selected>1280×800 (HD)</option>
+                      <option value="1440x900">1440×900 (Wide)</option>
+                      <option value="1600x1000">1600×1000 (2K)</option>
+                      <option value="1920x1080">1920×1080 (FHD)</option>
+                    </select>
+                    <button class="btn-key-pill active" id="btnToggleViewportScale" title="Toggle between Fit Aspect, Fill Window, and 1:1 Native Resolution">⛶ Fit Aspect</button>
                     <button class="btn-key-pill" id="btnQuickTab" title="Send Tab key (switch fields)">⇥ Tab</button>
                     <button class="btn-key-pill" id="btnQuickEnter" title="Send Enter key">↵ Enter</button>
                     <button class="btn-key-pill" id="btnQuickBackspace" title="Send Backspace">⌫ Backspace</button>
@@ -531,7 +669,6 @@
                     <button class="btn-key-pill" id="btnQuickCopySelection" title="Copy text currently selected inside the page">📑 Copy selection</button>
                     <button class="btn-key-pill" id="btnQuickEsc" title="Send Escape">Esc</button>
                     <button class="btn-key-pill" id="btnToggleInspectOverlay" title="Toggle interactive elements overlay">🔍 Elements</button>
-                    <button class="btn-key-pill" id="btnToggleViewportScale" title="Toggle between Fit-to-screen and 1:1 Native Resolution">⛶ Fit / 1:1</button>
                   </div>
                 </div>
                 <div class="browser-render-area mode-fit" id="browserRenderArea">
@@ -540,6 +677,12 @@
                     <div class="browser-click-overlay" id="browserClickOverlay"></div>
                     <div class="browser-elements-overlay hidden" id="browserElementsOverlay"></div>
                     <textarea id="browserKeyCapture" class="browser-key-capture" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" tabindex="-1"></textarea>
+                  </div>
+                  <div class="browser-floating-scroll-bar" id="browserFloatingScroll" title="Scroll Page Controls">
+                    <button class="browser-scroll-btn" id="floatScrollTop" title="Scroll to Top">⏫</button>
+                    <button class="browser-scroll-btn" id="floatScrollUp" title="Scroll Up">▲</button>
+                    <button class="browser-scroll-btn" id="floatScrollDown" title="Scroll Down">▼</button>
+                    <button class="browser-scroll-btn" id="floatScrollBottom" title="Scroll to Bottom">⏬</button>
                   </div>
                   <div class="browser-drag-box hidden" id="browserDragBox"></div>
                   <div class="browser-hover-tooltip hidden" id="browserHoverTooltip"></div>
@@ -562,7 +705,7 @@
               <iframe id="previewFrame" class="hidden" src="about:blank"></iframe>
             </div>
 
-            <div class="browser-drawer" id="browserDrawer">
+            <div class="browser-drawer hidden" id="browserDrawer">
               <div class="drawer-header">
                 <div class="drawer-tabs">
                   <button class="drawer-tab active" data-drawertab="elements">Interactive Elements (<span id="domElementsCount">0</span>)</button>
@@ -587,7 +730,7 @@
         </section>
 
         <!-- ═══════ 7. UPSTREAM SYNC ═══════ -->
-        <section class="tab-panel" id="panel-upstream">
+        <section class="tab-panel" id="panel-upstream" role="tabpanel" aria-labelledby="tab-upstream">
           <div class="upstream-container">
             <div class="upstream-card">
               <div class="upstream-header-info">
@@ -597,6 +740,7 @@
                 </div>
                 <div class="upstream-actions">
                   <button class="btn-secondary" id="checkUpdatesBtn">Check for Updates</button>
+                  <button class="btn-secondary" id="previewSyncBtn">Preview Sync</button>
                   <button class="btn-primary" id="syncNowBtn">Sync Upstream Now</button>
                 </div>
               </div>
@@ -616,6 +760,15 @@
                 </div>
               </div>
 
+              <div class="diverge-row" id="divergeRow" style="display:none; gap:8px; margin-top:10px;">
+                <span class="meta-box small" id="aheadBadge"></span>
+                <span class="meta-box small" id="behindBadge"></span>
+              </div>
+
+              <div class="preview-box" id="previewBox" style="display:none; margin-top:12px; border:1px solid var(--border-color); border-radius:10px; padding:12px; background:var(--bg-panel);">
+                <div id="previewBody"></div>
+              </div>
+
               <div class="commits-section">
                 <h3>Recent Upstream Commits</h3>
                 <div class="commits-list" id="upstreamCommitsList">
@@ -627,7 +780,7 @@
         </section>
 
         <!-- ═══════ 8. DOCTOR / DIAGNOSTICS ═══════ -->
-        <section class="tab-panel" id="panel-doctor">
+        <section class="tab-panel" id="panel-doctor" role="tabpanel" aria-labelledby="tab-doctor">
           <div class="doctor-container">
             <div class="doctor-card">
               <div class="doctor-header">
@@ -641,11 +794,47 @@
                 <p>Click "Run Diagnostic Checks" to verify the environment.</p>
               </div>
             </div>
+
+            <div class="doctor-card">
+              <div class="doctor-header">
+                <div>
+                  <h3>Agent Capability Overview</h3>
+                  <p>Self-assessment: tools, skills, git state, system resources, activity, and cost.</p>
+                </div>
+                <button class="btn-primary" id="overviewBtn">Load Capability Overview</button>
+              </div>
+              <div class="doctor-results" id="overviewResults">
+                <p>Click "Load Capability Overview" to inspect current capabilities.</p>
+              </div>
+            </div>
+
+            <div class="doctor-card">
+              <div class="doctor-header">
+                <div>
+                  <h3>Automations</h3>
+                  <p>Schedule agent runs (interval / daily / once) — Manus-style automation.</p>
+                </div>
+              </div>
+              <div class="auto-form-column">
+                <input id="autoName" class="auto-input" placeholder="Name (e.g. nightly report)" />
+                <textarea id="autoPrompt" class="auto-input" rows="2" placeholder="Prompt to run on schedule"></textarea>
+                <div class="auto-form-row">
+                  <select id="autoKind" class="auto-input auto-select">
+                    <option value="interval">Interval</option>
+                    <option value="daily">Daily</option>
+                  </select>
+                  <input id="autoEvery" class="auto-input auto-number" type="number" min="1000" step="1000" value="60000"
+                         title="Interval: every ms; Daily: HH:MM" />
+                  <button class="btn-primary" id="autoAddBtn">Add</button>
+                </div>
+              </div>
+              <div id="automationsList" style="margin-top:10px;"></div>
+            </div>
           </div>
         </section>
 
         <!-- ═══════ 9. SKILLS & TOOLING HUB ═══════ -->
-        <section class="tab-panel" id="panel-skills">
+        <section class="tab-panel" id="panel-skills" role="tabpanel" aria-labelledby="tab-skills">
           <div class="skills-container">
             <div class="panel-header-banner">
               <div class="panel-header-title">
@@ -766,6 +955,7 @@
           <button class="close-modal" id="closeSettingsBtn">&times;</button>
         </div>
         <div class="modal-body">
+          <form id="settingsForm" novalidate onsubmit="return false">
           <div class="form-group">
             <div class="label-with-action-row">
               <label for="settingProviderSelect">AI Provider</label>
@@ -792,6 +982,7 @@
                 <option value="openai">OpenAI (Official: GPT-4o, o3-mini)</option>
                 <option value="anthropic">Anthropic Claude (3.7 Sonnet)</option>
                 <option value="gemini">Google Gemini (2.5 Flash)</option>
+                <option value="cloudflare">Cloudflare Workers AI (OpenAI-Compatible)</option>
               </optgroup>
             </select>
           </div>
@@ -824,6 +1015,32 @@
             <span class="field-hint">Target endpoint URL. For Custom, enter your server (e.g. <code>http://localhost:8000/v1</code>, vLLM, LiteLLM, or corporate gateway).</span>
           </div>
 
+          <div class="form-group">
+            <div class="label-with-action-row">
+              <label for="imgSettingProviderSelect">Image Generation Provider</label>
+              <button type="button" class="btn-text-micro" id="imgRefreshBtn" title="Refresh available models live from the Cloudflare catalog">🔄 Refresh Models</button>
+            </div>
+            <select id="imgSettingProviderSelect">
+              <option value="pollinations">Pollinations (free · keyless)</option>
+              <option value="cloudflare">Cloudflare Workers AI (free tier)</option>
+              <option value="huggingface">Hugging Face Inference (free tier)</option>
+              <option value="openai-compat">OpenAI-compatible (API key)</option>
+              <option value="fal">fal.ai — video (LTX) · FAL_KEY</option>
+            </select>
+            <input type="text" id="imgSettingModelInput" list="imgSettingDatalist" placeholder="image model (e.g. flux-2-dev, sdxl-lightning)" spellcheck="false">
+            <datalist id="imgSettingDatalist"></datalist>
+            <span class="field-hint" id="imgSettingHint">Default provider/model for the "Generate" chat button. The model list refreshes live from the provider catalog — new models appear and retired ones vanish automatically.</span>
+          </div>
+
+          <div class="form-group hidden" id="settingCfGroup">
+            <label>Cloudflare API Token</label>
+            <input type="password" id="settingCfTokenInput" placeholder="Your Cloudflare API Token (Workers AI role)">
+            <span class="field-hint">Get a token at <code>https://dash.cloudflare.com/profile/api-tokens</code> (Workers AI role).</span>
+            <label style="margin-top:10px;">Cloudflare Account ID</label>
+            <input type="text" id="settingCfAccountInput" placeholder="e.g. 1a2b3c4d... (from Cloudflare dashboard)">
+            <span class="field-hint">Shown under Workers &amp; Pages on your Cloudflare dashboard. The model list refreshes live from this account.</span>
+          </div>
+
           <div class="form-group hidden" id="settingCustomHeadersGroup">
             <label>Custom HTTP Headers (Optional JSON)</label>
             <input type="text" id="settingCustomHeadersInput" placeholder='{"X-Custom-Auth": "token", "HTTP-Referer": "..."}'>
@@ -847,10 +1064,49 @@
               <span>Automatically check for updates from Sanuu7/AndroidHarness</span>
             </div>
           </div>
+          </form>
         </div>
         <div class="modal-footer">
           <button class="btn-secondary" id="cancelSettingsBtn">Cancel</button>
           <button class="btn-primary" id="saveSettingsBtn">Save Settings</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ IMAGE GENERATION MODAL ══════════════ -->
+    <div class="modal-overlay hidden" id="imgPickerModal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-with-icon">
+            <h3>Generate Image</h3>
+          </div>
+          <button class="close-modal" id="imgPickerClose">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="imgPromptInput">What to generate</label>
+            <textarea id="imgPromptInput" rows="2" placeholder="Describe the image…"></textarea>
+          </div>
+          <div class="form-group">
+            <div class="label-with-action-row">
+              <label>Provider · Model</label>
+              <button type="button" class="btn-text-micro" id="imgPickerRefreshBtn">🔄 Refresh Models</button>
+            </div>
+            <select id="imgPickerProviderSelect">
+              <option value="pollinations">Pollinations (free · keyless)</option>
+              <option value="cloudflare">Cloudflare Workers AI (free tier)</option>
+              <option value="huggingface">Hugging Face Inference (free tier)</option>
+              <option value="openai-compat">OpenAI-compatible (API key)</option>
+              <option value="fal">fal.ai — video (LTX)</option>
+            </select>
+            <input type="text" id="imgPickerModelInput" list="imgPickerDatalist" placeholder="image model id (blank = default from Settings)" spellcheck="false">
+            <datalist id="imgPickerDatalist"></datalist>
+            <span class="field-hint" id="imgPickerHint">Defaults come from Settings & Configuration; choosing here overrides for this chat only. A new chat returns to the configured defaults.</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-secondary" id="imgPickerCancel">Cancel</button>
+          <button class="btn-primary" id="imgPickerGenerate">Generate 🖼️</button>
         </div>
       </div>
     </div>
@@ -1251,12 +1507,26 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-  <script>
-    if (window.mermaid) {
-      mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose' });
-    }
-  </script>
-  <script src="app.js?v=4.0"></script>
+  <!-- ══════════════ TOAST NOTIFICATION CONTAINER ══════════════ -->
+  <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- Mermaid is loaded lazily on demand (see ensureMermaidLoaded in app.js). -->
+  <!-- Frontend split into ordered classic partials (same load order as the legacy app.js monolith). -->
+  <script src="js/core.js?v=6.0"></script>
+  <script src="js/imagegen.js?v=6.0"></script>
+  <script src="js/bootstrap.js?v=6.0"></script>
+  <script src="js/connection.js?v=6.0"></script>
+  <script src="js/composer.js?v=6.0"></script>
+  <script src="js/agent.js?v=6.0"></script>
+  <script src="js/files.js?v=6.0"></script>
+  <script src="js/diff.js?v=6.0"></script>
+  <script src="js/sysinfo.js?v=6.0"></script>
+  <script src="js/settings.js?v=6.0"></script>
+  <script src="js/workspace.js?v=6.0"></script>
+  <script src="js/history.js?v=6.0"></script>
+  <script src="js/lightbox.js?v=6.0"></script>
+  <script src="js/rendering.js?v=6.0"></script>
+  <script src="js/browser.js?v=6.0"></script>
+  <script src="js/app-extra.js?v=6.0"></script>
 </body>
 </html>

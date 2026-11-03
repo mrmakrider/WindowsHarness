@@ -23,21 +23,10 @@ const IGNORED_DIRS = new Set([
   '.idea',
   '.vscode',
   'bin',
-  'obj'
+  'obj',
 ]);
 
-const SUPPORTED_EXTS = new Set([
-  '.js',
-  '.mjs',
-  '.cjs',
-  '.jsx',
-  '.ts',
-  '.tsx',
-  '.py',
-  '.cs',
-  '.json',
-  '.html'
-]);
+const SUPPORTED_EXTS = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.py', '.cs', '.json', '.html']);
 
 /**
  * Extract key symbols from file content based on file extension.
@@ -56,7 +45,9 @@ export function extractSymbols(ext, content) {
       if (!line || line.startsWith('//') || line.startsWith('/*') || line.startsWith('*')) continue;
 
       // Classes
-      const classMatch = line.match(/^export\s+(?:default\s+)?class\s+([A-Za-z0-9_]+)(?:\s+extends\s+([A-Za-z0-9_]+))?/);
+      const classMatch = line.match(
+        /^export\s+(?:default\s+)?class\s+([A-Za-z0-9_]+)(?:\s+extends\s+([A-Za-z0-9_]+))?/,
+      );
       if (classMatch) {
         symbols.push(`class ${classMatch[1]}${classMatch[2] ? ` extends ${classMatch[2]}` : ''}`);
         continue;
@@ -123,7 +114,9 @@ export function extractSymbols(ext, content) {
         symbols.push(`class ${classMatch[1]}`);
         continue;
       }
-      const methodMatch = line.match(/(?:public|protected)\s+(?:async\s+)?(?:[\w<>[\],]+)\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/);
+      const methodMatch = line.match(
+        /(?:public|protected)\s+(?:async\s+)?(?:[\w<>[\],]+)\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)/,
+      );
       if (methodMatch) {
         symbols.push(`method ${methodMatch[1]}(...)`);
         continue;
@@ -197,7 +190,8 @@ export function generateRepoMap(workspaceRoot, options = {}) {
         if (SUPPORTED_EXTS.has(ext)) {
           try {
             const stats = fs.statSync(fullPath);
-            if (stats.size < 120000) { // Skip files > 120KB
+            if (stats.size < 120000) {
+              // Skip files > 120KB
               const content = fs.readFileSync(fullPath, 'utf-8');
               symbolList = extractSymbols(ext, content);
               totalSymbolsFound += symbolList.length;
@@ -225,6 +219,6 @@ export function generateRepoMap(workspaceRoot, options = {}) {
     targetPath: options.path || '.',
     fileCount: totalFilesScanned,
     symbolCount: totalSymbolsFound,
-    repomap: treeLines.join('\n')
+    repomap: treeLines.join('\n'),
   };
 }

@@ -7,7 +7,7 @@ import { EventEmitter } from 'events';
 const EDGE_PATHS = [
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
 ];
 
 export class BrowserController extends EventEmitter {
@@ -31,7 +31,7 @@ export class BrowserController extends EventEmitter {
       interactiveElements: [],
       textSummary: '',
       screenshotPath: null,
-      error: null
+      error: null,
     };
     this.isLaunching = false;
     this.isHeadless = process.env.EDGE_HEADLESS !== 'false';
@@ -65,7 +65,10 @@ export class BrowserController extends EventEmitter {
   }
 
   async ensureBrowser() {
-    if (this.browser && (this.browser.connected || (typeof this.browser.isConnected === 'function' && this.browser.isConnected()))) {
+    if (
+      this.browser &&
+      (this.browser.connected || (typeof this.browser.isConnected === 'function' && this.browser.isConnected()))
+    ) {
       return this.browser;
     }
 
@@ -81,7 +84,9 @@ export class BrowserController extends EventEmitter {
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
         '--disable-gpu',
-        '--disable-features=IsolateOrigins,site-per-process'
+        '--disable-web-security',
+        '--disable-features=IsolateOrigins,site-per-process',
+        '--allow-running-insecure-content',
       ];
 
       if (!this.isHeadless) {
@@ -96,7 +101,7 @@ export class BrowserController extends EventEmitter {
         executablePath,
         headless: this.isHeadless,
         args,
-        defaultViewport: this.isHeadless ? { width: 1280, height: 800 } : null
+        defaultViewport: this.isHeadless ? { width: 1280, height: 800 } : null,
       });
 
       this.browser.on('disconnected', () => {
@@ -119,24 +124,31 @@ export class BrowserController extends EventEmitter {
 
     const pages = await browser.pages();
     this.page = pages.length > 0 ? pages[0] : await browser.newPage();
-    await this.page.setViewport({ width: 1280, height: 800 });
-    
-    // Set realistic Microsoft Edge on Windows User-Agent
-    await this.page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0');
-    
-    // Set realistic browser headers and bypass webdriver detection flags
-    await this.page.setExtraHTTPHeaders({
-      'Accept-Language': 'en-US,en;q=0.9',
-      'sec-ch-ua': '"Microsoft Edge";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
-      'sec-ch-ua-mobile': '?0',
-      'sec-ch-ua-platform': '"Windows"'
-    }).catch(() => {});
+    await this.page.setViewport({ width: this.viewportWidth || 1280, height: this.viewportHeight || 800 });
+    await this.page.setBypassCSP(true).catch(() => {});
 
-    await this.page.evaluateOnNewDocument(() => {
-      // Overwrite the 'webdriver' property to prevent bot-detection flags
-      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-      window.chrome = { runtime: {} };
-    }).catch(() => {});
+    // Set realistic Microsoft Edge on Windows User-Agent
+    await this.page.setUserAgent(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+    );
+
+    // Set realistic browser headers and bypass webdriver detection flags
+    await this.page
+      .setExtraHTTPHeaders({
+        'Accept-Language': 'en-US,en;q=0.9',
+        'sec-ch-ua': '"Microsoft Edge";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+        'sec-ch-ua-mobile': '?0',
+        'sec-ch-ua-platform': '"Windows"',
+      })
+      .catch(() => {});
+
+    await this.page
+      .evaluateOnNewDocument(() => {
+        // Overwrite the 'webdriver' property to prevent bot-detection flags
+        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+        window.chrome = { runtime: {} };
+      })
+      .catch(() => {});
 
     // Attach listeners
     this.page.on('console', msg => {
@@ -144,7 +156,7 @@ export class BrowserController extends EventEmitter {
         level: msg.type().toUpperCase(),
         message: msg.text(),
         location: msg.location(),
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
       this.consoleLogs.push(entry);
       if (this.consoleLogs.length > this.maxLogs) {
@@ -158,7 +170,7 @@ export class BrowserController extends EventEmitter {
         level: 'ERROR',
         message: err.message,
         stack: err.stack,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
       this.consoleLogs.push(entry);
       this.emit('page_error', entry);
@@ -169,7 +181,7 @@ export class BrowserController extends EventEmitter {
       const entry = {
         level: 'INFO',
         message: `[Auto-handled ${dialog.type()}] ${dialog.message()}`,
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
       };
       this.consoleLogs.push(entry);
       this.emit('console_log', entry);
@@ -183,7 +195,10 @@ export class BrowserController extends EventEmitter {
     const page = await this.ensurePage();
     if (this.cdp) {
       try {
-        if (this.cdp.connection && (typeof this.cdp.connection.isConnected === 'function' ? this.cdp.connection.isConnected() : true)) {
+        if (
+          this.cdp.connection &&
+          (typeof this.cdp.connection.isConnected === 'function' ? this.cdp.connection.isConnected() : true)
+        ) {
           return this.cdp;
         }
       } catch (e) {
@@ -211,13 +226,15 @@ export class BrowserController extends EventEmitter {
       });
 
       if (this.isScreencasting) {
-        await this.cdp.send('Page.startScreencast', {
-          format: 'jpeg',
-          quality: 80,
-          maxWidth: this.viewportWidth,
-          maxHeight: this.viewportHeight,
-          everyNthFrame: 1
-        }).catch(() => {});
+        await this.cdp
+          .send('Page.startScreencast', {
+            format: 'jpeg',
+            quality: 80,
+            maxWidth: this.viewportWidth,
+            maxHeight: this.viewportHeight,
+            everyNthFrame: 1,
+          })
+          .catch(() => {});
       }
 
       return this.cdp;
@@ -229,25 +246,51 @@ export class BrowserController extends EventEmitter {
   }
 
   async startScreencast({ format = 'jpeg', quality = 80, maxWidth = 1280, maxHeight = 800, everyNthFrame = 1 } = {}) {
-    this.viewportWidth = maxWidth || 1280;
-    this.viewportHeight = maxHeight || 800;
+    const prevW = this.viewportWidth;
+    const prevH = this.viewportHeight;
+    this.viewportWidth = Number(maxWidth) || 1280;
+    this.viewportHeight = Number(maxHeight) || 800;
     const wasAlreadyScreencasting = this.isScreencasting && this.cdp;
     this.isScreencasting = true;
     const cdp = await this.ensureCDP();
-    if (cdp && !wasAlreadyScreencasting) {
-      await cdp.send('Page.startScreencast', {
-        format,
-        quality,
-        maxWidth: this.viewportWidth,
-        maxHeight: this.viewportHeight,
-        everyNthFrame
-      }).catch(err => {
-        if (!err.message.includes('already active')) {
-          console.warn('Start screencast error:', err.message);
-        }
-      });
+    if (cdp && (!wasAlreadyScreencasting || prevW !== this.viewportWidth || prevH !== this.viewportHeight)) {
+      if (wasAlreadyScreencasting) {
+        await cdp.send('Page.stopScreencast').catch(() => {});
+      }
+      await cdp
+        .send('Page.startScreencast', {
+          format,
+          quality,
+          maxWidth: this.viewportWidth,
+          maxHeight: this.viewportHeight,
+          everyNthFrame,
+        })
+        .catch(err => {
+          if (!err.message.includes('already active')) {
+            console.warn('Start screencast error:', err.message);
+          }
+        });
     }
-    return { success: true, isScreencasting: this.isScreencasting };
+    return {
+      success: true,
+      isScreencasting: this.isScreencasting,
+      width: this.viewportWidth,
+      height: this.viewportHeight,
+    };
+  }
+
+  // Set browser viewport dimensions dynamically
+  async setViewport({ width = 1280, height = 800 }) {
+    this.viewportWidth = Math.max(320, Math.min(3840, Math.round(Number(width) || 1280)));
+    this.viewportHeight = Math.max(240, Math.min(2160, Math.round(Number(height) || 800)));
+    const page = await this.ensurePage();
+    await page.setViewport({ width: this.viewportWidth, height: this.viewportHeight }).catch(() => {});
+    if (this.isScreencasting) {
+      await this.startScreencast({ maxWidth: this.viewportWidth, maxHeight: this.viewportHeight });
+    }
+    this.latestState.viewportWidth = this.viewportWidth;
+    this.latestState.viewportHeight = this.viewportHeight;
+    return { success: true, width: this.viewportWidth, height: this.viewportHeight };
   }
 
   async stopScreencast() {
@@ -315,69 +358,72 @@ export class BrowserController extends EventEmitter {
       const title = await page.title().catch(() => '');
 
       // Evaluate interactive DOM elements and text summary
-      const domData = await page.evaluate(() => {
-        const selector = 'a[href], button, input, textarea, select, details, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="option"], [onclick], [tabindex]:not([tabindex="-1"])';
-        const candidateNodes = Array.from(document.querySelectorAll(selector));
-        
-        let counter = 1;
-        const elements = [];
+      const domData = await page
+        .evaluate(() => {
+          const selector =
+            'a[href], button, input, textarea, select, details, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="option"], [onclick], [tabindex]:not([tabindex="-1"])';
+          const candidateNodes = Array.from(document.querySelectorAll(selector));
 
-        for (const node of candidateNodes) {
-          const tag = node.tagName.toLowerCase();
-          const role = (node.getAttribute('role') || '').toLowerCase();
+          let counter = 1;
+          const elements = [];
 
-          // Check visibility
-          const rect = node.getBoundingClientRect();
-          const style = window.getComputedStyle(node);
-          const isVisible = style.display !== 'none' && 
-                            style.visibility !== 'hidden' && 
-                            style.opacity !== '0' &&
-                            rect.width > 0 && 
-                            rect.height > 0;
+          for (const node of candidateNodes) {
+            const tag = node.tagName.toLowerCase();
+            const role = (node.getAttribute('role') || '').toLowerCase();
 
-          if (!isVisible) continue;
+            // Check visibility
+            const rect = node.getBoundingClientRect();
+            const style = window.getComputedStyle(node);
+            const isVisible =
+              style.display !== 'none' &&
+              style.visibility !== 'hidden' &&
+              style.opacity !== '0' &&
+              rect.width > 0 &&
+              rect.height > 0;
 
-          const inViewport = (
-            rect.top < (window.innerHeight || document.documentElement.clientHeight) &&
-            rect.bottom > 0 &&
-            rect.left < (window.innerWidth || document.documentElement.clientWidth) &&
-            rect.right > 0
-          );
+            if (!isVisible) continue;
 
-          const elementId = counter++;
-          node.setAttribute('data-harness-id', String(elementId));
+            const inViewport =
+              rect.top < (window.innerHeight || document.documentElement.clientHeight) &&
+              rect.bottom > 0 &&
+              rect.left < (window.innerWidth || document.documentElement.clientWidth) &&
+              rect.right > 0;
 
-          const text = (node.innerText || node.textContent || node.value || '').trim().replace(/\s+/g, ' ');
-          elements.push({
-            id: elementId,
-            tag,
-            type: node.getAttribute('type') || null,
-            name: node.getAttribute('name') || null,
-            placeholder: node.getAttribute('placeholder') || null,
-            ariaLabel: node.getAttribute('aria-label') || null,
-            role: role || null,
-            text: text.substring(0, 80),
-            href: node.getAttribute('href') || null,
-            disabled: node.hasAttribute('disabled') || node.disabled === true,
-            inViewport,
-            x: Math.round(rect.left + rect.width / 2),
-            y: Math.round(rect.top + rect.height / 2),
-            width: Math.round(rect.width),
-            height: Math.round(rect.height)
-          });
+            const elementId = counter++;
+            node.setAttribute('data-harness-id', String(elementId));
 
-          if (elements.length >= 150) break; // Token safe limit
-        }
+            const text = (node.innerText || node.textContent || node.value || '').trim().replace(/\s+/g, ' ');
+            elements.push({
+              id: elementId,
+              tag,
+              type: node.getAttribute('type') || null,
+              name: node.getAttribute('name') || null,
+              placeholder: node.getAttribute('placeholder') || null,
+              ariaLabel: node.getAttribute('aria-label') || null,
+              role: role || null,
+              text: text.substring(0, 80),
+              href: node.getAttribute('href') || null,
+              disabled: node.hasAttribute('disabled') || node.disabled === true,
+              inViewport,
+              x: Math.round(rect.left + rect.width / 2),
+              y: Math.round(rect.top + rect.height / 2),
+              width: Math.round(rect.width),
+              height: Math.round(rect.height),
+            });
 
-        const bodyText = (document.body ? document.body.innerText : '') || '';
-        const textSummary = bodyText.replace(/\s+/g, ' ').trim().substring(0, 5000);
+            if (elements.length >= 150) break; // Token safe limit
+          }
 
-        return {
-          scrollY: window.scrollY || window.pageYOffset || 0,
-          interactiveElements: elements,
-          textSummary
-        };
-      }).catch(e => ({ scrollY: 0, interactiveElements: [], textSummary: `DOM extraction note: ${e.message}` }));
+          const bodyText = (document.body ? document.body.innerText : '') || '';
+          const textSummary = bodyText.replace(/\s+/g, ' ').trim().substring(0, 5000);
+
+          return {
+            scrollY: window.scrollY || window.pageYOffset || 0,
+            interactiveElements: elements,
+            textSummary,
+          };
+        })
+        .catch(e => ({ scrollY: 0, interactiveElements: [], textSummary: `DOM extraction note: ${e.message}` }));
 
       // Capture screenshot to .harness/screenshots/latest.png
       let screenshotPath = null;
@@ -397,7 +443,7 @@ export class BrowserController extends EventEmitter {
         interactiveElements: domData.interactiveElements,
         textSummary: domData.textSummary,
         screenshotPath,
-        error: null
+        error: null,
       };
 
       this.emit('state_changed', this.latestState);
@@ -458,7 +504,7 @@ export class BrowserController extends EventEmitter {
       // Allow dynamic frameworks and SPAs to settle
       await Promise.race([
         page.waitForNetworkIdle({ idleTime: 500, timeout: 2500 }).catch(() => {}),
-        new Promise(r => setTimeout(r, 1200))
+        new Promise(r => setTimeout(r, 1200)),
       ]);
     } catch (err) {
       navError = err.message;
@@ -475,7 +521,7 @@ export class BrowserController extends EventEmitter {
       url: state.url,
       title: state.title,
       error: navError || undefined,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -496,23 +542,25 @@ export class BrowserController extends EventEmitter {
       }
     }
     if (!el) {
-      throw new Error(`Element not found with identifier: ${targetSelector}. Run browser_get_dom to inspect available elements.`);
+      throw new Error(
+        `Element not found with identifier: ${targetSelector}. Run browser_get_dom to inspect available elements.`,
+      );
     }
 
     await el.scrollIntoView().catch(() => {});
     await el.click();
-    
+
     // Allow either navigation to finish or dynamic scripts to settle
     await Promise.race([
       page.waitForNavigation({ timeout: 4000, waitUntil: 'domcontentloaded' }).catch(() => {}),
-      new Promise(r => setTimeout(r, 800))
+      new Promise(r => setTimeout(r, 800)),
     ]);
 
     const state = await this.captureState(page);
     return {
       success: true,
       clicked: targetSelector,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -544,7 +592,7 @@ export class BrowserController extends EventEmitter {
     await el.focus();
 
     if (clear_first) {
-      await page.evaluate((sel) => {
+      await page.evaluate(sel => {
         const input = document.querySelector(sel);
         if (input) input.value = '';
       }, targetSelector);
@@ -556,7 +604,7 @@ export class BrowserController extends EventEmitter {
       await page.keyboard.press('Enter');
       await Promise.race([
         page.waitForNavigation({ timeout: 5000, waitUntil: 'domcontentloaded' }).catch(() => {}),
-        new Promise(r => setTimeout(r, 1000))
+        new Promise(r => setTimeout(r, 1000)),
       ]);
     } else {
       await new Promise(r => setTimeout(r, 300));
@@ -568,7 +616,7 @@ export class BrowserController extends EventEmitter {
       typed: text,
       pressedEnter: !!press_enter,
       target: targetSelector,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -581,7 +629,7 @@ export class BrowserController extends EventEmitter {
     return {
       success: true,
       key,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -590,12 +638,16 @@ export class BrowserController extends EventEmitter {
     const page = await this.ensurePage();
     const dist = Number(amount) || 400;
 
-    await page.evaluate((dir, d) => {
-      if (dir === 'down') window.scrollBy(0, d);
-      else if (dir === 'up') window.scrollBy(0, -d);
-      else if (dir === 'right') window.scrollBy(d, 0);
-      else if (dir === 'left') window.scrollBy(-d, 0);
-    }, direction.toLowerCase(), dist);
+    await page.evaluate(
+      (dir, d) => {
+        if (dir === 'down') window.scrollBy(0, d);
+        else if (dir === 'up') window.scrollBy(0, -d);
+        else if (dir === 'right') window.scrollBy(d, 0);
+        else if (dir === 'left') window.scrollBy(-d, 0);
+      },
+      direction.toLowerCase(),
+      dist,
+    );
 
     await new Promise(r => setTimeout(r, 300));
     const state = await this.captureState(page);
@@ -604,18 +656,31 @@ export class BrowserController extends EventEmitter {
       direction,
       amount: dist,
       scrollY: state.scrollY,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
   // Low-latency unified mouse event dispatcher (CDP + fallback)
-  async dispatchMouseEvent({ type = 'click', x = 0, y = 0, button = 'left', clickCount = 1, deltaX = 0, deltaY = 0, modifiers = 0 }) {
+  async dispatchMouseEvent({
+    type = 'click',
+    x = 0,
+    y = 0,
+    button = 'left',
+    clickCount = 1,
+    deltaX = 0,
+    deltaY = 0,
+    modifiers = 0,
+  }) {
     const page = await this.ensurePage();
-    const clampedX = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(x) || 0)));
-    const clampedY = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(y) || 0)));
+    const midX = Math.round((this.viewportWidth || 1280) / 2);
+    const midY = Math.round((this.viewportHeight || 800) / 2);
+    const rawX = type === 'wheel' && x === 0 && y === 0 ? midX : Number(x);
+    const rawY = type === 'wheel' && x === 0 && y === 0 ? midY : Number(y);
+    const clampedX = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(isNaN(rawX) ? 0 : rawX)));
+    const clampedY = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(isNaN(rawY) ? 0 : rawY)));
 
     const cdp = await this.ensureCDP();
-    const cdpButton = button === 'right' ? 'right' : (button === 'middle' ? 'middle' : 'left');
+    const cdpButton = button === 'right' ? 'right' : button === 'middle' ? 'middle' : 'left';
 
     if (cdp) {
       try {
@@ -626,7 +691,7 @@ export class BrowserController extends EventEmitter {
             y: clampedY,
             button: cdpButton,
             clickCount: Number(clickCount) || 1,
-            modifiers
+            modifiers: Number(modifiers) || 0,
           });
           await cdp.send('Input.dispatchMouseEvent', {
             type: 'mouseReleased',
@@ -634,7 +699,7 @@ export class BrowserController extends EventEmitter {
             y: clampedY,
             button: cdpButton,
             clickCount: Number(clickCount) || 1,
-            modifiers
+            modifiers: Number(modifiers) || 0,
           });
         } else if (type === 'mousedown' || type === 'mousePressed') {
           await cdp.send('Input.dispatchMouseEvent', {
@@ -643,7 +708,7 @@ export class BrowserController extends EventEmitter {
             y: clampedY,
             button: cdpButton,
             clickCount: Number(clickCount) || 1,
-            modifiers
+            modifiers: Number(modifiers) || 0,
           });
         } else if (type === 'mouseup' || type === 'mouseReleased') {
           await cdp.send('Input.dispatchMouseEvent', {
@@ -652,7 +717,7 @@ export class BrowserController extends EventEmitter {
             y: clampedY,
             button: cdpButton,
             clickCount: Number(clickCount) || 1,
-            modifiers
+            modifiers: Number(modifiers) || 0,
           });
         } else if (type === 'mousemove' || type === 'mouseMoved') {
           await cdp.send('Input.dispatchMouseEvent', {
@@ -660,7 +725,7 @@ export class BrowserController extends EventEmitter {
             x: clampedX,
             y: clampedY,
             button: button === 'none' ? 'none' : cdpButton,
-            modifiers
+            modifiers: Number(modifiers) || 0,
           });
         } else if (type === 'wheel') {
           await cdp.send('Input.dispatchMouseEvent', {
@@ -669,7 +734,8 @@ export class BrowserController extends EventEmitter {
             y: clampedY,
             deltaX: Number(deltaX) || 0,
             deltaY: Number(deltaY) || 0,
-            modifiers
+            modifiers: Number(modifiers) || 0,
+            pointerType: 'mouse',
           });
         }
         return { success: true, x: clampedX, y: clampedY, type, button: cdpButton };
@@ -678,7 +744,7 @@ export class BrowserController extends EventEmitter {
       }
     }
 
-    // Fallback using Puppeteer page.mouse
+    // Fallback using Puppeteer page.mouse or evaluate window.scrollBy
     if (type === 'click') {
       await page.mouse.click(clampedX, clampedY, { button: cdpButton, clickCount: Number(clickCount) || 1 });
     } else if (type === 'mousedown' || type === 'mousePressed') {
@@ -688,14 +754,30 @@ export class BrowserController extends EventEmitter {
     } else if (type === 'mousemove' || type === 'mouseMoved') {
       await page.mouse.move(clampedX, clampedY);
     } else if (type === 'wheel') {
-      await page.mouse.wheel({ deltaX: Number(deltaX) || 0, deltaY: Number(deltaY) || 0 });
+      try {
+        await page.mouse.wheel({ deltaX: Number(deltaX) || 0, deltaY: Number(deltaY) || 0 });
+      } catch (err) {
+        await page
+          .evaluate((dx, dy) => window.scrollBy(dx, dy), Number(deltaX) || 0, Number(deltaY) || 0)
+          .catch(() => {});
+      }
     }
 
     return { success: true, x: clampedX, y: clampedY, type, button: cdpButton };
   }
 
   // Low-latency unified keyboard event dispatcher (CDP + fallback)
-  async dispatchKeyEvent({ type = 'keydown', key, code, text, keyCode, ctrlKey = false, shiftKey = false, altKey = false, metaKey = false }) {
+  async dispatchKeyEvent({
+    type = 'keydown',
+    key,
+    code,
+    text,
+    keyCode,
+    ctrlKey = false,
+    shiftKey = false,
+    altKey = false,
+    metaKey = false,
+  }) {
     const page = await this.ensurePage();
     const cdp = await this.ensureCDP();
 
@@ -740,9 +822,19 @@ export class BrowserController extends EventEmitter {
     }
 
     const specialKeys = [
-      'Backspace', 'Delete', 'Enter', 'Tab', 'Escape',
-      'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
-      'Home', 'End', 'PageUp', 'PageDown'
+      'Backspace',
+      'Delete',
+      'Enter',
+      'Tab',
+      'Escape',
+      'ArrowLeft',
+      'ArrowRight',
+      'ArrowUp',
+      'ArrowDown',
+      'Home',
+      'End',
+      'PageUp',
+      'PageDown',
     ];
 
     if (specialKeys.includes(key)) {
@@ -791,7 +883,7 @@ export class BrowserController extends EventEmitter {
     try {
       const text = await page.evaluate(() => {
         const sel = window.getSelection();
-        return (sel && sel.toString && sel.toString()) ? sel.toString() : '';
+        return sel && sel.toString && sel.toString() ? sel.toString() : '';
       });
       return { success: true, text: String(text || '').trim() };
     } catch (e) {
@@ -810,13 +902,13 @@ export class BrowserController extends EventEmitter {
       x: clampedX,
       y: clampedY,
       button,
-      clickCount
+      clickCount,
     });
 
     if (!this.isScreencasting) {
       await Promise.race([
         page.waitForNavigation({ timeout: 2000, waitUntil: 'domcontentloaded' }).catch(() => {}),
-        new Promise(r => setTimeout(r, 400))
+        new Promise(r => setTimeout(r, 400)),
       ]);
     }
 
@@ -829,7 +921,7 @@ export class BrowserController extends EventEmitter {
       clickCount,
       url: state.url,
       title: state.title,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -837,7 +929,7 @@ export class BrowserController extends EventEmitter {
   async typeText({ text, pressEnter = false }) {
     if (text === undefined) throw new Error('Text is required for typeText');
     const page = await this.ensurePage();
-    
+
     await this.dispatchKeyEvent({ text: String(text) });
 
     if (pressEnter) {
@@ -845,7 +937,7 @@ export class BrowserController extends EventEmitter {
       if (!this.isScreencasting) {
         await Promise.race([
           page.waitForNavigation({ timeout: 3000, waitUntil: 'domcontentloaded' }).catch(() => {}),
-          new Promise(r => setTimeout(r, 400))
+          new Promise(r => setTimeout(r, 400)),
         ]);
       }
     } else if (!this.isScreencasting) {
@@ -857,7 +949,7 @@ export class BrowserController extends EventEmitter {
       success: true,
       typed: text,
       pressedEnter: !!pressEnter,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -879,7 +971,7 @@ export class BrowserController extends EventEmitter {
       success: true,
       selected: value,
       target: targetSelector,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -887,7 +979,11 @@ export class BrowserController extends EventEmitter {
   async keyCombination({ keys }) {
     if (!keys) throw new Error('Argument "keys" is required for keyCombination');
     const page = await this.ensurePage();
-    const parts = Array.isArray(keys) ? keys : String(keys).split('+').map(k => k.trim());
+    const parts = Array.isArray(keys)
+      ? keys
+      : String(keys)
+          .split('+')
+          .map(k => k.trim());
 
     for (let i = 0; i < parts.length - 1; i++) {
       await page.keyboard.down(parts[i]);
@@ -904,7 +1000,7 @@ export class BrowserController extends EventEmitter {
     return {
       success: true,
       keys: parts.join('+'),
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -917,98 +1013,108 @@ export class BrowserController extends EventEmitter {
       url: state.url,
       title: state.title,
       summary: this.formatBrowserState(state),
-      interactiveElements: state.interactiveElements
+      interactiveElements: state.interactiveElements,
     };
   }
 
   // 5.1. browser_get_text (Structured readable text & Markdown extraction)
   async getText({ selector, include_links = true, max_length = 8000 } = {}) {
     const page = await this.ensurePage();
-    const result = await page.evaluate(({ sel, links, maxLen }) => {
-      let root = null;
-      if (sel) {
-        root = document.querySelector(sel);
-      }
-      if (!root) {
-        root = document.querySelector('main, article, [role="main"], #content, .content, .post, .article, body') || document.body;
-      }
-      if (!root) return { text: '', title: document.title, url: window.location.href, targetSelector: sel || 'body' };
-
-      function nodeToMarkdown(node) {
-        if (!node) return '';
-        if (node.nodeType === Node.TEXT_NODE) {
-          return node.textContent.replace(/\s+/g, ' ');
+    const result = await page.evaluate(
+      ({ sel, links, maxLen }) => {
+        let root = null;
+        if (sel) {
+          root = document.querySelector(sel);
         }
-        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+        if (!root) {
+          root =
+            document.querySelector('main, article, [role="main"], #content, .content, .post, .article, body') ||
+            document.body;
+        }
+        if (!root) return { text: '', title: document.title, url: window.location.href, targetSelector: sel || 'body' };
 
-        const tag = node.tagName.toLowerCase();
-        if (['script', 'style', 'noscript', 'svg', 'iframe', 'canvas'].includes(tag)) return '';
+        function nodeToMarkdown(node) {
+          if (!node) return '';
+          if (node.nodeType === Node.TEXT_NODE) {
+            return node.textContent.replace(/\s+/g, ' ');
+          }
+          if (node.nodeType !== Node.ELEMENT_NODE) return '';
 
-        const style = window.getComputedStyle(node);
-        if (style.display === 'none' || style.visibility === 'hidden') return '';
+          const tag = node.tagName.toLowerCase();
+          if (['script', 'style', 'noscript', 'svg', 'iframe', 'canvas'].includes(tag)) return '';
 
-        // Table formatting into Markdown
-        if (tag === 'table') {
-          const rows = Array.from(node.querySelectorAll('tr'));
-          if (rows.length === 0) return '';
-          const mdRows = [];
-          for (let i = 0; i < rows.length; i++) {
-            const cells = Array.from(rows[i].querySelectorAll('th, td')).map(c => c.innerText.trim().replace(/\|/g, '\\|').replace(/\s+/g, ' '));
-            if (cells.length > 0) {
-              mdRows.push(`| ${cells.join(' | ')} |`);
-              if (i === 0) {
-                mdRows.push(`| ${cells.map(() => '---').join(' | ')} |`);
+          const style = window.getComputedStyle(node);
+          if (style.display === 'none' || style.visibility === 'hidden') return '';
+
+          // Table formatting into Markdown
+          if (tag === 'table') {
+            const rows = Array.from(node.querySelectorAll('tr'));
+            if (rows.length === 0) return '';
+            const mdRows = [];
+            for (let i = 0; i < rows.length; i++) {
+              const cells = Array.from(rows[i].querySelectorAll('th, td')).map(c =>
+                c.innerText.trim().replace(/\|/g, '\\|').replace(/\s+/g, ' '),
+              );
+              if (cells.length > 0) {
+                mdRows.push(`| ${cells.join(' | ')} |`);
+                if (i === 0) {
+                  mdRows.push(`| ${cells.map(() => '---').join(' | ')} |`);
+                }
               }
             }
+            return '\n\n' + mdRows.join('\n') + '\n\n';
           }
-          return '\n\n' + mdRows.join('\n') + '\n\n';
-        }
 
-        // Headings
-        if (/^h[1-6]$/.test(tag)) {
-          const level = tag[1];
-          const hashes = '#'.repeat(Number(level));
-          return `\n\n${hashes} ${node.innerText.trim()}\n\n`;
-        }
-
-        // Lists
-        if (tag === 'li') {
-          return `\n- ${Array.from(node.childNodes).map(nodeToMarkdown).join('').trim()}`;
-        }
-
-        // Paragraphs & Blockquotes
-        if (tag === 'p') {
-          return `\n\n${Array.from(node.childNodes).map(nodeToMarkdown).join('').trim()}\n\n`;
-        }
-        if (tag === 'blockquote') {
-          return `\n\n> ${node.innerText.trim().replace(/\n/g, '\n> ')}\n\n`;
-        }
-
-        // Links
-        if (tag === 'a' && links) {
-          const text = node.innerText.trim();
-          const href = node.getAttribute('href');
-          if (text && href && !href.startsWith('javascript:')) {
-            return `[${text}](${href})`;
+          // Headings
+          if (/^h[1-6]$/.test(tag)) {
+            const level = tag[1];
+            const hashes = '#'.repeat(Number(level));
+            return `\n\n${hashes} ${node.innerText.trim()}\n\n`;
           }
+
+          // Lists
+          if (tag === 'li') {
+            return `\n- ${Array.from(node.childNodes).map(nodeToMarkdown).join('').trim()}`;
+          }
+
+          // Paragraphs & Blockquotes
+          if (tag === 'p') {
+            return `\n\n${Array.from(node.childNodes).map(nodeToMarkdown).join('').trim()}\n\n`;
+          }
+          if (tag === 'blockquote') {
+            return `\n\n> ${node.innerText.trim().replace(/\n/g, '\n> ')}\n\n`;
+          }
+
+          // Links
+          if (tag === 'a' && links) {
+            const text = node.innerText.trim();
+            const href = node.getAttribute('href');
+            if (text && href && !href.startsWith('javascript:')) {
+              return `[${text}](${href})`;
+            }
+          }
+
+          return Array.from(node.childNodes).map(nodeToMarkdown).join('');
         }
 
-        return Array.from(node.childNodes).map(nodeToMarkdown).join('');
-      }
+        let md = nodeToMarkdown(root);
+        md = md
+          .replace(/\n{3,}/g, '\n\n')
+          .replace(/[ \t]{2,}/g, ' ')
+          .trim();
+        if (md.length > maxLen) {
+          md = md.substring(0, maxLen) + '\n\n... (content truncated, refine with a more specific selector)';
+        }
 
-      let md = nodeToMarkdown(root);
-      md = md.replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
-      if (md.length > maxLen) {
-        md = md.substring(0, maxLen) + '\n\n... (content truncated, refine with a more specific selector)';
-      }
-
-      return {
-        text: md,
-        title: document.title || '',
-        url: window.location.href,
-        targetSelector: sel || (root.tagName ? root.tagName.toLowerCase() : 'body')
-      };
-    }, { sel: selector, links: include_links !== false, maxLen: max_length || 8000 });
+        return {
+          text: md,
+          title: document.title || '',
+          url: window.location.href,
+          targetSelector: sel || (root.tagName ? root.tagName.toLowerCase() : 'body'),
+        };
+      },
+      { sel: selector, links: include_links !== false, maxLen: max_length || 8000 },
+    );
 
     return {
       success: true,
@@ -1016,7 +1122,7 @@ export class BrowserController extends EventEmitter {
       title: result.title,
       targetSelector: result.targetSelector,
       length: result.text.length,
-      text: result.text
+      text: result.text,
     };
   }
 
@@ -1043,7 +1149,7 @@ export class BrowserController extends EventEmitter {
       relativePath: `.harness/screenshots/${filename}`,
       previewUrl: `/api/browser/preview`,
       base64Length: base64.length,
-      imageRef: `data:image/png;base64,${base64.substring(0, 100)}...`
+      imageRef: `data:image/png;base64,${base64.substring(0, 100)}...`,
     };
   }
 
@@ -1053,19 +1159,41 @@ export class BrowserController extends EventEmitter {
     const page = await this.ensurePage();
 
     try {
-      const result = await page.evaluate(async (script) => {
-        const fn = new Function(`return (async () => { ${script} })()`);
-        return await fn();
+      // First attempt via CDP Runtime.evaluate (DevTools Protocol context, immune to page CSP)
+      const cdp = await this.ensureCDP();
+      if (cdp) {
+        try {
+          const evalRes = await cdp.send('Runtime.evaluate', {
+            expression: code,
+            awaitPromise: true,
+            returnByValue: true,
+            userGesture: true,
+          });
+          if (evalRes && !evalRes.exceptionDetails) {
+            const val = evalRes.result?.value;
+            return {
+              success: true,
+              result:
+                typeof val === 'object' ? JSON.stringify(val, null, 2) : String(val !== undefined ? val : 'undefined'),
+            };
+          }
+        } catch (e) {
+          // Fall through to page.evaluate fallback
+        }
+      }
+
+      const result = await page.evaluate(script => {
+        return (0, eval)(script);
       }, code);
 
       return {
         success: true,
-        result: typeof result === 'object' ? JSON.stringify(result, null, 2) : String(result)
+        result: typeof result === 'object' ? JSON.stringify(result, null, 2) : String(result),
       };
     } catch (err) {
       return {
         success: false,
-        error: `JavaScript Execution Error: ${err.message}`
+        error: `JavaScript Execution Error: ${err.message}`,
       };
     }
   }
@@ -1087,7 +1215,7 @@ export class BrowserController extends EventEmitter {
     return {
       success: true,
       count: logs.length,
-      logs
+      logs,
     };
   }
 
@@ -1103,12 +1231,21 @@ export class BrowserController extends EventEmitter {
     while (Date.now() - start < timeout) {
       if (condition === 'selector') {
         const el = await page.$(value);
-        if (el) { met = true; break; }
+        if (el) {
+          met = true;
+          break;
+        }
       } else if (condition === 'text') {
-        const hasText = await page.evaluate((t) => document.body && document.body.innerText.includes(t), value);
-        if (hasText) { met = true; break; }
+        const hasText = await page.evaluate(t => document.body && document.body.innerText.includes(t), value);
+        if (hasText) {
+          met = true;
+          break;
+        }
       } else if (condition === 'url_contains') {
-        if (page.url().includes(value)) { met = true; break; }
+        if (page.url().includes(value)) {
+          met = true;
+          break;
+        }
       }
       await new Promise(r => setTimeout(r, 200));
     }
@@ -1118,7 +1255,7 @@ export class BrowserController extends EventEmitter {
         success: false,
         condition,
         value,
-        message: `Timed out waiting for condition "${condition}" matching "${value}" after ${timeout}ms.`
+        message: `Timed out waiting for condition "${condition}" matching "${value}" after ${timeout}ms.`,
       };
     }
 
@@ -1128,7 +1265,7 @@ export class BrowserController extends EventEmitter {
       condition,
       value,
       elapsedMs: Date.now() - start,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -1141,7 +1278,7 @@ export class BrowserController extends EventEmitter {
     return {
       success: true,
       url: state.url,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -1154,7 +1291,7 @@ export class BrowserController extends EventEmitter {
     return {
       success: true,
       url: state.url,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -1167,7 +1304,7 @@ export class BrowserController extends EventEmitter {
     return {
       success: true,
       url: state.url,
-      summary: this.formatBrowserState(state)
+      summary: this.formatBrowserState(state),
     };
   }
 
@@ -1177,13 +1314,15 @@ export class BrowserController extends EventEmitter {
     return {
       success: true,
       url: page.url(),
-      title: await page.title().catch(() => '')
+      title: await page.title().catch(() => ''),
     };
   }
 
   async close() {
     if (this.cdp) {
-      try { await this.cdp.detach(); } catch (e) {}
+      try {
+        await this.cdp.detach();
+      } catch (e) {}
       this.cdp = null;
     }
     this.isScreencasting = false;

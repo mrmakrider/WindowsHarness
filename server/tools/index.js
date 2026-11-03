@@ -482,6 +482,13 @@ export class ToolRegistry {
         parameters: { type: 'object', properties: {} },
       },
       {
+        name: 'dependency_audit',
+        description:
+          'Run "npm audit --json" against the workspace and return a structured dependency vulnerability report (counts by severity + top advisories).',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} },
+      },
+      {
         name: 'create_artifact',
         description: 'Create an interactive offline concept/mockup (HTML/CSS/JS) that the user can preview in the app.',
         readOnly: false,
@@ -2264,6 +2271,48 @@ export class ToolRegistry {
           hostname: os.hostname(),
           uptimeHours: (os.uptime() / 3600).toFixed(1),
         };
+      }
+
+      case 'dependency_audit': {
+        const audit = async () => {
+          const { stdout } = await execPromise('npm audit --json', {
+            timeout: 90000,
+            maxBuffer: 16 * 1024 * 1024,
+          });
+          const data = JSON.parse(stdout);
+          const meta = data.metadata?.vulnerabilities || {};
+          const summary = {
+            total: meta.total || 0,
+            info: meta.info || 0,
+            low: meta.low || 0,
+            moderate: meta.moderate || 0,
+            high: meta.high || 0,
+            critical: meta.critical || 0,
+          };
+          const advisories = Object.values(data.vulnerabilities || {})
+            .map(v => ({
+              name: v.name,
+              severity: v.severity || 'unknown',
+              isDirect: !!v.isDirect,
+              via: Array.isArray(v.via) ? v.via.map(x => (typeof x === 'string' ? x : x.title || x.url || '')).slice(0, 3) : [],
+              fixAvailable: v.fixAvailable === true ? 'yes' : typeof v.fixAvailable === 'object' ? 'partial' : 'no',
+            }))
+            .sort((a, b) => {
+              const rank = { critical: 4, high: 3, moderate: 2, low: 1, info: 0, unknown: 0 };
+              return (rank[b.severity] || 0) - (rank[a.severity] || 0);
+            })
+            .slice(0, 25);
+          return { metadata: meta, summary, topAdvisories: advisories };
+        };
+
+        try {
+          return await audit();
+        } catch (e) {
+          return {
+            error: `npm audit failed: ${e.message}`,
+            hint: 'Run with npm installed and a package-lock.json present.',
+          };
+        }
       }
 
       case 'repomap': {

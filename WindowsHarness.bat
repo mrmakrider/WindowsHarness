@@ -17,7 +17,7 @@ if %errorlevel% neq 0 (
 )
 
 echo Starting Windows Harness Engine...
-start "" /b node server\index.js --launch
+start "Windows Harness Engine" node server\index.js --launch
 
 echo Windows Harness is launching in native App window.
 echo You can also access it anytime at: http://localhost:38888

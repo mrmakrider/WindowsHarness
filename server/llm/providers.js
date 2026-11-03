@@ -32,7 +32,7 @@ export class HarnessKeylessProvider extends LlmProvider {
           return {
             role: 'tool',
             tool_call_id: m.toolCallId || 'call_0',
-            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
+            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
           };
         }
         if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
@@ -44,23 +44,23 @@ export class HarnessKeylessProvider extends LlmProvider {
               type: 'function',
               function: {
                 name: tc.name,
-                arguments: typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments)
-              }
-            }))
+                arguments: typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments),
+              },
+            })),
           };
         }
         return {
           role: m.role,
-          content: m.content || ''
+          content: m.content || '',
         };
-      })
+      }),
     ];
 
     const body = {
       model: model,
       messages: formattedMessages,
       stream: true,
-      temperature: 0.2
+      temperature: 0.2,
     };
 
     if (tools && tools.length > 0) {
@@ -69,8 +69,8 @@ export class HarnessKeylessProvider extends LlmProvider {
         function: {
           name: t.name,
           description: t.description,
-          parameters: t.parameters
-        }
+          parameters: t.parameters,
+        },
       }));
     }
 
@@ -80,9 +80,9 @@ export class HarnessKeylessProvider extends LlmProvider {
         headers: {
           'Content-Type': 'application/json',
           'User-Agent': 'WindowsHarness/1.0',
-          'Authorization': 'Bearer harness-keyless'
+          Authorization: 'Bearer harness-keyless',
         },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
       });
 
       if (!res.ok) {
@@ -105,14 +105,14 @@ export class HarnessKeylessProvider extends LlmProvider {
       ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
       ...messages.map(m => ({
         role: m.role === 'tool' ? 'user' : m.role,
-        content: m.role === 'tool' ? `[Tool Result ${m.toolCallId}]: ${m.content}` : (m.content || '')
-      }))
+        content: m.role === 'tool' ? `[Tool Result ${m.toolCallId}]: ${m.content}` : m.content || '',
+      })),
     ];
 
     const body = {
       model: 'openai-fast',
       messages: formattedMessages,
-      stream: true
+      stream: true,
     };
 
     if (tools && tools.length > 0) {
@@ -121,8 +121,8 @@ export class HarnessKeylessProvider extends LlmProvider {
         function: {
           name: t.name,
           description: t.description,
-          parameters: t.parameters
-        }
+          parameters: t.parameters,
+        },
       }));
     }
 
@@ -130,9 +130,9 @@ export class HarnessKeylessProvider extends LlmProvider {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent': 'WindowsHarness/1.0'
+        'User-Agent': 'WindowsHarness/1.0',
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
     });
 
     if (!res.ok) {
@@ -147,7 +147,14 @@ export class HarnessKeylessProvider extends LlmProvider {
 export class OpenAiCompatProvider extends LlmProvider {
   async streamChat(params, onEvent) {
     const { config, systemPrompt, messages, tools, options } = params;
-    const baseUrl = config.baseUrl || 'https://api.openai.com/v1';
+    let baseUrl = config.baseUrl || 'https://api.openai.com/v1';
+    const isCloudflare = config.id === 'cloudflare' || baseUrl.includes('cloudflare.com');
+    if (isCloudflare) {
+      const accountId = (config.accountId || '').trim();
+      if (accountId) {
+        baseUrl = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1`;
+      }
+    }
     const cleanBase = baseUrl.replace(/\/+$/, '');
     const url = cleanBase.endsWith('/chat/completions') ? cleanBase : `${cleanBase}/chat/completions`;
     const model = options?.model || config.defaultModel;
@@ -159,7 +166,7 @@ export class OpenAiCompatProvider extends LlmProvider {
           return {
             role: 'tool',
             tool_call_id: m.toolCallId || 'call_0',
-            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
+            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
           };
         }
         if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
@@ -171,22 +178,22 @@ export class OpenAiCompatProvider extends LlmProvider {
               type: 'function',
               function: {
                 name: tc.name,
-                arguments: typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments)
-              }
-            }))
+                arguments: typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments),
+              },
+            })),
           };
         }
         return {
           role: m.role,
-          content: m.content || ''
+          content: m.content || '',
         };
-      })
+      }),
     ];
 
     const body = {
       model,
       messages: formattedMessages,
-      stream: true
+      stream: true,
     };
 
     if (tools && tools.length > 0) {
@@ -195,8 +202,8 @@ export class OpenAiCompatProvider extends LlmProvider {
         function: {
           name: t.name,
           description: t.description,
-          parameters: t.parameters
-        }
+          parameters: t.parameters,
+        },
       }));
     }
 
@@ -204,11 +211,17 @@ export class OpenAiCompatProvider extends LlmProvider {
       'Content-Type': 'application/json',
       'User-Agent': 'WindowsHarness/1.0',
       'HTTP-Referer': 'https://github.com/Sanuu7/AndroidHarness',
-      'X-Title': 'WindowsHarness'
+      'X-Title': 'WindowsHarness',
     };
 
-    // Upstream Kilo Gateway sentinel
-    if (baseUrl.includes('api.kilo.ai')) {
+    if (isCloudflare) {
+      // Cloudflare Workers AI authenticates with a Bearer API Token.
+      const token = (config.apiToken || config.apiKey || '').trim();
+      if (token) {
+        headers['Authorization'] = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      }
+    } else if (baseUrl.includes('api.kilo.ai')) {
+      // Upstream Kilo Gateway sentinel
       headers['Authorization'] = `Bearer ${config.apiKey || 'harness-keyless'}`;
     } else if (baseUrl.includes('openrouter.ai')) {
       if (config.apiKey && config.apiKey.trim()) {
@@ -230,7 +243,9 @@ export class OpenAiCompatProvider extends LlmProvider {
     if (config.customHeaders) {
       let extra = config.customHeaders;
       if (typeof extra === 'string') {
-        try { extra = JSON.parse(extra); } catch (e) {}
+        try {
+          extra = JSON.parse(extra);
+        } catch (e) {}
       }
       if (typeof extra === 'object' && extra !== null) {
         Object.assign(headers, extra);
@@ -240,16 +255,51 @@ export class OpenAiCompatProvider extends LlmProvider {
     const res = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
     });
 
     if (!res.ok) {
-      const err = await res.text();
-      // If Kilo or OpenRouter free model hits rate limit, notify clearly
-      if (res.status === 429) {
-        throw new Error(`Rate limit reached for ${model} on ${config.name || 'provider'}. Try switching to Pollinations Fast or another keyless model in Settings.`);
+      // Read + parse the error body once, so we can surface provider-specific
+      // messages instead of opaque HTML/text dumps.
+      let errBody = '';
+      let errMessage = '';
+      try {
+        errBody = await res.text();
+        const parsed = JSON.parse(errBody);
+        errMessage = parsed?.error?.message || parsed?.message || errBody;
+      } catch (e) {
+        errMessage = errBody || `HTTP ${res.status}`;
       }
-      throw new Error(`Provider HTTP ${res.status}: ${err}`);
+
+      // If rate limit or allocation cap is hit, notify clearly
+      if (res.status === 429) {
+        if (isCloudflare) {
+          throw new Error(
+            `Cloudflare Workers AI daily free allocation reached (10,000 neurons limit per day). Switch to Harness Keyless (Kilo / Pollinations) or another provider in Settings.`,
+          );
+        }
+        throw new Error(
+          `Rate limit reached for ${model} on ${config.name || 'provider'}. Try switching to Pollinations Fast or another keyless model in Settings.`,
+        );
+      }
+
+      // OpenRouter gates some free models (e.g. thinkingmachines/inkling:free)
+      // to approved "agentic harnesses". Present a clear, actionable message
+      // instead of the raw 403 payload.
+      if (baseUrl.includes('openrouter.ai') && (res.status === 403 || res.status === 400)) {
+        if (/agentic|harness|only available on|:free/i.test(errMessage)) {
+          throw new Error(
+            `OpenRouter rejected "${model}" (HTTP ${res.status}).\n` +
+            `Reason: ${errMessage}\n` +
+            `This free model is restricted by OpenRouter to approved coding agents / productivity apps (see https://openrouter.ai/apps), so it cannot be used directly through WindowsHarness.\n` +
+            `Fix: switch to a non-restricted OpenRouter free model — e.g. deepseek/deepseek-r1:free, ` +
+            `meta-llama/llama-3.3-70b-instruct:free, qwen/qwen-2.5-coder-32b-instruct:free — ` +
+            `or add an OpenRouter API key and use a full (paid) model.`,
+          );
+        }
+      }
+
+      throw new Error(`Provider HTTP ${res.status}: ${errMessage}`);
     }
 
     await parseOpenAiSseStream(res, onEvent);
@@ -279,7 +329,7 @@ export class AnthropicProvider extends LlmProvider {
               type: 'tool_use',
               id: tc.id,
               name: tc.name,
-              input: typeof tc.arguments === 'string' ? JSON.parse(tc.arguments || '{}') : tc.arguments
+              input: typeof tc.arguments === 'string' ? JSON.parse(tc.arguments || '{}') : tc.arguments,
             });
           }
         }
@@ -287,11 +337,13 @@ export class AnthropicProvider extends LlmProvider {
       } else if (m.role === 'tool') {
         formattedMessages.push({
           role: 'user',
-          content: [{
-            type: 'tool_result',
-            tool_use_id: m.toolCallId,
-            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
-          }]
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: m.toolCallId,
+              content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+            },
+          ],
         });
       }
     }
@@ -300,7 +352,7 @@ export class AnthropicProvider extends LlmProvider {
       model,
       max_tokens: 4096,
       messages: formattedMessages,
-      stream: true
+      stream: true,
     };
     if (systemPrompt) {
       body.system = systemPrompt;
@@ -309,20 +361,20 @@ export class AnthropicProvider extends LlmProvider {
       body.tools = tools.map(t => ({
         name: t.name,
         description: t.description,
-        input_schema: t.parameters
+        input_schema: t.parameters,
       }));
     }
 
     const headers = {
       'Content-Type': 'application/json',
       'x-api-key': config.apiKey,
-      'anthropic-version': '2023-06-01'
+      'anthropic-version': '2023-06-01',
     };
 
     const res = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
     });
 
     if (!res.ok) {
@@ -358,7 +410,7 @@ export class AnthropicProvider extends LlmProvider {
               currentToolCall = {
                 id: event.content_block.id,
                 name: event.content_block.name,
-                arguments: ''
+                arguments: '',
               };
             }
           } else if (event.type === 'content_block_delta') {
@@ -378,8 +430,8 @@ export class AnthropicProvider extends LlmProvider {
                   call: {
                     id: currentToolCall.id,
                     name: currentToolCall.name,
-                    arguments: parsedArgs
-                  }
+                    arguments: parsedArgs,
+                  },
                 });
               } catch (e) {
                 onEvent({
@@ -387,8 +439,8 @@ export class AnthropicProvider extends LlmProvider {
                   call: {
                     id: currentToolCall.id,
                     name: currentToolCall.name,
-                    arguments: currentToolCall.arguments
-                  }
+                    arguments: currentToolCall.arguments,
+                  },
                 });
               }
               currentToolCall = null;
@@ -397,7 +449,7 @@ export class AnthropicProvider extends LlmProvider {
             if (event.usage) {
               onEvent({
                 type: 'usage',
-                outputTokens: event.usage.output_tokens
+                outputTokens: event.usage.output_tokens,
               });
             }
           }
@@ -418,36 +470,38 @@ export class GeminiProvider extends LlmProvider {
 
     const contents = messages.map(m => ({
       role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content || '' }]
+      parts: [{ text: m.content || '' }],
     }));
 
     const body = {
       contents,
       generationConfig: {
-        temperature: 0.2
-      }
+        temperature: 0.2,
+      },
     };
 
     if (systemPrompt) {
       body.systemInstruction = {
-        parts: [{ text: systemPrompt }]
+        parts: [{ text: systemPrompt }],
       };
     }
 
     if (tools && tools.length > 0) {
-      body.tools = [{
-        functionDeclarations: tools.map(t => ({
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters
-        }))
-      }];
+      body.tools = [
+        {
+          functionDeclarations: tools.map(t => ({
+            name: t.name,
+            description: t.description,
+            parameters: t.parameters,
+          })),
+        },
+      ];
     }
 
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
     });
 
     if (!res.ok) {
@@ -490,8 +544,8 @@ export class GeminiProvider extends LlmProvider {
                   call: {
                     id: `call_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
                     name: part.functionCall.name,
-                    arguments: part.functionCall.args || {}
-                  }
+                    arguments: part.functionCall.args || {},
+                  },
                 });
               }
             }
@@ -579,7 +633,7 @@ async function parseOpenAiSseStream(res, onEvent) {
                 toolCallsAcc[idx] = {
                   id: tc.id || `call_${idx}`,
                   name: tc.function?.name || '',
-                  arguments: ''
+                  arguments: '',
                 };
               }
               if (tc.id) toolCallsAcc[idx].id = tc.id;
@@ -594,7 +648,7 @@ async function parseOpenAiSseStream(res, onEvent) {
             type: 'usage',
             inputTokens: parsed.usage.prompt_tokens,
             outputTokens: parsed.usage.completion_tokens,
-            totalTokens: parsed.usage.total_tokens
+            totalTokens: parsed.usage.total_tokens,
           });
         }
       } catch (err) {
@@ -617,8 +671,8 @@ async function parseOpenAiSseStream(res, onEvent) {
       call: {
         id: tc.id,
         name: tc.name,
-        arguments: parsedArgs
-      }
+        arguments: parsedArgs,
+      },
     });
   }
 }

@@ -14,6 +14,9 @@ import { configManager } from './config.js';
 import { repoUpdater } from './updater.js';
 import { maskSecrets } from './lib/security.js';
 import { costLedger } from './lib/costLedger.js';
+import { activityTracker } from './lib/activity.js';
+import { filterSessions, paginateSessions, bulkDeleteSessions } from './lib/sessionsUtil.js';
+import { AutomationsScheduler } from './lib/automations.js';
 import { ToolRegistry } from './tools/index.js';
 import { AgentEngine } from './agentEngine.js';
 import { TerminalSession } from './terminal.js';
@@ -22,14 +25,53 @@ import { browserController } from './browser/browserController.js';
 import { generateRepoMap } from './repomap.js';
 import { mcpManager } from './mcpManager.js';
 import { skillsManager } from './skills/index.js';
+import { getUserDataDir, getIdentity } from './lib/userIdentity.js';
+import { resolveScope } from './lib/visitor.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
+// Per-OS-user namespace so multiple accounts on one machine never share chat
+// state. All persistent per-session data lives under this directory.
+const USER_DATA_DIR = getUserDataDir(ROOT_DIR);
+try {
+  fs.mkdirSync(USER_DATA_DIR, { recursive: true });
+} catch (e) {
+  /* ignore */
+}
+
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
+
+// Per-visitor scope: mint/read an anonymous visitor cookie and resolve which
+// storage directory this request should read/write (owner vs isolated visitor).
+app.use((req, res, next) => {
+  try {
+    req.scope = resolveScope(ROOT_DIR, req, res);
+  } catch (e) {
+    req.scope = { visitorId: 'fallback', isOwner: true, dataDir: USER_DATA_DIR };
+  }
+  next();
+});
+
+// Permissive Content-Security-Policy supporting local developer tools, agent viewports, and eval
+app.use((req, res, next) => {
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss: http: https:; " +
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https:; " +
+      "script-src-elem 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https:; " +
+      "worker-src 'self' blob:; " +
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https:; " +
+      "font-src 'self' https://fonts.gstatic.com data: https:; " +
+      "img-src 'self' data: blob: http: https:; " +
+      "connect-src 'self' ws: wss: http: https:; " +
+      "frame-src 'self' * blob: data:;",
+  );
+  next();
+});
 
 // --- Health / liveness endpoint (excluded from rate limiting) ---
 app.get('/healthz', (req, res) => {
@@ -57,14 +99,42 @@ app.use((req, res, next) => {
 
 // Initial settings
 const settings = configManager.getSettings();
-const activeWorkspace = (settings.currentWorkspace && fs.existsSync(settings.currentWorkspace)) ? settings.currentWorkspace : ROOT_DIR;
+const activeWorkspace =
+  settings.currentWorkspace && fs.existsSync(settings.currentWorkspace) ? settings.currentWorkspace : ROOT_DIR;
 const toolRegistry = new ToolRegistry(activeWorkspace);
 skillsManager.setWorkspace(activeWorkspace);
 const agentEngine = new AgentEngine(toolRegistry, configManager);
 let terminalSession = new TerminalSession(activeWorkspace);
 
+// Activity observability: record agent tool runs as they happen.
+agentEngine.on('tool_started', e => {
+  activityTracker.record({ source: 'agent', tool: e.tool || e.name || 'run', ok: true });
+});
+agentEngine.on('tool_finished', e => {
+  activityTracker.record({
+    source: 'agent',
+    tool: e.tool || e.name || 'run',
+    ok: !e.error,
+    error: e.error || null,
+  });
+});
+
+// Automation scheduler: mirror of Manus "Automations" (schedule/event-triggered runs).
+const automationsScheduler = new AutomationsScheduler(path.join(USER_DATA_DIR, 'automations.json'));
+automationsScheduler.setHandler(async item => {
+  const sessionId = item.sessionId || `session_auto_${Date.now()}`;
+  await agentEngine.run({
+    sessionId,
+    prompt: item.prompt,
+    history: [],
+    workspaceRoot: toolRegistry.workspaceRoot,
+    permissionMode: configManager.getSettings().permissionMode,
+  });
+});
+automationsScheduler.start();
+
 // Persistent checkpoints: undo history survives a restart.
-checkpointManager.setPersistenceDir(path.join(ROOT_DIR, '.harness-data', 'checkpoints'));
+checkpointManager.setPersistenceDir(path.join(USER_DATA_DIR, 'checkpoints'));
 
 // Start upstream repo auto-updater polling
 if (settings.autoUpdateEnabled) {
@@ -76,7 +146,7 @@ if (settings.autoUpdateEnabled) {
 // 1. Status & Overview
 app.get('/api/status', async (req, res) => {
   try {
-    const upstream = repoUpdater.cachedStatus || await repoUpdater.checkUpdates().catch(() => null);
+    const upstream = repoUpdater.cachedStatus || (await repoUpdater.checkUpdates().catch(() => null));
     res.json({
       name: 'Windows Harness',
       version: '1.1.0',
@@ -85,11 +155,19 @@ app.get('/api/status', async (req, res) => {
       activeModel: configManager.getSettings().activeModel,
       permissionMode: configManager.getSettings().permissionMode,
       agentMode: configManager.getSettings().agentMode,
-      upstream
+      upstream,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// 1.5. Identity — exposes the per-OS-user namespace. The frontend uses this to
+// scope its localStorage keys so two users on one machine can't collide.
+app.get('/api/identity', (req, res) => {
+  const base = getIdentity(ROOT_DIR);
+  const scope = req.scope || resolveScope(ROOT_DIR, req, res);
+  res.json({ ...base, visitorId: scope.visitorId, isOwner: scope.isOwner, dataDir: scope.dataDir });
 });
 
 // 2. Settings
@@ -105,6 +183,118 @@ app.post('/api/settings', (req, res) => {
       terminalSession.resizeCwd(updated.currentWorkspace);
     }
     res.json(updated);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── Live model catalog (dynamically refreshed) ───────────────────────────────
+let imgModelsCache = null;
+const STATIC_IMAGE_MODELS = [
+  { id: 'flux-2-dev', name: 'FLUX.2 dev', author: 'Black Forest Labs' },
+  { id: 'flux-1-schnell', name: 'FLUX.1 schnell', author: 'Black Forest Labs' },
+  { id: 'flux-2-klein-4b', name: 'FLUX.2 klein 4B', author: 'Black Forest Labs' },
+  { id: 'flux-2-klein-9b', name: 'FLUX.2 klein 9B', author: 'Black Forest Labs' },
+  { id: 'sdxl-lightning', name: 'SDXL-Lightning', author: 'ByteDance' },
+  { id: '@cf/stabilityai/stable-diffusion-xl-base-1.0', name: 'SDXL base 1.0', author: 'Stability AI' },
+  { id: 'dreamshaper-8-lcm', name: 'DreamShaper 8 LCM', author: 'Lykon' },
+  { id: '@cf/runwayml/stable-diffusion-v1-5-inpainting', name: 'SD 1.5 inpainting', author: 'Runway' },
+  { id: '@cf/leonardo/lucid-origin', name: 'Lucid Origin', author: 'Leonardo.AI' },
+  { id: '@cf/leonardo/phoenix-1.0', name: 'Phoenix 1.0', author: 'Leonardo.AI' },
+];
+
+app.get('/api/img-models', async (req, res) => {
+  const force = req.query.refresh === '1';
+  const now = Date.now();
+  const SIX_HOURS = 6 * 3600 * 1000;
+  if (imgModelsCache && !force && now - imgModelsCache.at < SIX_HOURS) {
+    return res.json(imgModelsCache.data);
+  }
+  try {
+    const cfSettings = configManager.getSettings().providers?.cloudflare || {};
+    const token = process.env.CF_API_TOKEN || cfSettings.apiToken || '';
+    const account = process.env.CF_ACCOUNT_ID || cfSettings.accountId || '';
+    if (!token || !account) throw new Error('no cloudflare credentials configured');
+    const APIUrl = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/models/search?per_page=100&page=1`;
+    const r = await fetch(APIUrl, {
+      headers: { authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(30000),
+    });
+    const j = await r.json();
+    const list = (j.result && (j.result.models || j.result)) || [];
+    const IMG_RE = /flux|sdxl|diffusion|dreamshaper|leonardo|kolors|playground|stable|dall|image/i;
+    const imageModels = list
+      .filter(
+        m =>
+          (m.task_type && /text-to-image|image/i.test(m.task_type)) ||
+          IMG_RE.test(m.id || '') ||
+          IMG_RE.test(m.name || ''),
+      )
+      .map(m => ({ id: m.id, name: m.name, author: m.author }));
+    const data = {
+      updatedAt: new Date().toISOString(),
+      source: 'cloudflare-live',
+      totalModels: list.length,
+      imageModels,
+    };
+    imgModelsCache = { at: now, data };
+    return res.json(data);
+  } catch (e) {
+    const data = {
+      updatedAt: new Date().toISOString(),
+      source: 'fallback-snapshot',
+      error: e.message,
+      imageModels: STATIC_IMAGE_MODELS,
+    };
+    imgModelsCache = { at: now, data };
+    return res.json(data);
+  }
+});
+
+// Generate an image via the workspace generator (scripts/generate-image.mjs)
+app.post('/api/generate-image', async (req, res) => {
+  const { prompt, provider, model } = req.body || {};
+  if (!prompt || !String(prompt).trim()) {
+    return res.status(400).json({ error: 'prompt is required' });
+  }
+  try {
+    const { spawn } = await import('node:child_process');
+    const cwd = (toolRegistry && toolRegistry.workspaceRoot) || process.cwd();
+    const args = ['scripts/generate-image.mjs', '--prompt', String(prompt).slice(0, 4000)];
+    if (provider) args.push('--provider', String(provider));
+    if (model) args.push('--model', String(model));
+    const cfSettings = configManager.getSettings().providers?.cloudflare || {};
+    const childEnv = { ...process.env };
+    if (cfSettings.apiToken) childEnv.CF_API_TOKEN = cfSettings.apiToken;
+    if (cfSettings.accountId) childEnv.CF_ACCOUNT_ID = cfSettings.accountId;
+    const out = await new Promise((resolve, reject) => {
+      const p = spawn(process.execPath, args, { cwd, windowsHide: true, env: childEnv });
+      let stdout = '';
+      let stderr = '';
+      p.stdout.on('data', d => (stdout += d));
+      p.stderr.on('data', d => (stderr += d));
+      p.on('error', reject);
+      p.on('close', code =>
+        code === 0 ? resolve(stdout) : reject(new Error(stderr.trim() || `generator exited ${code}`)),
+      );
+    });
+    let parsed = null;
+    try {
+      parsed = JSON.parse(out);
+    } catch {
+      /* not JSON */
+    }
+    if (parsed && parsed.ok) {
+      return res.json({
+        ok: true,
+        file: parsed.file,
+        abs: parsed.abs,
+        provider: parsed.provider,
+        model: parsed.model,
+        note: parsed.note,
+      });
+    }
+    res.status(500).json({ error: stderr.trim() || out.slice(0, 300) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -146,24 +336,49 @@ app.post('/api/workspaces/create', (req, res) => {
 
     // Optional Starter Template Seeding
     if (template === 'html5' && !fs.existsSync(path.join(resolved, 'index.html'))) {
-      fs.writeFileSync(path.join(resolved, 'index.html'), `<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8">\n  <title>${projectName}</title>\n  <link rel="stylesheet" href="style.css">\n</head>\n<body>\n  <div id="app">\n    <h1>Hello from ${projectName}</h1>\n    <p>Built with Windows Harness AI Agent.</p>\n  </div>\n  <script src="app.js"></script>\n</body>\n</html>\n`);
-      fs.writeFileSync(path.join(resolved, 'style.css'), `body {\n  font-family: system-ui, sans-serif;\n  background: #0f172a;\n  color: #f8fafc;\n  display: flex;\n  justify-content: center;\n  align-items: center;\n  height: 100vh;\n  margin: 0;\n}\n`);
+      fs.writeFileSync(
+        path.join(resolved, 'index.html'),
+        `<!DOCTYPE html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8">\n  <title>${projectName}</title>\n  <link rel="stylesheet" href="style.css">\n</head>\n<body>\n  <div id="app">\n    <h1>Hello from ${projectName}</h1>\n    <p>Built with Windows Harness AI Agent.</p>\n  </div>\n  <script src="app.js"></script>\n</body>\n</html>\n`,
+      );
+      fs.writeFileSync(
+        path.join(resolved, 'style.css'),
+        `body {\n  font-family: system-ui, sans-serif;\n  background: #0f172a;\n  color: #f8fafc;\n  display: flex;\n  justify-content: center;\n  align-items: center;\n  height: 100vh;\n  margin: 0;\n}\n`,
+      );
       fs.writeFileSync(path.join(resolved, 'app.js'), `console.log('${projectName} loaded successfully!');\n`);
       fs.writeFileSync(path.join(resolved, 'README.md'), `# ${projectName}\n\nCreated with Windows Harness.\n`);
     } else if (template === 'nodejs' && !fs.existsSync(path.join(resolved, 'package.json'))) {
-      fs.writeFileSync(path.join(resolved, 'package.json'), JSON.stringify({
-        name: projectName.toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
-        version: "1.0.0",
-        main: "index.js",
-        scripts: { "start": "node index.js" }
-      }, null, 2));
+      fs.writeFileSync(
+        path.join(resolved, 'package.json'),
+        JSON.stringify(
+          {
+            name: projectName.toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
+            version: '1.0.0',
+            main: 'index.js',
+            scripts: { start: 'node index.js' },
+          },
+          null,
+          2,
+        ),
+      );
       fs.writeFileSync(path.join(resolved, 'index.js'), `console.log('Starting ${projectName}...');\n`);
-      fs.writeFileSync(path.join(resolved, 'README.md'), `# ${projectName}\n\nNode.js application created with Windows Harness.\n`);
+      fs.writeFileSync(
+        path.join(resolved, 'README.md'),
+        `# ${projectName}\n\nNode.js application created with Windows Harness.\n`,
+      );
     } else if (template === 'python' && !fs.existsSync(path.join(resolved, 'main.py'))) {
-      fs.writeFileSync(path.join(resolved, 'main.py'), `def main():\n    print("Hello from ${projectName}!")\n\nif __name__ == "__main__":\n    main()\n`);
-      fs.writeFileSync(path.join(resolved, 'README.md'), `# ${projectName}\n\nPython project created with Windows Harness.\n`);
+      fs.writeFileSync(
+        path.join(resolved, 'main.py'),
+        `def main():\n    print("Hello from ${projectName}!")\n\nif __name__ == "__main__":\n    main()\n`,
+      );
+      fs.writeFileSync(
+        path.join(resolved, 'README.md'),
+        `# ${projectName}\n\nPython project created with Windows Harness.\n`,
+      );
     } else if (!fs.existsSync(path.join(resolved, 'README.md'))) {
-      fs.writeFileSync(path.join(resolved, 'README.md'), `# ${projectName}\n\nWorkspace created with Windows Harness.\n`);
+      fs.writeFileSync(
+        path.join(resolved, 'README.md'),
+        `# ${projectName}\n\nWorkspace created with Windows Harness.\n`,
+      );
     }
 
     toolRegistry.setWorkspace(resolved);
@@ -182,12 +397,14 @@ app.post('/api/workspaces/create', (req, res) => {
 // Helper to query Windows logical drives
 async function getWindowsDrives() {
   try {
-    const { stdout } = await execPromise('powershell -NoProfile -Command "Get-CimInstance Win32_LogicalDisk | Select-Object -Property DeviceID, VolumeName | ConvertTo-Json"');
+    const { stdout } = await execPromise(
+      'powershell -NoProfile -Command "Get-CimInstance Win32_LogicalDisk | Select-Object -Property DeviceID, VolumeName | ConvertTo-Json"',
+    );
     const parsed = JSON.parse(stdout);
     const arr = Array.isArray(parsed) ? parsed : [parsed];
     return arr.map(d => ({
       path: d.DeviceID + '\\',
-      label: `${d.VolumeName || 'Local Disk'} (${d.DeviceID})`
+      label: `${d.VolumeName || 'Local Disk'} (${d.DeviceID})`,
     }));
   } catch (e) {
     return ['C:', 'D:', 'E:', 'F:']
@@ -215,12 +432,21 @@ app.get('/api/fs/dirs', async (req, res) => {
 
     const drives = await getWindowsDrives();
     const parsed = path.parse(target);
-    const isDriveRoot = target.toLowerCase() === parsed.root.toLowerCase() || target.endsWith(':\\') || target.endsWith(':\\');
+    const isDriveRoot =
+      target.toLowerCase() === parsed.root.toLowerCase() || target.endsWith(':\\') || target.endsWith(':\\');
     const parent = isDriveRoot ? null : path.dirname(target);
 
     const entries = fs.readdirSync(target, { withFileTypes: true });
     const dirs = [];
-    const skip = new Set(['$recycle.bin', 'system volume information', 'recovery', 'perflogs', '.git', 'node_modules', '$winreagent']);
+    const skip = new Set([
+      '$recycle.bin',
+      'system volume information',
+      'recovery',
+      'perflogs',
+      '.git',
+      'node_modules',
+      '$winreagent',
+    ]);
 
     for (const ent of entries) {
       if (ent.isDirectory() && !skip.has(ent.name.toLowerCase()) && !ent.name.startsWith('$')) {
@@ -228,7 +454,7 @@ app.get('/api/fs/dirs', async (req, res) => {
           const fullPath = path.join(target, ent.name);
           dirs.push({
             name: ent.name,
-            fullPath
+            fullPath,
           });
         } catch (e) {}
       }
@@ -241,7 +467,7 @@ app.get('/api/fs/dirs', async (req, res) => {
       parent,
       isDriveRoot,
       drives,
-      dirs
+      dirs,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -279,7 +505,7 @@ app.post('/api/fs/pick-folder', async (req, res) => {
     `;
     const { stdout } = await execPromise(
       `powershell.exe -STA -NoProfile -Command "${psScript.replace(/\n\s*/g, ' ')}"`,
-      { timeout: 60000 }
+      { timeout: 60000 },
     );
     const selected = stdout.trim();
     if (selected && fs.existsSync(selected)) {
@@ -298,7 +524,11 @@ app.post('/api/git/clone', async (req, res) => {
   if (!url) return res.status(400).json({ error: 'GitHub repository URL is required' });
 
   const cleanUrl = url.trim();
-  const repoName = cleanUrl.split('/').pop().replace(/\.git$/i, '') || 'github-project';
+  const repoName =
+    cleanUrl
+      .split('/')
+      .pop()
+      .replace(/\.git$/i, '') || 'github-project';
   let targetDir = destPath ? path.resolve(destPath) : path.join(path.dirname(toolRegistry.workspaceRoot), repoName);
 
   if (fs.existsSync(targetDir) && fs.readdirSync(targetDir).length > 0) {
@@ -312,7 +542,7 @@ app.post('/api/git/clone', async (req, res) => {
   try {
     const { stdout, stderr } = await execPromise(`git clone "${cleanUrl}" "${targetDir}"`, {
       timeout: 180000,
-      maxBuffer: 20 * 1024 * 1024
+      maxBuffer: 20 * 1024 * 1024,
     });
 
     toolRegistry.setWorkspace(targetDir);
@@ -326,7 +556,7 @@ app.post('/api/git/clone', async (req, res) => {
       current: targetDir,
       history,
       message: `Cloned ${cleanUrl} into ${targetDir}`,
-      output: (stdout + '\n' + stderr).trim()
+      output: (stdout + '\n' + stderr).trim(),
     });
   } catch (err) {
     res.status(500).json({ error: `Git clone failed: ${err.message}` });
@@ -363,7 +593,7 @@ app.get('/api/git/info', async (req, res) => {
       isGit: true,
       branch,
       remoteUrl,
-      status: status || 'Clean'
+      status: status || 'Clean',
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -374,7 +604,7 @@ app.post('/api/git/pull', async (req, res) => {
   try {
     const { stdout, stderr } = await execPromise('git pull', {
       cwd: toolRegistry.workspaceRoot,
-      timeout: 60000
+      timeout: 60000,
     });
     res.json({ success: true, output: (stdout + '\n' + stderr).trim() });
   } catch (err) {
@@ -386,7 +616,7 @@ app.post('/api/git/push', async (req, res) => {
   try {
     const { stdout, stderr } = await execPromise('git push', {
       cwd: toolRegistry.workspaceRoot,
-      timeout: 60000
+      timeout: 60000,
     });
     res.json({ success: true, output: (stdout + '\n' + stderr).trim() });
   } catch (err) {
@@ -400,7 +630,7 @@ app.get('/api/files', (req, res) => {
     const result = toolRegistry.executeTool('list_dir', {
       path: req.query.path || '.',
       recursive: req.query.recursive === 'true',
-      maxDepth: 3
+      maxDepth: 3,
     });
     result.then(data => res.json(data)).catch(e => res.status(500).json({ error: e.message }));
   } catch (err) {
@@ -427,8 +657,13 @@ app.get('/api/file/raw', async (req, res) => {
   if (!filePath) return res.status(400).json({ error: 'Path is required' });
   try {
     // Strip file:// scheme if present
-    if (filePath.startsWith('file:///')) filePath = filePath.replace('file:///', '');
-    else if (filePath.startsWith('file://')) filePath = filePath.replace('file://', '');
+    filePath = filePath.replace(/^file:\/\/\/?/i, '');
+    if (/^\/([a-zA-Z]:[\\\/])/.test(filePath)) {
+      filePath = filePath.substring(1);
+    }
+    try {
+      filePath = decodeURIComponent(filePath);
+    } catch (_) {}
 
     const full = toolRegistry.resolvePath(filePath);
     if (!fs.existsSync(full)) return res.status(404).json({ error: 'File not found' });
@@ -475,14 +710,26 @@ app.get('/api/upstream/status', async (req, res) => {
       hasUpdate: false,
       error: err.message,
       offline: true,
-      lastChecked: new Date().toISOString()
+      lastChecked: new Date().toISOString(),
     });
+  }
+});
+
+app.post('/api/upstream/preview', async (req, res) => {
+  try {
+    const result = await repoUpdater.previewSync();
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
 app.post('/api/upstream/sync', async (req, res) => {
   try {
-    const result = await repoUpdater.syncUpstream();
+    const result = await repoUpdater.syncUpstream({
+      dryRun: !!req.body?.dryRun,
+      force: !!req.body?.force,
+    });
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -508,34 +755,145 @@ app.get('/api/doctor', async (req, res) => {
   }
 });
 
-// 8. Sessions & Chat History
-const SESSIONS_FILE = path.join(ROOT_DIR, '.harness-data', 'sessions.json');
+// 7b. Capability / self-assessment overview (used by the UI and CLI report)
+app.get('/api/diagnostics/overview', async (req, res) => {
+  const safe = async (fn) => {
+    try {
+      return { ok: true, value: await fn() };
+    } catch (e) {
+      return { ok: false, value: null, error: e.message };
+    }
+  };
 
-function loadAllSessions() {
+  const [systemInfo, git, cost, activity] = await Promise.all([
+    safe(() => toolRegistry.executeTool('system_info', {})),
+    safe(() => toolRegistry.executeTool('git_status', {})),
+    safe(() => costLedger.status()),
+    safe(() => activityTracker.getStats()),
+  ]);
+
+  let skills = { ok: false, count: 0, names: [] };
   try {
-    if (fs.existsSync(SESSIONS_FILE)) {
-      const list = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf-8'));
+    const list = skillsManager.listSkills ? skillsManager.listSkills() : [];
+    const arr = Array.isArray(list) ? list : Object.values(list || {});
+    skills = {
+      ok: true,
+      count: arr.length,
+      names: arr.map(s => (typeof s === 'string' ? s : s?.id || s?.name || '')).slice(0, 40),
+    };
+  } catch (e) {
+    skills.error = e.message;
+  }
+
+  let gitInfo = git.ok ? git.value : { error: git.error };
+  let gitBranch = '';
+  let gitClean = null;
+  try {
+    const b = await execPromise('git branch --show-current', {
+      cwd: toolRegistry.workspaceRoot,
+      timeout: 5000,
+    });
+    gitBranch = (b.stdout || '').trim();
+  } catch (e) {}
+  try {
+    const s = await execPromise('git status --porcelain', {
+      cwd: toolRegistry.workspaceRoot,
+      timeout: 5000,
+    });
+    gitClean = (s.stdout || '').trim().length === 0;
+  } catch (e) {}
+  if (gitInfo && typeof gitInfo === 'object') {
+    gitInfo.branch = gitBranch;
+    gitInfo.clean = gitClean;
+  }
+
+  const tools = toolRegistry
+    .getToolSchemas()
+    .map(t => ({ name: t.name, readOnly: !!t.readOnly }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  res.json({
+    generatedAt: new Date().toISOString(),
+    workspace: toolRegistry.workspaceRoot,
+    nodeVersion: process.version,
+    systemInfo: systemInfo.ok ? systemInfo.value : { error: systemInfo.error },
+    git: gitInfo,
+    tools: { count: tools.length, list: tools },
+    skills,
+    cost: cost.ok ? cost.value : { error: cost.error },
+    activity,
+    sessionsCount: (() => {
+      try {
+        return loadAllSessions(req.scope?.dataDir || USER_DATA_DIR).length;
+      } catch (e) {
+        return 0;
+      }
+    })(),
+  });
+});
+
+app.get('/api/diagnostics/activity', (req, res) => {
+  const limit = parseInt(req.query.limit, 10) || 50;
+  res.json({ events: activityTracker.getActivity(limit), stats: activityTracker.getStats() });
+});
+
+// Automation scheduling (Manus "Automations" mirror)
+app.get('/api/automations', (req, res) => {
+  res.json(automationsScheduler.list());
+});
+
+app.post('/api/automations', (req, res) => {
+  try {
+    const item = automationsScheduler.add(req.body || {});
+    res.status(201).json(item);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/automations/:id', (req, res) => {
+  res.json({ deleted: automationsScheduler.remove(req.params.id) });
+});
+
+// 8. Sessions & Chat History
+const sessionsFile = (dataDir) => path.join(dataDir, 'sessions.json');
+const historyFile = (dataDir) => path.join(dataDir, 'chat-history.json');
+
+function loadAllSessions(dataDir) {
+  try {
+    const f = sessionsFile(dataDir);
+    if (fs.existsSync(f)) {
+      const list = JSON.parse(fs.readFileSync(f, 'utf-8'));
       if (Array.isArray(list)) {
         // Sort by updatedAt descending
-        return list.sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0));
+        return list.sort(
+          (a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0),
+        );
       }
     }
   } catch (e) {}
   return [];
 }
 
-function saveAllSessions(sessions) {
+function saveAllSessions(dataDir, sessions) {
   try {
-    fs.writeFileSync(SESSIONS_FILE, JSON.stringify(sessions, null, 2), 'utf-8');
+    fs.writeFileSync(sessionsFile(dataDir), JSON.stringify(sessions, null, 2), 'utf-8');
   } catch (e) {}
 }
 
 app.get('/api/sessions', (req, res) => {
-  res.json(loadAllSessions());
+  let sessions = loadAllSessions(req.scope.dataDir);
+  const q = req.query.q || '';
+  if (q) sessions = filterSessions(sessions, q);
+  const limitRaw = parseInt(req.query.limit, 10);
+  if (Number.isInteger(limitRaw) && limitRaw >= 0) {
+    return res.json(paginateSessions(sessions, req.query.offset, limitRaw));
+  }
+  res.json(sessions);
 });
 
 app.get('/api/sessions/:id', (req, res) => {
-  const sessions = loadAllSessions();
+  const sessions = loadAllSessions(req.scope.dataDir);
   const session = sessions.find(s => s.id === req.params.id);
   if (session) {
     res.json(session);
@@ -546,7 +904,7 @@ app.get('/api/sessions/:id', (req, res) => {
 
 app.post('/api/sessions', (req, res) => {
   const { id, title, workspace, messages } = req.body;
-  let sessions = loadAllSessions();
+  let sessions = loadAllSessions(req.scope.dataDir);
   const existingIdx = id ? sessions.findIndex(s => s.id === id) : -1;
   const now = new Date().toISOString();
   const targetId = id || `session_${Date.now()}`;
@@ -558,7 +916,7 @@ app.post('/api/sessions', (req, res) => {
       title: title || sessions[existingIdx].title,
       workspace: workspace || sessions[existingIdx].workspace,
       messages: messages !== undefined ? messages : sessions[existingIdx].messages,
-      updatedAt: now
+      updatedAt: now,
     };
   } else {
     sessions.unshift({
@@ -567,32 +925,41 @@ app.post('/api/sessions', (req, res) => {
       workspace: workspace || toolRegistry.workspaceRoot,
       messages: messages || [],
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
     });
   }
 
-  saveAllSessions(sessions);
+  saveAllSessions(req.scope.dataDir, sessions);
   res.json({ success: true, sessionId: targetId, sessions });
 });
 
+app.post('/api/sessions/bulk-delete', (req, res) => {
+  try {
+    const result = bulkDeleteSessions(loadAllSessions(req.scope.dataDir), req.body?.ids);
+    saveAllSessions(req.scope.dataDir, result.sessions);
+    res.json({ success: true, deleted: result.deleted, remaining: result.remaining });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.delete('/api/sessions/:id', (req, res) => {
-  let sessions = loadAllSessions();
+  let sessions = loadAllSessions(req.scope.dataDir);
   sessions = sessions.filter(s => s.id !== req.params.id);
-  saveAllSessions(sessions);
+  saveAllSessions(req.scope.dataDir, sessions);
   res.json({ success: true, sessions });
 });
 
 app.delete('/api/sessions', (req, res) => {
-  saveAllSessions([]);
+  saveAllSessions(req.scope.dataDir, []);
   res.json({ success: true, sessions: [] });
 });
 
-const HISTORY_FILE = path.join(ROOT_DIR, '.harness-data', 'chat-history.json');
-
 app.get('/api/history', (req, res) => {
   try {
-    if (fs.existsSync(HISTORY_FILE)) {
-      const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf-8'));
+    const f = historyFile(req.scope.dataDir);
+    if (fs.existsSync(f)) {
+      const data = JSON.parse(fs.readFileSync(f, 'utf-8'));
       return res.json(data);
     }
   } catch (e) {}
@@ -601,7 +968,7 @@ app.get('/api/history', (req, res) => {
 
 app.post('/api/history', (req, res) => {
   try {
-    fs.writeFileSync(HISTORY_FILE, JSON.stringify(req.body, null, 2), 'utf-8');
+    fs.writeFileSync(historyFile(req.scope.dataDir), JSON.stringify(req.body, null, 2), 'utf-8');
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -610,7 +977,8 @@ app.post('/api/history', (req, res) => {
 
 app.delete('/api/history', (req, res) => {
   try {
-    if (fs.existsSync(HISTORY_FILE)) fs.unlinkSync(HISTORY_FILE);
+    const f = historyFile(req.scope.dataDir);
+    if (fs.existsSync(f)) fs.unlinkSync(f);
     if (agentEngine && agentEngine.activeRun) {
       agentEngine.cancel();
     }
@@ -619,9 +987,6 @@ app.delete('/api/history', (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
-
-
-
 
 // 8.1. Checkpoint Undo
 app.post('/api/history/undo', (req, res) => {
@@ -633,9 +998,10 @@ app.post('/api/history/undo', (req, res) => {
 
     // Also pop the last agent turn from chat-history.json if present
     let history = [];
-    if (fs.existsSync(HISTORY_FILE)) {
+    const f = historyFile(req.scope.dataDir);
+    if (fs.existsSync(f)) {
       try {
-        const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf-8'));
+        const data = JSON.parse(fs.readFileSync(f, 'utf-8'));
         history = data.messages || [];
         // Pop back to the last user message or remove the last assistant message
         while (history.length > 0 && history[history.length - 1].role !== 'user') {
@@ -644,7 +1010,7 @@ app.post('/api/history/undo', (req, res) => {
         if (history.length > 0) {
           history.pop(); // remove user message too so turn is fully rolled back
         }
-        fs.writeFileSync(HISTORY_FILE, JSON.stringify({ messages: history }, null, 2), 'utf-8');
+        fs.writeFileSync(f, JSON.stringify({ messages: history }, null, 2), 'utf-8');
       } catch (e) {}
     }
 
@@ -653,7 +1019,7 @@ app.post('/api/history/undo', (req, res) => {
       turnId: result.turnId,
       timestamp: result.timestamp,
       reverted: result.reverted,
-      remainingMessages: history.length
+      remainingMessages: history.length,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -663,11 +1029,12 @@ app.post('/api/history/undo', (req, res) => {
 // 8.2. History Micro-Compaction
 app.post('/api/history/compact', (req, res) => {
   try {
-    if (!fs.existsSync(HISTORY_FILE)) {
+    const f = historyFile(req.scope.dataDir);
+    if (!fs.existsSync(f)) {
       return res.json({ success: true, message: 'History is empty', compacted: 0 });
     }
 
-    const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf-8'));
+    const data = JSON.parse(fs.readFileSync(f, 'utf-8'));
     const messages = data.messages || [];
     if (messages.length <= 4) {
       return res.json({ success: true, message: 'History is already compact', compacted: 0, messages });
@@ -690,30 +1057,75 @@ app.post('/api/history/compact', (req, res) => {
       }
     }
 
-    fs.writeFileSync(HISTORY_FILE, JSON.stringify({ messages }, null, 2), 'utf-8');
+    fs.writeFileSync(f, JSON.stringify({ messages }, null, 2), 'utf-8');
     res.json({
       success: true,
       compactedCount: cutoff,
       tokensSavedEst,
-      messages
+      messages,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// 8.3. Token & Cost Stats
+// 8.3. Tiered Sieve Memory (lossless long-context continuation)
+app.get('/api/history/tiered/stats', async (req, res) => {
+  try {
+    const { getTieredMemory } = await import('./lib/tieredMemory.js');
+    const sessionId = req.query.sessionId || 'default';
+    const mem = getTieredMemory({ sessionId, dataDir: path.join(req.scope.dataDir, 'tiered') });
+    res.json({ success: true, memory: mem.stats() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/history/tiered/compact', async (req, res) => {
+  try {
+    const { getTieredMemory } = await import('./lib/tieredMemory.js');
+    const sessionId = req.body?.sessionId || 'default';
+    let messages = req.body?.messages || [];
+    const f = historyFile(req.scope.dataDir);
+    if (!messages.length && fs.existsSync(f)) {
+      try {
+        const data = JSON.parse(fs.readFileSync(f, 'utf-8'));
+        messages = data.messages || [];
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    const mem = getTieredMemory({ sessionId, dataDir: path.join(req.scope.dataDir, 'tiered') });
+    mem.ingest(messages);
+    const result = await mem.buildResident(messages, { skipCompaction: false });
+    res.json({
+      success: true,
+      compacted: result.compacted,
+      messageCount: result.messages.length,
+      originalCount: messages.length,
+      compaction: result.compaction || null,
+      utilization: mem.utilization(result.messages),
+      stats: mem.stats(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 8.4. Token & Cost Stats
 app.get('/api/history/stats', (req, res) => {
   try {
     let messages = [];
-    if (fs.existsSync(HISTORY_FILE)) {
-      const data = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf-8'));
+    const f = historyFile(req.scope.dataDir);
+    if (fs.existsSync(f)) {
+      const data = JSON.parse(fs.readFileSync(f, 'utf-8'));
       messages = data.messages || [];
     }
 
     let charCount = 0;
     for (const msg of messages) {
-      if (msg.content) charCount += (typeof msg.content === 'string' ? msg.content.length : JSON.stringify(msg.content).length);
+      if (msg.content)
+        charCount += typeof msg.content === 'string' ? msg.content.length : JSON.stringify(msg.content).length;
       if (msg.thinking) charCount += msg.thinking.length;
       if (msg.toolCalls) charCount += JSON.stringify(msg.toolCalls).length;
     }
@@ -728,7 +1140,7 @@ app.get('/api/history/stats', (req, res) => {
       maxTokens,
       percentUsed,
       canUndo: checkpointManager.canUndo(),
-      lastModifiedFiles: checkpointManager.getLastCheckpointFiles()
+      lastModifiedFiles: checkpointManager.getLastCheckpointFiles(),
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -752,7 +1164,8 @@ app.post('/api/agents/init', async (req, res) => {
     let testCommands = [];
 
     const hasPkg = fs.existsSync(path.join(wsRoot, 'package.json'));
-    const hasPy = fs.existsSync(path.join(wsRoot, 'requirements.txt')) || fs.existsSync(path.join(wsRoot, 'pyproject.toml'));
+    const hasPy =
+      fs.existsSync(path.join(wsRoot, 'requirements.txt')) || fs.existsSync(path.join(wsRoot, 'pyproject.toml'));
     const hasCargo = fs.existsSync(path.join(wsRoot, 'Cargo.toml'));
     const hasGo = fs.existsSync(path.join(wsRoot, 'go.mod'));
     const hasCsProj = files.some(f => f.endsWith('.csproj') || f.endsWith('.sln'));
@@ -827,7 +1240,7 @@ ${testCommands.length > 0 ? testCommands.join('\n') : '- Test: Add project tests
       success: true,
       path: 'AGENTS.md',
       content,
-      message: `Generated AGENTS.md for ${projectName}`
+      message: `Generated AGENTS.md for ${projectName}`,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -865,8 +1278,10 @@ app.get('/api/git/diff', async (req, res) => {
     const staged = await execPromise('git diff --cached', { cwd: wsRoot }).catch(() => ({ stdout: '' }));
     const combined = [
       staged.stdout ? `=== STAGED CHANGES ===\n${staged.stdout}` : '',
-      unstaged.stdout ? `=== UNSTAGED CHANGES ===\n${unstaged.stdout}` : ''
-    ].filter(Boolean).join('\n\n');
+      unstaged.stdout ? `=== UNSTAGED CHANGES ===\n${unstaged.stdout}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
     res.json({ diff: combined.trim() || 'No changes detected in workspace.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -928,7 +1343,7 @@ app.post('/api/git/commit/auto', async (req, res) => {
     res.json({
       success: true,
       commitMessage,
-      output: commitRes.stdout.trim()
+      output: commitRes.stdout.trim(),
     });
   } catch (err) {
     res.status(500).json({ error: `Auto-commit failed: ${err.message}` });
@@ -943,6 +1358,35 @@ app.get('/api/mcp/servers', (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// Curated MCP server presets (drawn from the OpenManus / Browser Use ecosystems).
+// Users can POST one of these to /api/mcp/servers to register it instantly.
+app.get('/api/mcp/presets', (req, res) => {
+  res.json([
+    {
+      id: 'browser-use-mcp',
+      name: 'Browser Use (MCP)',
+      type: 'stdio',
+      command: 'uvx',
+      args: ['browser-use', '--cli-mcp'],
+      env: {},
+      enabled: false,
+      description:
+        'Browser Use CLI 3.0 MCP server (the browser automation layer OpenManus/Manus rely on). Gives canonical browser_exec / browser_screenshot tools and auto-attaches to local Chrome/Chromium. Requires uv (https://astral.sh/uv).',
+    },
+    {
+      id: 'openmanus-mcp',
+      name: 'OpenManus (MCP server mode)',
+      type: 'stdio',
+      command: 'python',
+      args: ['run_mcp_server.py'],
+      env: {},
+      enabled: false,
+      description:
+        'Expose an OpenManus checkout (github.com/FoundationAgents/OpenManus) as an MCP server. Requires Python 3.12 + uv, a config/config.toml with LLM keys, and running from the repo root.',
+    },
+  ]);
 });
 
 app.post('/api/mcp/servers', (req, res) => {
@@ -1112,12 +1556,29 @@ app.post('/api/tools/execute', async (req, res) => {
   const toolName = req.body.tool || req.body.name;
   const args = req.body.args || {};
   if (!toolName) return res.status(400).json({ error: 'Tool name is required' });
+  const started = Date.now();
   try {
     const result = await toolRegistry.executeTool(toolName, args, {
-      fullAccess: configManager.getSettings().permissionMode === 'FULL_ACCESS'
+      fullAccess: configManager.getSettings().permissionMode === 'FULL_ACCESS',
+    });
+    activityTracker.record({
+      source: 'api',
+      tool: toolName,
+      argsSummary: Object.keys(args)
+        .slice(0, 5)
+        .join(', '),
+      durationMs: Date.now() - started,
+      ok: true,
     });
     res.json({ success: true, tool: toolName, result });
   } catch (err) {
+    activityTracker.record({
+      source: 'api',
+      tool: toolName,
+      durationMs: Date.now() - started,
+      ok: false,
+      error: err.message,
+    });
     res.status(500).json({ error: err.message });
   }
 });
@@ -1137,7 +1598,7 @@ app.get('/api/browser/state', (req, res) => {
   const latestPath = path.join(toolRegistry.workspaceRoot, '.harness', 'screenshots', 'latest.png');
   res.json({
     ...browserController.latestState,
-    hasScreenshot: fs.existsSync(latestPath)
+    hasScreenshot: fs.existsSync(latestPath),
   });
 });
 
@@ -1154,7 +1615,10 @@ app.get('/api/browser/preview', (req, res) => {
     return res.sendFile(latestPath);
   }
   // Return 1x1 transparent png placeholder if no screenshot captured yet
-  const blankPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+  const blankPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    'base64',
+  );
   res.setHeader('Content-Type', 'image/png');
   res.send(blankPng);
 });
@@ -1278,6 +1742,16 @@ app.get('/api/browser/selection', async (req, res) => {
   }
 });
 
+app.post('/api/browser/viewport', async (req, res) => {
+  try {
+    const { width, height } = req.body;
+    const result = await browserController.setViewport({ width, height });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/browser/screencast/start', async (req, res) => {
   try {
     const result = await browserController.startScreencast(req.body);
@@ -1351,7 +1825,7 @@ app.get('/api/browser/text', async (req, res) => {
     const result = await browserController.getText({
       selector,
       include_links: include_links !== 'false',
-      max_length: max_length ? Number(max_length) : 8000
+      max_length: max_length ? Number(max_length) : 8000,
     });
     res.json(result);
   } catch (err) {
@@ -1365,15 +1839,22 @@ app.get('/api/browser/proxy', async (req, res) => {
   try {
     const fetchResp = await fetch(target, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
-      }
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
     });
     let html = await fetchResp.text();
     const baseTag = `<base href="${target}">`;
     html = html.replace(/<head>/i, `<head>${baseTag}`);
+    // Strip meta CSP tags from the proxied HTML to allow evaluation and rendering
+    html = html.replace(/<meta[^>]*http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, '');
     res.removeHeader('X-Frame-Options');
     res.removeHeader('Content-Security-Policy');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; script-src * 'unsafe-inline' 'unsafe-eval' blob:; style-src * 'unsafe-inline';",
+    );
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);
   } catch (e) {
@@ -1392,38 +1873,41 @@ app.all('/api/providers/catalog', async (req, res) => {
   const inputBaseUrl = req.body?.baseUrl !== undefined ? req.body.baseUrl : req.query.baseUrl;
   const inputHeaders = req.body?.customHeaders !== undefined ? req.body.customHeaders : req.query.customHeaders;
 
-  const effectiveApiKey = (inputApiKey !== undefined ? String(inputApiKey) : (provider?.apiKey || '')).trim();
-  let effectiveBaseUrl = (inputBaseUrl !== undefined && String(inputBaseUrl).trim())
-    ? String(inputBaseUrl).trim()
-    : (provider?.baseUrl || '').trim();
+  const effectiveApiKey = (inputApiKey !== undefined ? String(inputApiKey) : provider?.apiKey || '').trim();
+  let effectiveBaseUrl =
+    inputBaseUrl !== undefined && String(inputBaseUrl).trim()
+      ? String(inputBaseUrl).trim()
+      : (provider?.baseUrl || '').trim();
 
   try {
     if (providerId === 'kilo' || providerId === 'harness') {
       const resp = await fetch('https://api.kilo.ai/api/gateway/models', {
         headers: {
           'User-Agent': 'WindowsHarness/1.0',
-          'Authorization': 'Bearer harness-keyless'
-        }
+          Authorization: 'Bearer harness-keyless',
+        },
       });
       if (resp.ok) {
         const data = await resp.json();
         const rawList = data.data || [];
         // Upstream filter: isFree == true and supported_parameters contains 'tools'
-        const freeModels = rawList.filter(m => {
-          const isFree = m.isFree === true || m.id === 'kilo-auto/free' || (m.pricing && m.pricing.prompt === 0);
-          const hasTools = Array.isArray(m.supported_parameters) ? m.supported_parameters.includes('tools') : true;
-          return isFree && hasTools;
-        }).map(m => ({
-          id: m.id,
-          name: m.name || m.id,
-          contextLength: m.context_length || 128000,
-          note: 'Kilo · ~200 req/hr per IP (Free Keyless)'
-        }));
+        const freeModels = rawList
+          .filter(m => {
+            const isFree = m.isFree === true || m.id === 'kilo-auto/free' || (m.pricing && m.pricing.prompt === 0);
+            const hasTools = Array.isArray(m.supported_parameters) ? m.supported_parameters.includes('tools') : true;
+            return isFree && hasTools;
+          })
+          .map(m => ({
+            id: m.id,
+            name: m.name || m.id,
+            contextLength: m.context_length || 128000,
+            note: 'Kilo · ~200 req/hr per IP (Free Keyless)',
+          }));
 
         const list = [
           { id: 'kilo-auto/free', name: 'Kilo Auto (Free Router)', note: 'Kilo · ~200 req/hr per IP' },
           ...freeModels.filter(m => m.id !== 'kilo-auto/free'),
-          { id: 'openai-fast', name: 'Pollinations Fast', note: 'Pollinations · ~4 req/min per IP' }
+          { id: 'openai-fast', name: 'Pollinations Fast', note: 'Pollinations · ~4 req/min per IP' },
         ];
         return res.json({ provider: providerId, models: list });
       }
@@ -1431,19 +1915,29 @@ app.all('/api/providers/catalog', async (req, res) => {
 
     if (providerId === 'openrouter') {
       const resp = await fetch('https://openrouter.ai/api/v1/models', {
-        headers: { 'User-Agent': 'WindowsHarness/1.0' }
+        headers: { 'User-Agent': 'WindowsHarness/1.0' },
       });
       if (resp.ok) {
         const data = await resp.json();
         const rawList = data.data || [];
+        // OpenRouter free models that are gated to approved "agentic harnesses"
+        // (see https://openrouter.ai/apps) and will 403 from WindowsHarness.
+        const GATED_FREE_MODEL_PREFIXES = ['thinkingmachines/inkling'];
+
         const freeModels = rawList
           .filter(m => m.id.endsWith(':free') || (m.pricing && Number(m.pricing.prompt) === 0))
-          .map(m => ({
-            id: m.id,
-            name: m.name || m.id,
-            contextLength: m.context_length,
-            note: 'OpenRouter Free Model'
-          }));
+          .map(m => {
+            const isGated = GATED_FREE_MODEL_PREFIXES.some(g => m.id.startsWith(g));
+            return {
+              id: m.id,
+              name: m.name || m.id,
+              contextLength: m.context_length,
+              gated: isGated || undefined,
+              note: isGated
+                ? 'OpenRouter Free Model · ⚠️ restricted to approved agentic apps (will 403)'
+                : 'OpenRouter Free Model',
+            };
+          });
         if (freeModels.length > 0) {
           return res.json({ provider: 'openrouter', models: freeModels });
         }
@@ -1457,16 +1951,94 @@ app.all('/api/providers/catalog', async (req, res) => {
         const models = (data.models || []).map(m => ({
           id: m.name,
           name: m.name,
-          note: 'Local Offline'
+          note: 'Local Offline',
         }));
         return res.json({ provider: 'ollama', models });
       }
     }
 
-    const isCustomProvider = providerId === 'custom' ||
+    // Cloudflare Workers AI — OpenAI-compatible, but requires an Account ID + API Token.
+    if (providerId === 'cloudflare') {
+      const tokenInput = req.body?.apiToken !== undefined ? req.body.apiToken : req.query.apiToken;
+      const token = String(tokenInput !== undefined ? tokenInput : provider?.apiToken || provider?.apiKey || '').trim();
+      const accountInput = req.body?.accountId !== undefined ? req.body.accountId : req.query.accountId;
+      const account = String(
+        accountInput !== undefined && String(accountInput).trim() ? accountInput : provider?.accountId || '',
+      ).trim();
+
+      if (!account) {
+        return res.json({
+          provider: providerId,
+          models: provider?.models || [],
+          error: 'Cloudflare Account ID required (paste it from your Cloudflare dashboard).',
+        });
+      }
+
+      // Query live Cloudflare models catalog (search endpoint) filtered strictly for Text Generation / Chat
+      const searchUrl = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/models/search?per_page=100`;
+      try {
+        const resp = await fetch(searchUrl, {
+          headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'WindowsHarness/1.0' },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (resp.ok) {
+          const j = await resp.json();
+          const rawList = (j.result && (j.result.models || j.result)) || [];
+          const IMG_EXCLUDE_RE = /flux|sdxl|diffusion|dreamshaper|leonardo|kolors|playground|stable|dall|image|whisper|aura|tts|asr|embedding|bge|reranker|smart-turn/i;
+          const models = rawList
+            .filter(m => {
+              const taskName = m.task?.name || m.task_type || '';
+              const isTextGen = /Text Generation|Chat|Language/i.test(taskName);
+              const isExcluded = /Image|Audio|Speech|Embedding/i.test(taskName) || IMG_EXCLUDE_RE.test(m.name || '');
+              return isTextGen && !isExcluded;
+            })
+            .map(m => {
+              const id = m.name || m.id;
+              let category = 'General';
+              const low = (id + ' ' + (m.description || '')).toLowerCase();
+              if (low.includes('deepseek-r1') || low.includes('qwq') || low.includes('reason')) {
+                category = 'Reasoning';
+              } else if (low.includes('coder') || low.includes('code') || low.includes('glm-5')) {
+                category = 'Coding';
+              } else if (low.includes('flash') || low.includes('micro') || low.includes('mini') || low.includes('8b') || low.includes('1b') || low.includes('3b')) {
+                category = 'Fast';
+              }
+              const cleanName = m.name ? m.name.replace(/^@cf\/[^/]+\//, '') : id;
+              return {
+                id,
+                name: cleanName,
+                category,
+                note: `Cloudflare · ${category}`
+              };
+            });
+          if (models.length > 0) {
+            return res.json({ provider: providerId, models, count: models.length });
+          }
+        }
+      } catch (e) {
+        /* fall through to cached list */
+      }
+      return res.json({ provider: providerId, models: provider?.models || [] });
+    }
+
+    const isCustomProvider =
+      providerId === 'custom' ||
       Boolean(provider?.isCustom) ||
       String(providerId).startsWith('custom') ||
-      (!['harness', 'kilo', 'openrouter', 'pollinations', 'ollama', 'lmstudio', 'groq', 'deepseek', 'openai', 'anthropic', 'gemini'].includes(providerId) && provider?.type === 'OPENAI_COMPAT');
+      (![
+        'harness',
+        'kilo',
+        'openrouter',
+        'pollinations',
+        'ollama',
+        'lmstudio',
+        'groq',
+        'deepseek',
+        'openai',
+        'anthropic',
+        'gemini',
+      ].includes(providerId) &&
+        provider?.type === 'OPENAI_COMPAT');
 
     if (isCustomProvider) {
       if (!effectiveBaseUrl) {
@@ -1485,17 +2057,21 @@ app.all('/api/providers/catalog', async (req, res) => {
 
       const headers = {
         'User-Agent': 'WindowsHarness/1.0',
-        'Accept': 'application/json'
+        Accept: 'application/json',
       };
       if (effectiveApiKey) {
-        headers['Authorization'] = effectiveApiKey.startsWith('Bearer ') ? effectiveApiKey : `Bearer ${effectiveApiKey}`;
+        headers['Authorization'] = effectiveApiKey.startsWith('Bearer ')
+          ? effectiveApiKey
+          : `Bearer ${effectiveApiKey}`;
       }
 
       const rawHeaders = inputHeaders !== undefined ? inputHeaders : provider?.customHeaders;
       if (rawHeaders) {
         let extra = rawHeaders;
         if (typeof extra === 'string') {
-          try { extra = JSON.parse(extra); } catch (e) {}
+          try {
+            extra = JSON.parse(extra);
+          } catch (e) {}
         }
         if (typeof extra === 'object' && extra !== null) {
           Object.assign(headers, extra);
@@ -1512,7 +2088,7 @@ app.all('/api/providers/catalog', async (req, res) => {
               return res.json({
                 provider: providerId,
                 models: [],
-                error: `Authentication failed (HTTP ${resp.status}): Invalid API Key or Unauthorized`
+                error: `Authentication failed (HTTP ${resp.status}): Invalid API Key or Unauthorized`,
               });
             }
             lastError = `HTTP ${resp.status}: ${errText.slice(0, 100)}`;
@@ -1520,13 +2096,15 @@ app.all('/api/providers/catalog', async (req, res) => {
           }
 
           const data = await resp.json();
-          const rawList = Array.isArray(data) ? data : (data.data || []);
-          const models = rawList.map(m => {
-            const id = typeof m === 'string' ? m : (m.id || m.name || '');
-            const name = typeof m === 'string' ? m : (m.name || m.id || '');
-            const note = m.owned_by ? `Owned by ${m.owned_by}` : 'Custom Endpoint';
-            return { id, name, note };
-          }).filter(m => m.id);
+          const rawList = Array.isArray(data) ? data : data.data || [];
+          const models = rawList
+            .map(m => {
+              const id = typeof m === 'string' ? m : m.id || m.name || '';
+              const name = typeof m === 'string' ? m : m.name || m.id || '';
+              const note = m.owned_by ? `Owned by ${m.owned_by}` : 'Custom Endpoint';
+              return { id, name, note };
+            })
+            .filter(m => m.id);
 
           if (models.length > 0) {
             models.sort((a, b) => a.id.localeCompare(b.id));
@@ -1540,7 +2118,7 @@ app.all('/api/providers/catalog', async (req, res) => {
       return res.json({
         provider: providerId,
         models: [],
-        error: lastError || 'No models returned from endpoint'
+        error: lastError || 'No models returned from endpoint',
       });
     }
 
@@ -1552,16 +2130,28 @@ app.all('/api/providers/catalog', async (req, res) => {
 });
 
 // Serve Generated Interactive Artifacts
-app.use('/api/artifacts', express.static(path.join(toolRegistry.workspaceRoot, '.harness', 'artifacts')));
+app.use('/api/artifacts', (req, res, next) => {
+  express.static(path.join(toolRegistry.workspaceRoot, '.harness', 'artifacts'))(req, res, next);
+});
+
+// Serve Generated Images & Screenshots statically
+app.use('/generated-images', (req, res, next) => {
+  express.static(path.join(toolRegistry.workspaceRoot, 'generated-images'))(req, res, next);
+});
+app.use('/.harness/screenshots', (req, res, next) => {
+  express.static(path.join(toolRegistry.workspaceRoot, '.harness', 'screenshots'))(req, res, next);
+});
 
 // Serve Frontend Static Files
-app.use(express.static(path.join(ROOT_DIR, 'public'), {
-  etag: false,
-  maxAge: 0,
-  setHeaders: (res) => {
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  }
-}));
+app.use(
+  express.static(path.join(ROOT_DIR, 'public'), {
+    etag: false,
+    maxAge: 0,
+    setHeaders: res => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    },
+  }),
+);
 
 // Fallback for unmatched API routes
 app.use('/api/*', (req, res) => {
@@ -1577,7 +2167,7 @@ const ALLOWED_WS_ORIGINS = new Set([
   'http://localhost:38888',
   'http://127.0.0.1:38888',
   'http://localhost',
-  'http://127.0.0.1'
+  'http://127.0.0.1',
 ]);
 const wss = new WebSocketServer({
   server,
@@ -1585,9 +2175,10 @@ const wss = new WebSocketServer({
     const origin = info.origin || '';
     const host = info.req?.headers?.host || '';
     const isLoopback = /^(127\.0\.0\.1|localhost|::1)(:\d+)?$/.test(host);
-    const originOk = origin === '' || ALLOWED_WS_ORIGINS.has(origin) || origin.includes('localhost') || origin.includes('127.0.0.1');
+    const originOk =
+      origin === '' || ALLOWED_WS_ORIGINS.has(origin) || origin.includes('localhost') || origin.includes('127.0.0.1');
     cb(isLoopback && originOk);
-  }
+  },
 });
 
 // Broadcast helper
@@ -1601,47 +2192,101 @@ function broadcast(type, payload) {
 }
 
 // Forward repo update notifications
-repoUpdater.on('update-available', (status) => {
+repoUpdater.on('update-available', status => {
   broadcast('upstream_update_available', status);
 });
 
 // Terminal output forwarding (with live secret masking)
-terminalSession.on('data', (data) => {
+terminalSession.on('data', data => {
   broadcast('term_output', { data: maskSecrets(data) });
 });
 
 // Dedicated browser state, screencast & logs forwarding
-browserController.on('state_changed', (state) => {
+browserController.on('state_changed', state => {
   broadcast('browser_state_changed', state);
 });
-browserController.on('screencast_frame', (frame) => {
+browserController.on('screencast_frame', frame => {
   broadcast('browser_frame', {
     data: frame.data,
     metadata: frame.metadata,
-    timestamp: frame.timestamp
+    timestamp: frame.timestamp,
   });
 });
-browserController.on('console_log', (log) => {
+browserController.on('console_log', log => {
   broadcast('browser_console_log', log);
 });
 
 // WebSocket message handling
-wss.on('connection', (ws) => {
-  ws.on('message', async (raw) => {
+wss.on('connection', ws => {
+  ws.on('message', async raw => {
     try {
       const data = JSON.parse(raw);
       const { type, payload } = data;
 
       if (type === 'start_run') {
-        // Wire engine events directly to websocket
-        const onText = (e) => ws.send(JSON.stringify({ type: 'agent_text', payload: maskSecrets(e) }));
-        const onThinking = (e) => ws.send(JSON.stringify({ type: 'agent_thinking', payload: maskSecrets(e) }));
-        const onToolStart = (e) => ws.send(JSON.stringify({ type: 'agent_tool_start', payload: e }));
-        const onToolFinish = (e) => ws.send(JSON.stringify({ type: 'agent_tool_finish', payload: e }));
-        const onApproval = (e) => ws.send(JSON.stringify({ type: 'agent_approval_needed', payload: e }));
-        const onQuestion = (e) => ws.send(JSON.stringify({ type: 'agent_question_needed', payload: e }));
-        const onFinished = (e) => ws.send(JSON.stringify({ type: 'agent_run_finished', payload: e }));
-        const onError = (e) => ws.send(JSON.stringify({ type: 'agent_error', payload: e }));
+        const runSessionId = payload.sessionId || `session_${Date.now()}`;
+
+        // Wire engine events directly to websocket, strictly filtered by runSessionId
+        const onText = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'agent_text', payload: maskSecrets(e) }));
+          }
+        };
+        const onThinking = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'agent_thinking', payload: maskSecrets(e) }));
+          }
+        };
+        const onToolStart = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'agent_tool_start', payload: e }));
+          }
+        };
+        const onToolFinish = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'agent_tool_finish', payload: e }));
+          }
+        };
+        const onApproval = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'agent_approval_needed', payload: e }));
+          }
+        };
+        const onQuestion = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'agent_question_needed', payload: e }));
+          }
+        };
+        const onFinished = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'agent_run_finished', payload: e }));
+          }
+        };
+        const onError = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'agent_error', payload: e }));
+          }
+        };
+        const onInjected = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'message_injected', payload: e }));
+          }
+        };
+        const onCompacted = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                type: 'context_compacted',
+                payload: {
+                  sessionId: runSessionId,
+                  epochCount: e.compaction?.newEpochs ?? 0,
+                  newFacts: e.compaction?.newFacts ?? 0,
+                  utilization: e.utilization,
+                },
+              }),
+            );
+          }
+        };
 
         agentEngine.on('text_delta', onText);
         agentEngine.on('thinking_delta', onThinking);
@@ -1651,23 +2296,10 @@ wss.on('connection', (ws) => {
         agentEngine.on('question_needed', onQuestion);
         agentEngine.on('run_finished', onFinished);
         agentEngine.on('error', onError);
+        agentEngine.on('message_injected', onInjected);
+        agentEngine.on('context_compacted', onCompacted);
 
-        try {
-          await agentEngine.run({
-            sessionId: payload.sessionId || 'session_1',
-            prompt: payload.prompt,
-            history: payload.history || [],
-            workspaceRoot: toolRegistry.workspaceRoot,
-            permissionMode: payload.permissionMode,
-            agentMode: payload.agentMode,
-            providerConfig: payload.providerConfig,
-            activeModel: payload.activeModel,
-            onApprovalNeeded: true,
-            onQuestionNeeded: true
-          });
-        } catch (e) {
-          ws.send(JSON.stringify({ type: 'agent_error', payload: { message: e.message } }));
-        } finally {
+        const cleanup = () => {
           agentEngine.off('text_delta', onText);
           agentEngine.off('thinking_delta', onThinking);
           agentEngine.off('tool_started', onToolStart);
@@ -1676,22 +2308,61 @@ wss.on('connection', (ws) => {
           agentEngine.off('question_needed', onQuestion);
           agentEngine.off('run_finished', onFinished);
           agentEngine.off('error', onError);
+          agentEngine.off('message_injected', onInjected);
+          agentEngine.off('context_compacted', onCompacted);
+        };
+
+        // Run non-blocking so other sessions can execute in parallel without waiting
+        agentEngine
+          .run({
+            sessionId: runSessionId,
+            prompt: payload.prompt,
+            history: payload.history || [],
+            workspaceRoot: toolRegistry.workspaceRoot,
+            permissionMode: payload.permissionMode,
+            agentMode: payload.agentMode,
+            providerConfig: payload.providerConfig,
+            activeModel: payload.activeModel,
+            onApprovalNeeded: true,
+            onQuestionNeeded: true,
+          })
+          .catch(e => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({ type: 'agent_error', payload: { sessionId: runSessionId, message: e.message } }),
+              );
+            }
+          })
+          .finally(cleanup);
+      } else if (type === 'inject_message' || type === 'steer_run') {
+        const text = payload?.text || payload?.prompt || '';
+        const targetSessionId = payload?.sessionId;
+        const ok = agentEngine.injectUserMessage(text, targetSessionId);
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'message_injected_ack',
+              payload: { success: ok, text, sessionId: targetSessionId },
+            }),
+          );
         }
       } else if (type === 'cancel_run') {
-        agentEngine.cancel();
+        agentEngine.cancel(payload?.sessionId);
       } else if (type === 'resolve_approval') {
-        agentEngine.resolveApproval(payload.approved);
+        agentEngine.resolveApproval(payload.approved, payload?.sessionId);
       } else if (type === 'resolve_question') {
-        agentEngine.resolveQuestion(payload.answer);
+        agentEngine.resolveQuestion(payload.answer, payload?.sessionId);
       } else if (type === 'term_input') {
         terminalSession.write(payload.input);
       } else if (type === 'browser_start_screencast') {
         await browserController.startScreencast(payload || {});
         if (browserController.lastFrameData && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({
-            type: 'browser_frame',
-            payload: { data: browserController.lastFrameData, timestamp: Date.now() }
-          }));
+          ws.send(
+            JSON.stringify({
+              type: 'browser_frame',
+              payload: { data: browserController.lastFrameData, timestamp: Date.now() },
+            }),
+          );
         }
       } else if (type === 'browser_stop_screencast') {
         await browserController.stopScreencast();
@@ -1710,6 +2381,11 @@ wss.on('connection', (ws) => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'browser_paste_ack', payload: result }));
         }
+      } else if (type === 'browser_set_viewport') {
+        const result = await browserController.setViewport(payload || {});
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'browser_viewport_ack', payload: result }));
+        }
       }
     } catch (err) {
       console.error('WebSocket message handling error:', err);
@@ -1726,27 +2402,47 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`🔄 Upstream Repo: https://github.com/Sanuu7/AndroidHarness`);
   console.log(`====================================================`);
 
+  // Auto-start local helper tools (Secret Box + Workflow Console)
+  if (process.env.DISABLE_LOCAL_TOOLS !== '1') {
+    try {
+      startLocalTools(toolRegistry.workspaceRoot);
+    } catch (err) {
+      console.error('local tools autostart error:', err.message);
+    }
+  }
+
   // If launched with --launch, open Microsoft Edge in App Mode
   if (process.argv.includes('--launch')) {
     launchEdgeApp(url);
   }
 });
 
+function startLocalTools(wsRoot) {
+  try {
+    const script = path.join(wsRoot, 'scripts', 'start-tools.mjs');
+    if (!fs.existsSync(script)) return;
+    const child = spawn(process.execPath, [script], { cwd: wsRoot, detached: true, stdio: 'ignore' });
+    child.unref();
+    console.log('🛠 Local tools autostart triggered (Secret Box + Workflow Console)');
+  } catch (err) {
+    console.error('local tools autostart failed:', err.message);
+  }
+}
+
 function launchEdgeApp(url) {
   const edgePaths = [
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   ];
   let edgeExe = edgePaths.find(p => fs.existsSync(p));
 
   const profileDir = path.join(ROOT_DIR, '.harness-data', 'browser-profile');
   if (edgeExe) {
     console.log(`🌐 Launching Windows Harness App Window via Microsoft Edge...`);
-    spawn(edgeExe, [
-      `--app=${url}`,
-      `--user-data-dir=${profileDir}`,
-      '--window-size=1400,880'
-    ], { detached: true, stdio: 'ignore' });
+    spawn(edgeExe, [`--app=${url}`, `--user-data-dir=${profileDir}`, '--window-size=1400,880'], {
+      detached: true,
+      stdio: 'ignore',
+    });
   } else {
     // Fallback: open default browser
     spawn('cmd.exe', ['/c', 'start', url], { detached: true, stdio: 'ignore' });
@@ -1754,11 +2450,11 @@ function launchEdgeApp(url) {
 }
 
 // Process safety: Prevent unexpected crashes from background timers or network failures
-process.on('uncaughtException', (err) => {
+process.on('uncaughtException', err => {
   console.error('Unhandled Exception caught by server process:', err);
 });
 
-process.on('unhandledRejection', (reason) => {
+process.on('unhandledRejection', reason => {
   console.warn('Unhandled Promise Rejection caught by server process:', reason);
 });
 
@@ -1770,38 +2466,63 @@ async function gracefulShutdown(signal) {
   console.log(`\nReceived ${signal}. Shutting down gracefully...`);
   const closeTasks = [];
   // Stop accepting new WS connections
-  closeTasks.push(new Promise((resolve) => {
-    try { wss.close(() => resolve()); } catch (e) { resolve(); }
-  }));
+  closeTasks.push(
+    new Promise(resolve => {
+      try {
+        wss.close(() => resolve());
+      } catch (e) {
+        resolve();
+      }
+    }),
+  );
   // Close the HTTP server
-  closeTasks.push(new Promise((resolve) => {
-    try { server.close(() => resolve()); } catch (e) { resolve(); }
-  }));
+  closeTasks.push(
+    new Promise(resolve => {
+      try {
+        server.close(() => resolve());
+      } catch (e) {
+        resolve();
+      }
+    }),
+  );
   // Close terminal session
-  closeTasks.push(new Promise((resolve) => {
-    try { terminalSession.destroy(); } catch (e) {}
-    resolve();
-  }));
+  closeTasks.push(
+    new Promise(resolve => {
+      try {
+        terminalSession.destroy();
+      } catch (e) {}
+      resolve();
+    }),
+  );
   // Close the browser (if any)
-  closeTasks.push(new Promise((resolve) => {
-    (async () => {
-      try { await browserController.close?.(); } catch (e) {}
-      resolve();
-    })();
-  }));
+  closeTasks.push(
+    new Promise(resolve => {
+      (async () => {
+        try {
+          await browserController.close?.();
+        } catch (e) {}
+        resolve();
+      })();
+    }),
+  );
   // Stop upstream polling
-  try { repoUpdater.stopAutoPolling?.(); } catch (e) {}
+  try {
+    repoUpdater.stopAutoPolling?.();
+  } catch (e) {}
   // Close live MCP clients
-  closeTasks.push(new Promise((resolve) => {
-    (async () => {
-      try { await mcpManager.closeAll(); } catch (e) {}
-      resolve();
-    })();
-  }));
+  closeTasks.push(
+    new Promise(resolve => {
+      (async () => {
+        try {
+          await mcpManager.closeAll();
+        } catch (e) {}
+        resolve();
+      })();
+    }),
+  );
   await Promise.all(closeTasks);
   // Hard-exit after a short grace period in case anything is stuck
   setTimeout(() => process.exit(0), 1500);
 }
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-

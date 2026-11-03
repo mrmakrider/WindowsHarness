@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Gull — AI Image & Chat Router (rudder.chat strategy replica)</title>
+<meta name="description" content="A working replica of the rudder.chat strategy: a chat-first UI where an auto-routing gateway decides between a text model and an image model. Runs on the free Pollinations API, no API key required.">
+<style>
+  :root{
+    --bg:#0b0e16; --bg2:#10141f; --panel:#141927; --panel2:#1a2133;
+    --border:#232c42; --border2:#2e3a57;
+    --text:#e8ecf5; --muted:#9aa7c4; --faint:#6b7798;
+    --accent:#7aa2ff; --accent2:#5eead4; --router:#b98cff;
+    --danger:#ff7b92; --ok:#4ade80;
+    --radius:14px; --radius-sm:9px;
+    --font:"Inter","Segoe UI",system-ui,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Code",ui-monospace,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:radial-gradient(1200px 800px at 75% -10%, #1a2338 0%, var(--bg) 55%);
+    color:var(--text);font-family:var(--font);-webkit-font-smoothing:antialiased;
+    display:flex;justify-content:center;overflow:hidden}
+  #app{width:100%;max-width:1040px;height:100%;display:flex;flex-direction:column;
+    border-left:1px solid var(--border);border-right:1px solid var(--border);background:rgba(8,11,18,.55)}
+
+  /* ── Header ── */
+  header{display:flex;align-items:center;gap:12px;padding:12px 18px;
+    border-bottom:1px solid var(--border);background:rgba(16,20,31,.72);backdrop-filter:blur(10px);z-index:5}
+  .brand{display:flex;align-items:center;gap:10px}
+  .brand .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+    background:linear-gradient(135deg,var(--accent),var(--accent2))}
+  .brand .logo svg{width:20px;height:20px;color:#081018}
+  .brand h1{font-size:16px;font-weight:700;letter-spacing:-.2px}
+  .brand small{display:block;color:var(--faint);font-size:11px;font-weight:500}
+  .spacer{flex:1}
+  .pill{display:flex;align-items:center;gap:7px;padding:7px 12px;border:1px solid var(--border2);
+    background:var(--panel);border-radius:999px;font-size:12px;font-weight:600;color:var(--text);cursor:pointer}
+  .pill:hover{border-color:var(--accent)}
+  .pill .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .pill.active .dot{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+  .pill .count{font-family:var(--mono);font-size:12px;color:var(--accent)}
+
+  /* ── Main column ── */
+  #chat{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:18px;padding:26px 22px 18px}
+  #chat::-webkit-scrollbar{width:8px}
+  #chat::-webkit-scrollbar-thumb{background:var(--border2);border-radius:8px}
+  #chat::-webkit-scrollbar-track{background:transparent}
+
+  .welcome{max-width:640px;margin:0 auto;text-align:center;padding:34px 10px 10px}
+  .welcome .logo{width:58px;height:58px;margin:0 auto 16px}
+  .welcome h2{font-size:24px;font-weight:800;letter-spacing:-.5px;margin-bottom:8px}
+  .welcome p{color:var(--muted);font-size:14px;line-height:1.55;max-width:520px;margin:0 auto}
+  .welcome .tag{display:inline-flex;align-items:center;gap:6px;margin-top:12px;padding:6px 12px;
+    background:var(--panel);border:1px solid var(--border2);border-radius:999px;
+    font-size:11.5px;color:var(--muted);font-weight:600}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:22px}
+  .chip{padding:8px 14px;border-radius:999px;border:1px solid var(--border2);background:var(--panel);
+    color:var(--text);font-size:12.5px;font-weight:600;cursor:pointer;transition:all .15s}
+  .chip:hover{border-color:var(--accent);background:var(--panel2);transform:translateY(-1px)}
+  .chip.blue{border-color:rgba(122,162,255,.4);color:var(--accent)}
+
+  .msg{display:flex;gap:12px;max-width:760px;animation:pop .25s ease}
+  @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .msg.user{align-self:flex-end;flex-direction:row-reverse}
+  .avatar{width:32px;height:32px;flex:0 0 32px;border-radius:50%;display:grid;place-items:center;
+    font-size:12px;font-weight:800;color:#081018;background:linear-gradient(135deg,var(--accent),var(--accent2))}
+  .msg.user .avatar{background:linear-gradient(135deg,#f0b86e,#ff9e7d)}
+  .bubble{padding:12px 15px;border-radius:var(--radius);background:var(--panel);
+    border:1px solid var(--border);font-size:14px;line-height:1.6;word-wrap:break-word}
+  .msg.user .bubble{background:linear-gradient(180deg,#1b2440,#16203a);border-color:#2c3b63}
+  .bubble .router-tag{display:inline-flex;gap:6px;align-items:center;margin-bottom:8px;
+    font-size:11px;font-weight:700;color:var(--router);background:rgba(185,140,255,.12);
+    border:1px solid rgba(185,140,255,.3);padding:3px 9px;border-radius:999px;font-family:var(--mono)}
+  .bubble .router-tag .lbl{color:var(--faint);font-weight:600}
+
+  /* image card */
+  .imgcard{margin-top:10px;border:1px solid var(--border2);border-radius:var(--radius);overflow:hidden;background:var(--bg2)}
+  .imgcard .stage{position:relative;aspect-ratio:1/1;background:#0a0e18;display:grid;place-items:center}
+  .imgcard .stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .5s}
+  .imgcard .stage img.done{opacity:1}
+  .imgcard .stage .ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+  .imgcard .stage .ph .bar{width:220px;height:6px;background:#1a2340;border-radius:99px;overflow:hidden}
+  .imgcard .stage .ph .bar i{display:block;height:100%;width:0%;border-radius:99px;
+    background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .2s}
+  .imgcard .stage .ph .lbl{font-family:var(--mono);font-size:11px;color:var(--faint)}
+  .imgcard .stage .ph .lbl b{color:var(--accent)}
+  .imgcard .actions{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--border)}
+  .btn{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:9px;
+    border:1px solid var(--border2);background:var(--panel2);color:var(--text);
+    font-size:12.5px;font-weight:600;cursor:pointer;transition:all .15s}
+  .btn:hover{border-color:var(--accent);transform:translateY(-1px)}
+  .btn.primary{background:linear-gradient(180deg,#2a3a68,#223055);border-color:#3a4f8a}
+  .btn.ghost{background:transparent}
+  .btn:disabled{opacity:.5;cursor:not-allowed;transform:none!important}
+  .btn svg{width:14px;height:14px}
+  .refine{flex:1;display:flex;gap:8px}
+  .refine input{flex:1;min-width:0;background:var(--bg2);border:1px solid var(--border2);color:var(--text);
+    border-radius:9px;padding:7px 11px;font-size:12.5px;font-family:var(--font);outline:none}
+  .refine input:focus{border-color:var(--accent)}
+  .refine input::placeholder{color:var(--faint)}
+
+  .pending{display:inline-flex;gap:8px;align-items:center;color:var(--muted);font-size:13px}
+  .dots{display:inline-flex;gap:4px}
+  .dots i{width:6px;height:6px;border-radius:50%;background:var(--accent);animation:blink 1.2s infinite}
+  .dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+  @keyframes blink{0%,100%{opacity:.25}50%{opacity:1}}
+  .err{color:var(--danger);font-size:12.5px;font-weight:600}
+  .note{color:var(--faint);font-size:12px;line-height:1.5;margin-top:8px}
+
+  /* ── Composer ── */
+  #composer{display:flex;flex-direction:column;gap:10px;padding:14px 18px 18px;border-top:1px solid var(--border);
+    background:rgba(16,20,31,.8);backdrop-filter:blur(10px)}
+  #composer .row{display:flex;align-items:flex-end;gap:10px}
+  #input{flex:1;resize:none;background:var(--panel);border:1px solid var(--border2);color:var(--text);
+    border-radius:14px;padding:13px 15px;font-size:14px;font-family:var(--font);line-height:1.5;
+    outline:none;max-height:160px;min-height:48px;transition:border-color .15s}
+  #input:focus{border-color:var(--accent)}
+  #input::placeholder{color:var(--faint)}
+  #send{width:48px;height:48px;border-radius:14px;border:1px solid var(--border2);
+    background:linear-gradient(135deg,var(--accent),var(--accent2));color:#081018;
+    display:grid;place-items:center;cursor:pointer;flex:0 0 48px;transition:all .15s}
+  #send:hover{filter:brightness(1.08);transform:translateY(-1px)}
+  #send:disabled{opacity:.45;cursor:not-allowed;transform:none}
+  #send svg{width:20px;height:20px}
+  .composer-meta{display:flex;align-items:center;gap:14px;font-size:11.5px;color:var(--faint)}
+  .composer-meta .hint{display:flex;align-items:center;gap:6px}
+  .composer-meta .hint .k{font-family:var(--mono);color:var(--muted)}
+  .composer-meta .spacer{flex:1}
+  #attached{display:none;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--border2);
+    border-radius:10px;background:var(--bg2);font-size:12px;color:var(--muted)}
+  #attached img{width:34px;height:34px;border-radius:7px;object-fit:cover}
+  #attached .x{cursor:pointer;color:var(--faint);font-size:16px;margin-left:4px}
+  #attached .x:hover{color:var(--danger)}
+
+  /* ── Router / settings panel ── */
+  .collapse{margin:0 18px 12px;border:1px solid var(--border2);border-radius:14px;background:var(--panel);
+    overflow:hidden;font-size:12.5px}
+  .collapse summary{padding:12px 15px;cursor:pointer;font-weight:700;display:flex;align-items:center;gap:10px;list-style:none}
+  .collapse summary::-webkit-details-marker{display:none}
+  .collapse summary .ico{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--panel2)}
+  .collapse[open] .body{border-top:1px solid var(--border);padding:14px 15px;display:grid;gap:12px;color:var(--muted)}
+  .flow{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
+  .flow .node{flex:1;min-width:150px;background:var(--bg2);border:1px solid var(--border2);border-radius:10px;padding:10px 12px}
+  .flow .node .t{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);font-weight:700}
+  .flow .node .v{font-size:12.5px;color:var(--text);font-weight:600;margin-top:3px;font-family:var(--mono)}
+  .flow .arrow{display:grid;place-items:center;color:var(--faint)}
+  .kv{display:grid;gap:8px}
+  .kv label{display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:12px}
+  .kv label span{color:var(--muted)}
+  .kv select,.kv input{background:var(--bg2);border:1px solid var(--border2);color:var(--text);border-radius:8px;
+    padding:6px 9px;font-size:12px;font-family:var(--mono);outline:none;max-width:240px}
+  .kv select:focus,.kv input:focus{border-color:var(--accent)}
+
+  /* ── Responsive ── */
+  @media(max-width:640px){
+    #app{border:none}
+    #chat{padding:18px 14px 12px}
+    .imgcard .stage{aspect-ratio:1/1}
+    .flow .node{min-width:120px}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="brand">
+      <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg></div>
+      <div><h1>Gull</h1><small>chat-first AI router · demo</small></div>
+    </div>
+    <div class="spacer"></div>
+    <div class="pill active" id="quotaPill" title="Free daily image quota (resets 24h after each use)">
+      <span class="dot"></span><span id="quotaText">10 images left</span>
+    </div>
+    <details class="collapse" style="margin:0;border:1px solid var(--border2)">
+      <summary><span class="ico" style="background:var(--panel2)">⚙</span> Router &amp; providers</summary>
+      <div class="body">
+        <div class="flow">
+          <div class="node"><div class="t">Your message</div><div class="v" id="flowIn">—</div></div>
+          <div class="arrow">➜</div>
+          <div class="node"><div class="t">Gateway · intent</div><div class="v" id="flowIntent">—</div></div>
+          <div class="arrow">➜</div>
+          <div class="node"><div class="t">Route to model</div><div class="v" id="flowModel">—</div></div>
+        </div>
+        <div class="kv">
+          <label><span>Default provider (no key)</span>
+            <select id="providerSel">
+              <option value="pollinations">Pollinations (free)</option>
+              <option value="openai-compat">OpenAI-compatible (API key)</option>
+            </select>
+          </label>
+          <label id="ocWrap" style="display:none"><span>Base URL</span><input id="ocBase" placeholder="https://api.openai.com/v1"></label>
+          <label id="ocWrap2" style="display:none"><span>API key</span><input type="password" id="ocKey" placeholder="sk-..."></label>
+          <label><span>Image model</span><input id="imgModel" value="flux" style="max-width:140px"></label>
+          <label><span>Text model</span><input id="txtModel" value="openai" style="max-width:140px"></label>
+          <label><span>Aspect</span>
+            <select id="aspectSel">
+              <option value="1024:1024">Square · 1:1</option>
+              <option value="1536:1024">Wide · 3:2</option>
+              <option value="1024:1536">Tall · 2:3</option>
+            </select>
+          </label>
+        </div>
+        <div class="note">This is a faithful simplification of the <b>rudder.chat / Token Harbor</b> strategy: one chat surface, a gateway that <b>detects intent</b> and routes to the best model, image results streamed back inline, and a free daily quota. It runs on the free Pollinations API — no key needed. To use your own key, switch to "OpenAI-compatible" (images/generations).</div>
+      </div>
+    </details>
+  </header>
+
+  <main id="chat">
+    <div class="welcome" id="welcome">
+      <div class="logo" style="width:58px;height:58px;border-radius:16px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),var(--accent2))">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#081018" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+      </div>
+      <h2>Describe it. We'll draw it.</h2>
+      <p>One chat. Say what you want in plain words and the <b>router</b> decides — text questions go to a language model, picture requests go to an image model. No separate tools, no model menu. (Free demo — <b>10 images/day</b>, no API key.)</p>
+      <div class="tag"><span class="dot" style="width:7px;height:7px;background:var(--ok);border-radius:50%;display:inline-block"></span> autopilot routing is on</div>
+      <div class="chips" id="chips">
+        <button class="chip blue">Create an image of a watercolor lighthouse on a cliff at sunset</button>
+        <button class="chip blue">Design a minimal logo for a coffee shop called Harbor Bean</button>
+        <button class="chip blue">A cozy reading nook with rain on the window, anime style</button>
+        <button class="chip">What are 3 tips for better prompts?</button>
+      </div>
+    </div>
+  </main>
+
+  <div id="attached"><img id="attImg" alt=""><span id="attName"></span><span class="spacer"></span><span class="x" id="attX">✕</span></div>
+
+  <div id="composer">
+    <div class="row">
+      <textarea id="input" rows="1" placeholder="Describe an image, or ask any question… (Enter to send, Shift+Enter for newline)"></textarea>
+      <button id="send" aria-label="Send" title="Send (Enter)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg></button>
+    </div>
+    <div class="composer-meta">
+      <span class="hint"><span class="k">Enter</span> send</span>
+      <span class="hint"><span class="k">⏎ ⇧</span> newline</span>
+      <span class="spacer"></span>
+      <span class="hint">🧠 auto-router</span>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+ "use strict";
+ const $=id=>document.getElementById(id);
+ const chat=$("chat"), input=$("input"), sendBtn=$("send");
+
+ /* ── Providers ── */
+ const PROVIDERS={
+   pollinations:{
+     label:"Pollinations (free)",
+     async text(prompt,opts){ const u="https://text.pollinations.ai/"+encodeURIComponent(prompt)+"?model="+encodeURIComponent(opts.txtModel||"openai"); const r=await fetch(u); if(!r.ok) throw new Error("text "+r.status); return r.text(); },
+     buildImageURL(prompt,{w,h,seed,model}){ return "https://image.pollinations.ai/prompt/"+encodeURIComponent(prompt)+`?width=${w}&height=${h}&seed=${seed}&model=${encodeURIComponent(model||"flux")}&nologo=true`; }
+   },
+   "openai-compat":{
+     label:"OpenAI-compatible (key)",
+     async text(prompt,opts){
+       const base=(opts.base||"https://api.openai.com/v1").replace(/\/$/,"");
+       const r=await fetch(base+"/chat/completions",{method:"POST",
+         headers:{"content-type":"application/json","authorization":"Bearer "+opts.key},
+         body:JSON.stringify({model:opts.txtModel||"gpt-4o-mini",messages:[{role:"user",content:prompt}]})});
+       if(!r.ok) throw new Error("text "+r.status);
+       const j=await r.json(); return j.choices?.[0]?.message?.content||"";
+     },
+     async buildImageURL(prompt,{w,h,seed,model},opts){
+       // Use the API (images/generations) and return a data URL / URL.
+       const base=(opts.base||"https://api.openai.com/v1").replace(/\/$/,"");
+       const r=await fetch(base+"/images/generations",{method:"POST",
+         headers:{"content-type":"application/json","authorization":"Bearer "+opts.key},
+         body:JSON.stringify({model:model||"dall-e-3",prompt,size:(w>=h?(w>h?"1792x1024":"1024x1024"):"1024x1792")})});
+       if(!r.ok) throw new Error("image "+r.status);
+       const j=await r.json(); const b64=j.data?.[0]?.b64_json; if(b64) return "data:image/png;base64,"+b64;
+       return j.data?.[0]?.url||"";
+     }
+   }
+ };
+
+ /* ── Router: intent detection ── */
+ const IMAGE_INTENT=[/create (an |a )?image/i,/generate (an |a )?image/i,/draw /i,/paint/i,
+   /make (a|an|me) (picture|photo|image|logo|poster|illustration|drawing|icon|art)/i,
+   /image of/i,/picture of/i,/photo of/i,/illustration of/i,/logo (for|of)/i,/poster (for|of)/i,
+   /imagine/i,/depict/i,/render/i,/in (watercolor|anime|pixel art|oil|cartoon|3d|flat|minimal) style/i,
+   /watercolor/i,/anime style/i,/pixel art/i,/oil painting/i,/children.s book/i,/a (shot|photo) of/i];
+ function detectIntent(text){
+   if(typeof text!=="string"||!text.trim()) return {kind:"text",reason:"empty"};
+   if(IMAGE_INTENT.some(re=>re.test(text))) return {kind:"image",reason:"image-intent keywords matched"};
+   return {kind:"text",reason:"no image intent → text router"};
+ }
+
+ /* ── Quota (10/day) ── */
+ const DAILY=10;
+ function quota(){
+   const now=new Date(), today=now.toISOString().slice(0,10);
+   let q; try{ q=JSON.parse(localStorage.getItem("gull_quota")||"null"); }catch(e){ q=null; }
+   if(!q||q.date!==today) q={date:today,used:0};
+   return q;
+ }
+ function saveQuota(q){ localStorage.setItem("gull_quota",JSON.stringify(q)); }
+ function refreshQuota(){ const q=quota(); $("quotaText").textContent=(DAILY-q.used)+" images left"; return q; }
+
+ /* ── Messages ── */
+ function addBubble(role,html){
+   const msg=document.createElement("div"); msg.className="msg "+role;
+   const av=document.createElement("div"); av.className="avatar"; av.textContent=role==="user"?"You":"✦";
+   const b=document.createElement("div"); b.className="bubble"; b.innerHTML=html;
+   msg.append(av,b); chat.appendChild(msg); scrollDown(); return b;
+ }
+ function addPending(html){ const msg=document.createElement("div"); msg.className="msg"; msg.style.alignSelf="flex-start"; const av=document.createElement("div"); av.className="avatar"; av.textContent="✦"; const b=document.createElement("div"); b.className="bubble"; b.innerHTML=html; msg.append(av,b); chat.appendChild(msg); scrollDown(); return msg; }
+ function scrollDown(){ chat.scrollTop=chat.scrollHeight; }
+
+ /* ── Image card with progressive "diffusion steps" ── */
+ function imageCard(prompt,opts,seed){
+   const el=document.createElement("div"); el.className="imgcard";
+   el.innerHTML=`
+     <div class="stage">
+       <img alt="Generated image" crossorigin="anonymous">
+       <div class="ph">
+         <div class="bar"><i></i></div>
+         <div class="lbl">diffusing <b>0%</b> · flux</div>
+       </div>
+     </div>
+     <div class="actions">
+       <button class="btn ghost" title="Download PNG" id="dl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>PNG</button>
+       <button class="btn ghost" id="again" title="Regenerate (new seed)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Regen</button>
+       <div class="refine"><input placeholder="Refine: 'warmer colors', 'add birds'…" id="ref"><button class="btn primary" id="refBtn">↻</button></div>
+     </div>`;
+   const img=el.querySelector("img"), bar=el.querySelector(".bar i"), lbl=el.querySelector(".lbl b");
+   const done=(url)=>{
+     img.src=url; img.onload=()=>{ img.classList.add("done"); bar.style.width="100%"; lbl.textContent="100%"; };
+     img.onerror=()=>{ el.querySelector(".ph").innerHTML=`<div class="err">image failed to load</div>`; };
+   };
+   const animate=async()=>{
+     // simulate progressive diffusion steps while real tile loads
+     let p=0; const tick=()=>{ p=Math.min(96,p+ (3+Math.random()*9)); bar.style.width=p+"%"; lbl.textContent=Math.round(p)+"%"; if(p<96) setTimeout(tick,140); };
+     tick();
+   };
+   const doGen=async(pp,sd)=>{
+     el.querySelector(".ph").style.display="flex"; img.classList.remove("done");
+     animate(); let url;
+     try{
+       const prov=PROVIDERS[opts.provider];
+       if(typeof prov.buildImageURL==="function" && opts.provider==="pollinations"){
+         url=prov.buildImageURL(pp,{w:opts.w,h:opts.h,seed:sd,model:opts.imgModel});
+         // preload
+         await new Promise((res,rej)=>{ const t=new Image(); t.onload=res; t.onerror=()=>res(); t.src=url; });
+       } else {
+         url=await prov.buildImageURL(pp,{w:opts.w,h:opts.h,seed:sd,model:opts.imgModel},opts);
+       }
+       done(url);
+     }catch(e){ el.querySelector(".ph").innerHTML=`<div class="err">error: ${e.message}</div>`; }
+   };
+   el.querySelector("#again").onclick=()=>doGen(prompt,Math.floor(Math.random()*1e6));
+   el.querySelector("#refBtn").onclick=()=>{
+     const q=el.querySelector("#ref").value.trim(); if(!q) return;
+     const newPrompt=`${prompt}. Change: ${q}`;
+     doGen(newPrompt,Math.floor(Math.random()*1e6));
+   };
+   el.querySelector("#dl").onclick=()=>{
+     const src=img.src; if(!src||!img.classList.contains("done")) return;
+     const a=document.createElement("a"); a.href=src; a.download="gull-image.png"; document.body.appendChild(a); a.click(); a.remove();
+   };
+   doGen(prompt,seed);
+   return el;
+ }
+
+ /* ── Send / generate ── */
+ async function send(){
+   const text=input.value.trim(); if(!text) return;
+   const intent=detectIntent(text);
+   const opts=getOpts();
+
+   // hide welcome
+   const wc=$("welcome"); if(wc) wc.remove();
+
+   // user bubble
+   const userHtml=`<div class="router-tag"><span class="lbl">you</span></div>${esc(text)}`;
+   addBubble("user",userHtml);
+
+   // if image intent → route to image model, else text model
+   const router=document.createElement("div");
+   router.className="msg"; router.style.alignSelf="flex-start";
+   router.innerHTML=`<div class="avatar">✦</div><div class="bubble">
+     <div class="router-tag"><span class="lbl">router</span> intent: ${intent.kind} → ${opts.providerLabel} · ${intent.kind==="image"?opts.imgModel:opts.txtModel}</div>
+     <div class="pending">routing <span class="dots"><i></i><i></i><i></i></span></div></div>`;
+   chat.appendChild(router); scrollDown();
+   $("flowIn").textContent=text.slice(0,26)+(text.length>26?"…":"");
+   $("flowIntent").textContent=intent.kind==="image"?"image intent":"text intent";
+   $("flowModel").textContent=intent.kind==="image"?`${opts.imgModel} (image)`:`${opts.txtModel} (text)`;
+
+   input.value=""; input.style.height="auto"; sendBtn.disabled=true;
+   try{
+     if(intent.kind==="image"){
+       const q=quota(); if(q.used>=DAILY){ throw new Error("daily image quota reached (10/day)"); }
+       q.used++; saveQuota(q); refreshQuota();
+       const seed=Math.floor(Math.random()*1e6);
+       router.querySelector(".pending").outerHTML="";
+       const card=imageCard(text,opts,seed);
+       router.querySelector(".bubble").appendChild(card);
+     } else {
+       const prov=PROVIDERS[opts.provider];
+       const out=await prov.text(text,opts);
+       router.querySelector(".pending").outerHTML="";
+       router.querySelector(".bubble").insertAdjacentHTML("beforeend",`<div style="margin-top:6px">${esc(out)}</div>`);
+     }
+   }catch(e){
+     router.querySelector(".pending").outerHTML=`<div class="err">${esc(e.message)}</div>`;
+   }
+   sendBtn.disabled=false; refreshQuota();
+ }
+
+ function getOpts(){
+   const provider=$("providerSel").value;
+   const [w,h]=$("aspectSel").value.split(":").map(Number);
+   return {
+     provider,
+     providerLabel:PROVIDERS[provider].label,
+     imgModel:$("imgModel").value.trim()||"flux",
+     txtModel:$("txtModel").value.trim()||"openai",
+     base:$("ocBase").value.trim(),
+     key:$("ocKey").value.trim(),
+     w,h
+   };
+ }
+ function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+ /* ── Composer events ── */
+ sendBtn.onclick=send;
+ input.addEventListener("keydown",e=>{
+   if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); send(); }
+ });
+ input.addEventListener("input",()=>{
+   input.style.height="auto"; input.style.height=Math.min(160,input.scrollHeight)+"px";
+   sendBtn.disabled=!input.value.trim();
+ });
+
+ /* chips */
+ document.querySelectorAll("#chips .chip").forEach(c=>{
+   c.onclick=()=>{ input.value=c.textContent.replace(/^Create an image of /,"").replace(/^Design /,"Design "); input.dispatchEvent(new Event("input")); input.focus(); };
+ });
+
+ /* provider toggle */
+ $("providerSel").onchange=e=>{
+   const oc=e.target.value==="openai-compat";
+   $("ocWrap").style.display=oc?"flex":"none";
+   $("ocWrap2").style.display=oc?"flex":"none";
+ };
+
+ /* attach (demo: photo-edit is best on a provider with img2img) */
+ // (composer is text-only in this demo; photo editing is documented in the hint)
+
+ refreshQuota();
+})();
+</script>
+</body>
+</html>

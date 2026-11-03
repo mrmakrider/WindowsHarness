@@ -1,0 +1,354 @@
+// Global Image Lightbox Controls
+let currentLightboxZoom = 1;
+
+function openImageLightbox(src, title) {
+  const modal = document.getElementById('imageLightboxModal');
+  const img = document.getElementById('lightboxImg');
+  const titleEl = document.getElementById('lightboxTitle');
+  const downloadBtn = document.getElementById('lightboxDownloadBtn');
+  if (!modal || !img) return;
+
+  img.src = src;
+  currentLightboxZoom = 1;
+  img.style.transform = 'scale(1)';
+
+  if (titleEl) titleEl.textContent = title || 'Image Preview';
+  if (downloadBtn) {
+    downloadBtn.href = src;
+    downloadBtn.download = (title || 'image').replace(/[^a-zA-Z0-9_-]/g, '_');
+  }
+
+  modal.classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeImageLightbox() {
+  const modal = document.getElementById('imageLightboxModal');
+  if (modal) modal.classList.add('hidden');
+  document.body.style.overflow = '';
+}
+
+function zoomLightbox(delta) {
+  currentLightboxZoom = Math.max(0.4, Math.min(4, currentLightboxZoom + delta));
+  const img = document.getElementById('lightboxImg');
+  if (img) img.style.transform = `scale(${currentLightboxZoom})`;
+}
+
+function resetLightboxZoom() {
+  currentLightboxZoom = 1;
+  const img = document.getElementById('lightboxImg');
+  if (img) img.style.transform = 'scale(1)';
+}
+
+// ==========================================================================
+// CONVERSATION IMAGE GALLERY
+// ==========================================================================
+let galleryImagesCache = [];
+let galleryOpen = false;
+
+function collectChatImages() {
+  const found = [];
+  const seen = new Set();
+
+  function addImage(rawSrc, altText, meta) {
+    if (!isImageCandidate(rawSrc)) return;
+    rawSrc = rawSrc.trim();
+
+    // Extract clean filename and deduplication key
+    let fileName = '';
+    try {
+      const cleanPath = rawSrc.split('?')[0].split('#')[0];
+      fileName = cleanPath.split(/[/\\]/).pop() || 'image';
+    } catch (_) {
+      fileName = 'image';
+    }
+
+    const dedupKey = fileName.toLowerCase();
+    if (seen.has(dedupKey)) return;
+    seen.add(dedupKey);
+
+    // Resolve URL to a guaranteed loadable endpoint
+    const resolved = resolveMediaUrl(rawSrc);
+    if (!resolved) return;
+
+    const alt = altText || fileName;
+    found.push({
+      src: resolved,
+      originalSrc: rawSrc,
+      fileName,
+      alt,
+      meta: meta || '',
+    });
+  }
+
+  // 1. Scan DOM #chatMessages for all images
+  const container = document.getElementById('chatMessages');
+  if (container) {
+    container.querySelectorAll('img').forEach(img => {
+      if (img.classList.contains('icon-img')) return;
+      const rawSrc = img.getAttribute('data-original-src') || img.getAttribute('src') || '';
+      addImage(rawSrc, img.alt, 'Chat image');
+    });
+  }
+
+  // 2. Scan chatHistory messages for any images (markdown, html, tool outputs, bare paths)
+  if (Array.isArray(chatHistory)) {
+    chatHistory.forEach((m, idx) => {
+      if (!m) return;
+
+      // Check text / markdown content
+      if (typeof m.content === 'string') {
+        // Strip code blocks so code snippets like `<img src="${e.data_url}">` are not treated as images to load
+        const contentWithoutCode = m.content.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]+`/g, '');
+
+        // Markdown ![alt](url)
+        const mdImgRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
+        let match;
+        while ((match = mdImgRegex.exec(contentWithoutCode)) !== null) {
+          addImage(match[2], match[1], `Message #${idx + 1}`);
+        }
+
+        // HTML <img src="...">
+        const htmlImgRegex = /<img[^>]+src=["']([^"']+)["'][^>]*>/gi;
+        while ((match = htmlImgRegex.exec(contentWithoutCode)) !== null) {
+          const altMatch = /alt=["']([^"']*)["']/i.exec(match[0]);
+          addImage(match[1], altMatch ? altMatch[1] : '', `Message #${idx + 1}`);
+        }
+      }
+
+      // Check tool call arguments and results
+      if (m.role === 'tool' && m.content) {
+        try {
+          const parsed = typeof m.content === 'string' ? JSON.parse(m.content) : m.content;
+          if (parsed && typeof parsed === 'object') {
+            const candKeys = ['relativePath', 'file', 'path', 'screenshot', 'abs', 'image', 'url'];
+            for (const key of candKeys) {
+              const val = parsed[key];
+              if (isImageCandidate(val)) {
+                addImage(val, parsed.name || '', m.toolName || 'Tool output');
+                break; // Found primary image for this tool output
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    });
+  }
+
+  // Reverse so newest images appear first
+  return found.reverse();
+}
+
+function updateGalleryBadge() {
+  const badge = document.getElementById('galleryCountBadge');
+  const totalBadge = document.getElementById('galleryTotalBadge');
+  const count = collectChatImages().length;
+  if (badge) {
+    if (count > 0) {
+      badge.textContent = count;
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+  if (totalBadge) totalBadge.textContent = `${count} image${count === 1 ? '' : 's'}`;
+  return count;
+}
+
+function refreshGalleryGrid() {
+  const grid = document.getElementById('imageGalleryGrid');
+  const totalBadge = document.getElementById('galleryTotalBadge');
+  if (!grid) return;
+  galleryImagesCache = collectChatImages();
+  if (totalBadge)
+    totalBadge.textContent = `${galleryImagesCache.length} image${galleryImagesCache.length === 1 ? '' : 's'}`;
+
+  if (galleryImagesCache.length === 0) {
+    grid.innerHTML =
+      '<p class="empty-hint" style="grid-column: 1 / -1;">No images in this conversation yet. Ask the agent to create or show images and they will appear here.</p>';
+    return;
+  }
+
+  grid.innerHTML = '';
+  galleryImagesCache.forEach((img, idx) => {
+    const item = document.createElement('div');
+    item.className = 'gallery-image-item';
+    item.title = `${img.fileName}${img.alt && img.alt !== img.fileName ? ` — ${img.alt}` : ''}`;
+    const resolvedSrc = resolveMediaUrl(img.src);
+    item.innerHTML = `
+      <span class="gallery-image-index">${idx + 1}</span>
+      <img src="${escapeHtml(resolvedSrc)}" alt="${escapeHtml(img.alt)}">
+      <button class="gallery-image-zoom" title="Zoom image">🔍</button>
+      <div class="gallery-image-overlay">
+        <span class="gallery-image-name">${escapeHtml(img.fileName)}</span>
+      </div>
+    `;
+
+    const imgEl = item.querySelector('img');
+    imgEl.onerror = () => {
+      item.classList.add('gallery-item-error');
+      item.innerHTML = `
+        <span class="gallery-image-index">${idx + 1}</span>
+        <div class="gallery-image-placeholder">
+          <span>🖼️</span>
+          <span class="gallery-placeholder-name">${escapeHtml(img.fileName)}</span>
+          <span class="gallery-placeholder-err">Failed to load</span>
+        </div>
+      `;
+    };
+
+    const zoomBtn = item.querySelector('.gallery-image-zoom');
+    if (zoomBtn) {
+      zoomBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        openImageLightbox(resolvedSrc, img.fileName);
+      });
+    }
+    item.addEventListener('click', () => {
+      openImageLightbox(resolvedSrc, img.fileName);
+    });
+    grid.appendChild(item);
+  });
+}
+
+function openImageGallery() {
+  const modal = document.getElementById('imageGalleryModal');
+  if (!modal) return;
+  galleryOpen = true;
+  modal.classList.remove('hidden');
+  refreshGalleryGrid();
+}
+
+function closeImageGallery() {
+  const modal = document.getElementById('imageGalleryModal');
+  if (modal) modal.classList.add('hidden');
+  galleryOpen = false;
+}
+
+function setupImageGallery() {
+  const openBtn = document.getElementById('openImageGalleryBtn');
+  if (openBtn) openBtn.addEventListener('click', openImageGallery);
+  const closeBtn = document.getElementById('closeImageGalleryBtn');
+  if (closeBtn) closeBtn.addEventListener('click', closeImageGallery);
+  const closeFooterBtn = document.getElementById('closeImageGalleryFooterBtn');
+  if (closeFooterBtn) closeFooterBtn.addEventListener('click', closeImageGallery);
+  const refreshBtn = document.getElementById('imageGalleryRefreshBtn');
+  if (refreshBtn) refreshBtn.addEventListener('click', refreshGalleryGrid);
+
+  // Close gallery via Escape
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && galleryOpen) closeImageGallery();
+  });
+
+  // Live-update the badge as the agent streams new images
+  const observer = new MutationObserver(() => {
+    updateGalleryBadge();
+    if (galleryOpen) refreshGalleryGrid();
+  });
+  const container = document.getElementById('chatMessages');
+  if (container) {
+    observer.observe(container, { childList: true, subtree: true });
+  }
+
+  updateGalleryBadge();
+}
+
+// ==========================================================================
+// CONVERSATION IMAGE GALLERY END
+// ==========================================================================
+
+function handleChatImageError(img, alt) {
+  const card = img.closest('.chat-image-card');
+  if (card) {
+    img.style.display = 'none';
+    const fallback = document.createElement('div');
+    fallback.className = 'image-fallback-badge';
+    fallback.innerHTML = `
+      <div class="fallback-icon">⚠️</div>
+      <div class="fallback-text">
+        <span class="fallback-title">Image could not be loaded</span>
+        <span class="fallback-path font-mono">${escapeHtml(img.getAttribute('data-original-src') || img.src)}</span>
+      </div>
+    `;
+    card.querySelector('.chat-image-preview-wrapper')?.appendChild(fallback);
+  }
+}
+
+function exportTableToCsv(btn) {
+  const card = btn.closest('.table-card');
+  if (!card) return;
+  const table = card.querySelector('table');
+  if (!table) return;
+
+  const rows = Array.from(table.querySelectorAll('tr'));
+  const csvContent = rows
+    .map(r => {
+      const cells = Array.from(r.querySelectorAll('th, td'));
+      return cells
+        .map(c => {
+          let text = c.innerText.replace(/"/g, '""').trim();
+          return `"${text}"`;
+        })
+        .join(',');
+    })
+    .join('\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'table_export_' + Date.now() + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function copyTableMarkdown(btn) {
+  const card = btn.closest('.table-card');
+  if (!card) return;
+  const table = card.querySelector('table');
+  const raw = table ? decodeURIComponent(table.getAttribute('data-raw') || '') : '';
+  if (raw) {
+    navigator.clipboard.writeText(raw).then(() => {
+      const orig = btn.innerHTML;
+      btn.innerHTML = '<span>✅ Copied!</span>';
+      setTimeout(() => {
+        btn.innerHTML = orig;
+      }, 1500);
+    });
+  }
+}
+
+function exportChartSvg(btn) {
+  const card = btn.closest('.chart-card');
+  if (!card) return;
+  const svg = card.querySelector('svg');
+  if (!svg) return;
+  const svgData = new XMLSerializer().serializeToString(svg);
+  const blob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'chart_export_' + Date.now() + '.svg';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function copyChartData(btn) {
+  const card = btn.closest('.chart-card');
+  if (!card) return;
+  const raw = decodeURIComponent(card.getAttribute('data-raw') || '');
+  if (raw) {
+    navigator.clipboard.writeText(raw).then(() => {
+      const orig = btn.innerHTML;
+      btn.innerHTML = '<span>✅ Copied!</span>';
+      setTimeout(() => {
+        btn.innerHTML = orig;
+      }, 1500);
+    });
+  }
+}
+

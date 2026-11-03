@@ -24,7 +24,7 @@ const DEFAULT_MCP_SERVERS = [
     enabled: true,
     description: 'Native Windows execution, background jobs, process manager, and build toolchains.',
     status: 'connected',
-    toolsCount: 4
+    toolsCount: 4,
   },
   {
     id: 'edge-browser-automation',
@@ -36,7 +36,7 @@ const DEFAULT_MCP_SERVERS = [
     enabled: true,
     description: '12 dedicated browser tools: DOM inspection, click, type, screenshot, network, and live view.',
     status: 'connected',
-    toolsCount: 12
+    toolsCount: 12,
   },
   {
     id: 'github-mcp',
@@ -48,7 +48,7 @@ const DEFAULT_MCP_SERVERS = [
     enabled: false,
     description: 'Model Context Protocol server for GitHub issues, pull requests, branches, and code search.',
     status: 'disabled',
-    toolsCount: 0
+    toolsCount: 0,
   },
   {
     id: 'sqlite-mcp',
@@ -60,7 +60,7 @@ const DEFAULT_MCP_SERVERS = [
     enabled: false,
     description: 'Query, analyze, and introspect local SQLite relational databases.',
     status: 'disabled',
-    toolsCount: 0
+    toolsCount: 0,
   },
   {
     id: 'fetch-mcp',
@@ -72,8 +72,8 @@ const DEFAULT_MCP_SERVERS = [
     enabled: false,
     description: 'HTML extraction, documentation scraping, and HTTP fetching for agent context.',
     status: 'disabled',
-    toolsCount: 0
-  }
+    toolsCount: 0,
+  },
 ];
 
 export class McpManager {
@@ -137,12 +137,12 @@ export class McpManager {
       name: serverConfig.name || 'Custom MCP Server',
       type: serverConfig.type || 'stdio',
       command: serverConfig.command || '',
-      args: Array.isArray(serverConfig.args) ? serverConfig.args : (serverConfig.args ? [serverConfig.args] : []),
+      args: Array.isArray(serverConfig.args) ? serverConfig.args : serverConfig.args ? [serverConfig.args] : [],
       env: serverConfig.env || {},
       enabled: serverConfig.enabled !== false,
       description: serverConfig.description || 'Custom MCP server configuration.',
       status: serverConfig.enabled === false ? 'disabled' : 'idle',
-      toolsCount: 0
+      toolsCount: 0,
     };
 
     servers.push(newServer);
@@ -160,7 +160,7 @@ export class McpManager {
     servers[idx] = {
       ...servers[idx],
       ...updates,
-      id: servers[idx].id // Protect ID
+      id: servers[idx].id, // Protect ID
     };
 
     if (updates.enabled !== undefined) {
@@ -220,7 +220,7 @@ export class McpManager {
       command: cfg.command,
       args: cfg.args || [],
       env: cfg.env || {},
-      cwd: process.cwd()
+      cwd: process.cwd(),
     });
 
     try {

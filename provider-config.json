@@ -1,0 +1,4 @@
+{
+  "defaultProvider": "cloudflare",
+  "cloudflareModel": "flux-1-schnell"
+}
