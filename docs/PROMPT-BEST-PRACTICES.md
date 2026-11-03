@@ -84,7 +84,51 @@ Best-practice prompt assembled from the anatomy above:
 Rules learned: give one concrete breed/pose, specific garment, a lighting
 setting, a lens look, and negatives. Avoid vague "a dog in a jacket".
 
-## 8. Tool integration
+## 8. Media.io prompt-library grammar (reverse-engineered)
+
+Analyzed `media.io/ai-prompts/` (791 prompts). Two template families:
+
+### 8a. Image-to-image "reference-edit" — identity-lock template
+For editing an uploaded photo while **preserving the person** (e.g. "put me in
+Paris"). The skeleton is rigid; only scene/outfit/light/mood vary:
+
+```
+Based on the uploaded reference image, carefully preserve the person's facial
+features, face shape, and identity details, then edit the uploaded photo into
+{SCENE}, wearing {OUTFIT}. Keep the same person, pose, hairstyle, skin tone,
+body proportions, and outfit logic while refining the background, lighting, and
+mood. Use natural shadows, professional editorial detail, full subject
+visibility, and photorealistic texture --ar 3:4
+```
+
+- **Identity anchors:** face shape, pose, hairstyle, skin tone, body
+  proportions, outfit logic — all declared "same".
+- **Only background / lighting / mood are allowed to change** — this is the
+  core anti-drift technique.
+- Ends with `--ar {ratio}` parameter.
+
+### 8b. Text-to-image scene template — full camera hardware
+```
+Photorealistic {SUBJECT} at {TIME}, {SUBJECT DETAILS}, {WEATHER/ATMOSPHERE},
+shot from {VIEWPOINT}, {CAMERA BODY}, {LENS mm} lens, f/{APERTURE},
+{STYLE/COLOR GRADE}, {QUALITY} --ar 4:5
+```
+Key lexicon Media.io uses:
+- **Camera bodies** for credibility: `Sony A7R IV`, `Canon EOS R5`,
+  `Nikon Z8`, `Fujifilm GFX 100`, `Sony A1`, `Nikon D850`.
+- **lenses+f-stops:** `50mm f/1.8`, `85mm f/2.0`, `135mm` (compressed),
+  `70-200mm at 140mm f/4`, `35mm f/1.4`, `80mm f/4`, `100mm macro`.
+- **Atmosphere:** fog, haze, snow, rain reflections, neon, golden hour, blue
+  hour, sunrise, smog.
+- **Color grades:** cinematic teal-and-magenta, moody, pastel gradient, HDR.
+
+### 8c. The transferable skill
+> **One prompt = one rigid skeleton + a few clearly-separated variable slots.**
+> Lock the invariant (identity or subject), then vary only the scene/light/
+> mood. Name concrete hardware, atmospheric conditions, and a color grade.
+> Append the aspect-ratio parameter.
+
+## 9. Tool integration
 
 - `scripts/bing-brief.mjs` composes prompts using these categories via its
   style catalog (`photo`, `wildlife`, `product`, `cinematic`, …). Override any

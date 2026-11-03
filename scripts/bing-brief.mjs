@@ -211,6 +211,37 @@ export function buildBrief(subject, opts = {}) {
   };
 }
 
+/**
+ * buildEditPrompt — image-to-image "reference-edit" template (Media.io-style).
+ *
+ * Locks identity and lets only scene/outfit/lighting/mood vary, which keeps
+ * edits natural instead of drifting. Built for Gemini/ChatGPT/Media.io-style
+ * image-to-image tools (an uploaded reference photo is expected).
+ */
+export function buildEditPrompt(opts = {}) {
+  const scene = (opts.scene || "").trim();
+  const outfit = (opts.outfit || "").trim();
+  if (!scene && !outfit) {
+    throw new Error("buildEditPrompt requires --scene and/or --outfit");
+  }
+  const { ratio } = resolveRatio(opts.ratio || "3:4");
+
+  const identityLock =
+    "Based on the uploaded reference image, carefully preserve the person's facial features, face shape, and identity details";
+  const edit = `then edit the uploaded photo into ${scene}${outfit ? `, wearing ${outfit}` : ""}`;
+  const keep =
+    "Keep the same person, pose, hairstyle, skin tone, body proportions, and outfit logic while refining the background, lighting, and mood";
+  const quality =
+    "Use natural shadows, professional editorial detail, full subject visibility, and photorealistic texture";
+  const extras = [opts.lighting, opts.mood].filter(Boolean).join(", ");
+
+  const prompt = [identityLock, edit, keep, quality, extras, `--ar ${ratio}`]
+    .filter(Boolean)
+    .join(". ");
+
+  return { prompt, ratio, mode: "image-to-image" };
+}
+
 function printText(brief) {
   const line = "─".repeat(58);
   console.log(line);

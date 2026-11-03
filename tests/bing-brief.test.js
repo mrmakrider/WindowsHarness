@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'bing-brief.mjs');
-const buildBrief = (await import(`file://${SCRIPT}`)).buildBrief;
+const { buildBrief, buildEditPrompt } = await import(`file://${SCRIPT}`);
 
 test('buildBrief produces a prompt that includes the subject and quality boosters', () => {
   const b = buildBrief('a matte black vase with a tulip');
@@ -68,6 +68,27 @@ test('buildBrief accepts per-component overrides (lighting/lens/comp/mood/art)',
   assert.ok(b.prompt.includes('85mm prime lens, f/1.8'));
   assert.ok(b.prompt.includes('rule of thirds'));
   assert.ok(b.prompt.includes('fine fur and fabric texture'));
+});
+
+test('buildEditPrompt builds a Media.io-style identity-locked edit prompt', () => {
+  const e = buildEditPrompt({
+    scene: 'a Paris travel portrait at the Arc de Triomphe',
+    outfit: 'a beige trench coat, light jeans, and white sneakers',
+    ratio: '3:2',
+  });
+  assert.equal(e.mode, 'image-to-image');
+  assert.ok(e.prompt.includes('carefully preserve the person'));
+  assert.ok(e.prompt.includes('Arc de Triomphe'));
+  assert.ok(e.prompt.includes('a beige trench coat'));
+  assert.ok(e.prompt.includes('photorealistic texture'));
+  assert.ok(e.prompt.endsWith('--ar 3:2'));
+});
+
+test('buildEditPrompt requires scene or outfit and accepts lighting/mood', () => {
+  assert.throws(() => buildEditPrompt({}), /scene/);
+  const e = buildEditPrompt({ scene: 'a rooftop portrait', lighting: 'golden hour', mood: 'editorial' });
+  assert.ok(e.prompt.includes('golden hour'));
+  assert.ok(e.prompt.includes('editorial'));
 });
 
 test('buildBrief always includes quality boosters and negatives', () => {
