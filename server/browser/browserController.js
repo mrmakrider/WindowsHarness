@@ -124,16 +124,26 @@ export class BrowserController extends EventEmitter {
 
     const pages = await browser.pages();
     this.page = pages.length > 0 ? pages[0] : await browser.newPage();
-    await this.page.setViewport({ width: this.viewportWidth || 1280, height: this.viewportHeight || 800 });
-    await this.page.setBypassCSP(true).catch(() => {});
+    await this._configurePage(this.page);
+    return this.page;
+  }
 
-    // Set realistic Microsoft Edge on Windows User-Agent
-    await this.page.setUserAgent(
+  /**
+   * Apply consistent configuration + listeners to a browser page.
+   * Used both for the initial tab and for any newly opened tabs.
+   * @param {import('puppeteer-core').Page} page
+   */
+  async _configurePage(page) {
+    await page.setViewport({ width: this.viewportWidth || 1280, height: this.viewportHeight || 800 });
+    await page.setBypassCSP(true).catch(() => {});
+
+    // Realistic Microsoft Edge on Windows User-Agent
+    await page.setUserAgent(
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0',
     );
 
-    // Set realistic browser headers and bypass webdriver detection flags
-    await this.page
+    // Realistic headers + bypass webdriver detection
+    await page
       .setExtraHTTPHeaders({
         'Accept-Language': 'en-US,en;q=0.9',
         'sec-ch-ua': '"Microsoft Edge";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
@@ -142,16 +152,15 @@ export class BrowserController extends EventEmitter {
       })
       .catch(() => {});
 
-    await this.page
+    await page
       .evaluateOnNewDocument(() => {
-        // Overwrite the 'webdriver' property to prevent bot-detection flags
         Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
         window.chrome = { runtime: {} };
       })
       .catch(() => {});
 
     // Attach listeners
-    this.page.on('console', msg => {
+    page.on('console', msg => {
       const entry = {
         level: msg.type().toUpperCase(),
         message: msg.text(),
@@ -165,7 +174,7 @@ export class BrowserController extends EventEmitter {
       this.emit('console_log', entry);
     });
 
-    this.page.on('pageerror', err => {
+    page.on('pageerror', err => {
       const entry = {
         level: 'ERROR',
         message: err.message,
@@ -177,7 +186,7 @@ export class BrowserController extends EventEmitter {
     });
 
     // Auto-handle JavaScript dialogs (alert, confirm, prompt) so page never hangs
-    this.page.on('dialog', async dialog => {
+    page.on('dialog', async dialog => {
       const entry = {
         level: 'INFO',
         message: `[Auto-handled ${dialog.type()}] ${dialog.message()}`,
@@ -188,7 +197,7 @@ export class BrowserController extends EventEmitter {
       await dialog.accept().catch(() => dialog.dismiss().catch(() => {}));
     });
 
-    return this.page;
+    return page;
   }
 
   async ensureCDP() {
@@ -489,6 +498,89 @@ export class BrowserController extends EventEmitter {
     lines.push(state.textSummary || '(Empty page content)');
 
     return lines.join('\n');
+  }
+
+  // --- Tab Management (multi-tab support) ---
+
+  _activePageIndex(pages) {
+    return pages.findIndex(p => p === this.page);
+  }
+
+  async listTabs() {
+    const browser = await this.ensureBrowser();
+    const pages = await browser.pages();
+    const activeIndex = this._activePageIndex(pages);
+    const tabs = await Promise.all(
+      pages.map(async (p, i) => ({
+        index: i,
+        url: p.url(),
+        title: await p.title().catch(() => ''),
+        active: i === activeIndex,
+        closed: p.isClosed(),
+      })),
+    );
+    return { tabs, activeIndex };
+  }
+
+  /**
+   * Open a new tab (preserving all existing tabs). The new tab becomes the
+   * active page so subsequent browser_* tools operate against it. If a URL is
+   * given it is navigated to; otherwise an about:blank tab is opened.
+   */
+  async openNewTab(rawUrl) {
+    const browser = await this.ensureBrowser();
+    const page = await browser.newPage();
+    await this._configurePage(page);
+    this.page = page;
+    this.cdp = null; // CDP session is per-page; recreate lazily
+
+    let result;
+    if (rawUrl) {
+      result = await this.navigate(rawUrl);
+      result.openedAsTab = true;
+      return result;
+    }
+
+    const state = await this.captureState(page);
+    return { success: true, openedAsTab: true, url: state.url, title: state.title, summary: this.formatBrowserState(state) };
+  }
+
+  async switchToTab(index) {
+    const browser = await this.ensureBrowser();
+    const pages = await browser.pages();
+    if (!Number.isInteger(index) || index < 0 || index >= pages.length) {
+      throw new Error(`No tab at index ${index} (have ${pages.length}).`);
+    }
+    // Stop any live screencast on the outgoing page session before switching.
+    if (this.cdp) {
+      await this.cdp.send('Page.stopScreencast').catch(() => {});
+    }
+    this.page = pages[index];
+    this.cdp = null;
+    const state = await this.captureState(this.page);
+    return { success: true, index, url: state.url, title: state.title, summary: this.formatBrowserState(state) };
+  }
+
+  async closeTab(index) {
+    const browser = await this.ensureBrowser();
+    const pages = await browser.pages();
+    if (!Number.isInteger(index) || index < 0 || index >= pages.length) {
+      throw new Error(`No tab at index ${index} (have ${pages.length}).`);
+    }
+    const target = pages[index];
+    const wasActive = target === this.page;
+    await target.close().catch(() => {});
+    const remaining = await browser.pages();
+    if (wasActive) {
+      if (remaining.length) {
+        this.page = remaining[Math.min(index, remaining.length - 1)];
+      } else {
+        this.page = await browser.newPage();
+        await this._configurePage(this.page);
+      }
+      this.cdp = null;
+    }
+    return this.listTabs();
   }
 
   // --- 15 Browser Tool Implementations ---

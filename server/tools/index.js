@@ -660,6 +660,51 @@ export class ToolRegistry {
         },
       },
       {
+        name: 'browser_new_tab',
+        description:
+          'Open a new tab in the dedicated browser (preserving all existing tabs). The new tab becomes the active page for subsequent browser_* tools.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            url: {
+              type: 'string',
+              description: 'Optional destination URL to load in the new tab (defaults to about:blank)',
+            },
+          },
+        },
+      },
+      {
+        name: 'browser_list_tabs',
+        description: 'List all open tabs in the dedicated browser with their index, URL, title, and which one is active.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'browser_switch_tab',
+        description: 'Switch the active browser tab by its numeric index (from browser_list_tabs).',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            index: { type: 'integer', description: 'Tab index to make active' },
+          },
+          required: ['index'],
+        },
+      },
+      {
+        name: 'browser_close_tab',
+        description: 'Close a tab by its numeric index. If the active tab is closed, focus moves to a neighboring tab.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            index: { type: 'integer', description: 'Tab index to close' },
+          },
+          required: ['index'],
+        },
+      },
+      {
         name: 'browser_click',
         description:
           'Click an interactive DOM element using either its numeric [id] handle assigned by browser_get_dom or a CSS selector.',
@@ -916,6 +961,10 @@ export class ToolRegistry {
         'ask_user',
         'doctor',
         'browser_navigate',
+        'browser_new_tab',
+        'browser_list_tabs',
+        'browser_switch_tab',
+        'browser_close_tab',
         'browser_get_dom',
         'browser_get_text',
         'browser_screenshot',
@@ -943,6 +992,10 @@ export class ToolRegistry {
         'shell',
         'shell_background',
         'browser_navigate',
+        'browser_new_tab',
+        'browser_list_tabs',
+        'browser_switch_tab',
+        'browser_close_tab',
         'browser_click',
         'browser_type',
         'browser_scroll',
@@ -1011,6 +1064,10 @@ export class ToolRegistry {
         'fetch_web_page',
         'http_request',
         'browser_navigate',
+        'browser_new_tab',
+        'browser_list_tabs',
+        'browser_switch_tab',
+        'browser_close_tab',
         'browser_get_dom',
         'browser_get_text',
         'browser_click',
@@ -1739,6 +1796,22 @@ export class ToolRegistry {
       // --- Dedicated Browser Tool Execution Handlers ---
       case 'browser_navigate': {
         return await browserController.navigate(args.url);
+      }
+
+      case 'browser_new_tab': {
+        return await browserController.openNewTab(args.url);
+      }
+
+      case 'browser_list_tabs': {
+        return await browserController.listTabs();
+      }
+
+      case 'browser_switch_tab': {
+        return await browserController.switchToTab(args.index);
+      }
+
+      case 'browser_close_tab': {
+        return await browserController.closeTab(args.index);
       }
 
       case 'browser_click': {

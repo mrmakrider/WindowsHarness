@@ -1706,6 +1706,39 @@ app.post('/api/browser/navigate', async (req, res) => {
   }
 });
 
+app.post('/api/browser/new-tab', async (req, res) => {
+  try {
+    const result = await browserController.openNewTab(req.body.url);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/browser/tabs', async (req, res) => {
+  try {
+    res.json(await browserController.listTabs());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/browser/switch-tab', async (req, res) => {
+  try {
+    res.json(await browserController.switchToTab(req.body.index));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/browser/close-tab', async (req, res) => {
+  try {
+    res.json(await browserController.closeTab(req.body.index));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/browser/click', async (req, res) => {
   try {
     const result = await browserController.click({ id: req.body.id, selector: req.body.selector });
