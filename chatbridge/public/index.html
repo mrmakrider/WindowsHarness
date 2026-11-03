@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ChatBridge ▸ Interactive</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1d212b; --line: #2a2f3a;
+    --text: #e6e9ef; --muted: #8b93a5; --accent: #4f8cff; --accent2: #2f6fe0;
+    --ok: #3fb27f; --warn: #e0a13b; --danger: #e06060; --mono: "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; padding: 12px 18px;
+    background: var(--panel); border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; z-index: 5;
+  }
+  .logo { font-weight: 700; font-size: 16px; letter-spacing: .3px; }
+  .logo span { color: var(--accent); }
+  .spacer { flex: 1; }
+  .tag { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+  .btn {
+    border: 1px solid var(--line); background: var(--panel2); color: var(--text);
+    padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 13px;
+    transition: background .15s, border-color .15s;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.primary:hover { background: var(--accent2); }
+
+  /* view toggle */
+  .seg { display: flex; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
+  .seg button {
+    border: 0; background: transparent; color: var(--muted); padding: 7px 18px;
+    border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+  }
+  .seg button.active { background: var(--accent); color: #fff; }
+
+  main { display: flex; height: calc(100vh - 62px); }
+  .sidebar {
+    width: 240px; background: var(--panel); border-right: 1px solid var(--line);
+    padding: 14px; overflow-y: auto; flex-shrink: 0;
+  }
+  .sidebar h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 14px 0 8px; }
+  .conv-item {
+    padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px;
+    font-size: 13px; display: flex; justify-content: space-between; gap: 8px;
+  }
+  .conv-item:hover { background: var(--panel2); }
+  .conv-item.active { background: var(--accent); color: #fff; }
+  .conv-item .mini { font-family: var(--mono); font-size: 11px; opacity: .75; }
+
+  .content { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+  /* INTERNAL VIEW */
+  #internal { padding: 20px 26px; overflow-y: auto; display: none; }
+  #internal.visible { display: block; }
+  .kpi-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 16px; min-width: 150px;
+  }
+  .kpi .v { font-size: 22px; font-weight: 700; font-family: var(--mono); }
+  .kpi .k { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .block { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .block h4 { margin: 0 0 8px; font-size: 12px; color: var(--accent); text-transform: uppercase; letter-spacing: .6px; }
+  .mono { font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; }
+  .small { color: var(--muted); font-size: 12px; }
+  .turn-line { display: flex; gap: 8px; padding: 4px 0; font-size: 12.5px; border-bottom: 1px dashed var(--line); }
+  .pill {
+    font-size: 11px; padding: 1px 8px; border-radius: 20px; background: var(--panel2);
+    border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+  }
+
+  /* INTERACTIVE VIEW */
+  #interactive { flex: 1; display: none; flex-direction: column; min-height: 0; }
+  #interactive.visible { display: flex; }
+  .chat { flex: 1; overflow-y: auto; padding: 20px 26px; }
+  .msg { max-width: 720px; margin: 0 auto 14px; }
+  .bubble {
+    padding: 12px 16px; border-radius: 12px; background: var(--panel);
+    border: 1px solid var(--line); white-space: pre-wrap; word-break: break-word;
+  }
+  .msg.user .bubble { background: var(--accent); border-color: var(--accent); color: #fff; margin-left: 40px; }
+  .msg .meta { font-size: 11px; color: var(--muted); margin: 4px 2px 0; }
+  .composer { border-top: 1px solid var(--line); padding: 14px 20px; background: var(--panel); }
+  .composer-inner { max-width: 760px; margin: 0 auto; display: flex; gap: 10px; }
+  .composer textarea {
+    flex: 1; resize: none; background: var(--panel2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+    font: inherit; min-height: 52px;
+  }
+  .composer textarea:focus { outline: none; border-color: var(--accent); }
+  .composer-row { max-width: 760px; margin: 10px auto 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  select {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; font: inherit;
+  }
+  label.check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+  .toast {
+    position: fixed; bottom: 24px; right: 24px; background: var(--ok); color: #04120c;
+    padding: 10px 16px; border-radius: 10px; font-size: 13px; font-weight: 600;
+    opacity: 0; transform: translateY(8px); transition: all .25s; pointer-events: none; z-index: 20;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .empty { text-align: center; color: var(--muted); padding: 60px 20px; }
+  .edits { margin-top: 10px; font-size: 12px; color: var(--ok); font-family: var(--mono); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Chat<span>Bridge</span></div>
+  <div class="tag" id="workspaceTag">workspace: —</div>
+  <div class="spacer"></div>
+  <div class="seg" id="viewSeg">
+    <button id="btnInternal" class="active">◈ Internal</button>
+    <button id="btnInteractive">◉ Interactive</button>
+  </div>
+  <button class="btn primary" id="btnActivate">⚡ Activate</button>
+</header>
+
+<main>
+  <aside class="sidebar">
+    <h3>Conversations</h3>
+    <div id="convoList"></div>
+    <button class="btn" id="btnNew" style="width:100%; margin-top:8px;">+ New conversation</button>
+    <h3>Accounts</h3>
+    <div id="profileList" class="small"></div>
+
+    <h3>Ask a model</h3>
+    <select id="qProvider" style="width:100%">
+      <option value="mock">mock</option>
+      <option value="claude">claude</option>
+      <option value="chatgpt">chatgpt</option>
+      <option value="gemini">gemini</option>
+      <option value="qwen">qwen</option>
+      <option value="deepseek">deepseek</option>
+    </select>
+    <input id="qPrompt" placeholder="Prompt…" style="width:100%;box-sizing:border-box;margin-top:6px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 10px;" />
+    <button class="btn primary" id="qAsk" style="width:100%;margin-top:6px;">Ask &amp; return</button>
+    <div id="qResult" style="margin-top:8px;font-size:12px;max-height:160px;overflow:auto;white-space:pre-wrap;font-family:var(--mono);"></div>
+
+    <h3>⛓ Inject bridge on site</h3>
+    <div id="injectList"></div>
+  </aside>
+
+  <div class="content">
+
+    <!-- INTERNAL VIEW -->
+    <section id="internal">
+      <div class="kpi-row">
+        <div class="kpi"><div class="v" id="kMessages">0</div><div class="k">messages</div></div>
+        <div class="kpi"><div class="v" id="kProfiles">—</div><div class="k">accounts used</div></div>
+        <div class="kpi"><div class="v" id="kTokens">0</div><div class="k">ctx used (last turn)</div></div>
+        <div class="kpi"><div class="v" id="kFiles">0</div><div class="k">files grounded</div></div>
+      </div>
+
+      <div class="block">
+        <h4>Active account</h4>
+        <div class="mono" id="internalActive">—</div>
+      </div>
+
+      <div class="block">
+        <h4>Running summary (compressed older turns)</h4>
+        <div class="mono" id="internalSummary">(empty)</div>
+      </div>
+
+      <div class="block">
+        <h4>Canonical transcript — turn attribution</h4>
+        <div id="internalTurns"></div>
+      </div>
+
+      <div class="block">
+        <h4>File edits applied by assistant</h4>
+        <div id="internalEdits" class="small">(none)</div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE VIEW -->
+    <section id="interactive">
+      <div class="chat" id="chatLog"><div class="empty">No messages yet. Type below to chat.</div></div>
+      <div class="composer">
+        <div class="composer-inner">
+          <textarea id="composer" placeholder="Message the active LLM…  (Shift+Enter to send)"></textarea>
+          <button class="btn primary" id="btnSend" style="align-self:flex-end;">Send</button>
+        </div>
+        <div class="composer-row">
+          <select id="profileSelect" title="Account"></select>
+          <button class="btn" id="btnSwitch">Use this account</button>
+          <button class="btn" id="btnCapture">🔐 Capture session</button>
+          <label class="check"><input type="checkbox" id="allowEdits" /> allow file edits (with backup)</label>
+        </div>
+        <div id="captureNote" style="max-width:760px;margin:8px auto 0;font-size:12px;color:var(--muted);display:none;"></div>
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<div class="toast" id="toast">done</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let state = { workspace: "", profiles: [], convos: [] };
+let convo = null; // current conversation object
+let view = "internal";
+
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+const API_BASE = location.pathname.startsWith("/chatbridge") ? "/chatbridge" : "";
+async function api(path, body) {
+  const r = await fetch(API_BASE + path, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || "request failed");
+  return data;
+}
+
+async function loadState() {
+  state = await api("/api/state");
+  $("workspaceTag").textContent = `workspace: ${state.workspace}`;
+  renderProfiles();
+  renderConvoList();
+  if (!convo) {
+    if (state.convos.length) convo = state.convos[0];
+    else convo = (await api("/api/conversations", { title: "Interactive conversation" })).convo;
+  }
+  renderAll();
+}
+
+function renderProfiles() {
+  const el = $("profileList");
+  el.innerHTML = state.profiles.length
+    ? state.profiles.map((p) => `<div>• ${esc(p.id)} ${p.hasSecret ? "🔒" : "⚠"}</div>`).join("")
+    : "(none — add via `chatbridge profile add`)";
+  const sel = $("profileSelect");
+  sel.innerHTML = state.profiles.length
+    ? state.profiles.map((p) => `<option value="${esc(p.id)}">${esc(p.id)}</option>`).join("")
+    : '<option value="">(mock — add an account)</option>';
+}
+
+function renderConvoList() {
+  const el = $("convoList");
+  el.innerHTML = state.convos.map((c) => {
+    const active = convo && convo.id === c.id ? " active" : "";
+    return `<div class="conv-item${active}" data-id="${c.id}"><span>${esc(c.title)}</span><span class="mini">${c.transcript.length}</span></div>`;
+  }).join("");
+  el.querySelectorAll(".conv-item").forEach((el2) => {
+    el2.onclick = async () => {
+      convo = state.convos.find((c) => c.id === el2.dataset.id);
+      renderAll();
+    };
+  });
+}
+
+function setView(v) {
+  view = v;
+  $("btnInternal").classList.toggle("active", v === "internal");
+  $("btnInteractive").classList.toggle("active", v === "interactive");
+  $("internal").classList.toggle("visible", v === "internal");
+  $("interactive").classList.toggle("visible", v === "interactive");
+}
+
+function renderAll() {
+  renderConvoList();
+  renderInternal();
+  renderChat();
+}
+
+function renderInternal() {
+  if (!convo) return;
+  const t = convo.transcript;
+  $("kMessages").textContent = t.length;
+  const profilesUsed = [...new Set(t.map((m) => m.profileId).filter(Boolean))];
+  $("kProfiles").textContent = profilesUsed.length ? profilesUsed.length : "—";
+  const draft = convo.meta && convo.meta.lastDraft;
+  $("kTokens").textContent = draft ? draft.usedTokens : "0";
+  $("kFiles").textContent = draft ? draft.files : "0";
+  $("internalActive").textContent = convo.activeProfileId || "(none selected)";
+  $("internalSummary").textContent = convo.summary || "(empty)";
+
+  $("internalTurns").innerHTML = t.map((m) =>
+    `<div class="turn-line"><span class="pill">${esc(m.profileId || "?")}</span><span class="small">${esc(m.role)} · ${esc((m.ts || "").slice(0, 19).replace("T", " "))}</span><span class="mono">${esc(m.content.slice(0, 90))}${m.content.length > 90 ? "…" : ""}</span></div>`
+  ).join("") || '<div class="small">(empty)</div>';
+
+  const edits = (convo.meta && convo.meta.edits) || [];
+  $("internalEdits").innerHTML = edits.length
+    ? edits.flat().map((e) => `<div>✎ ${esc(e.action)} → ${esc(e.relPath)}</div>`).join("")
+    : "(none)";
+}
+
+function renderChat() {
+  const log = $("chatLog");
+  if (!convo || !convo.transcript.length) {
+    log.innerHTML = '<div class="empty">No messages yet. Type below to chat.</div>';
+    return;
+  }
+  log.innerHTML = convo.transcript.map((m) => {
+    const role = m.role === "user" ? "user" : "assistant";
+    const meta = `<div class="meta">${esc(m.profileId || "")} · ${esc((m.ts || "").slice(0, 19).replace("T", " "))}</div>`;
+    return `<div class="msg ${role}"><div class="bubble">${esc(m.content)}</div>${meta}</div>`;
+  }).join("");
+  log.scrollTop = log.scrollHeight;
+}
+
+async function ask() {
+  const q = $("composer").value.trim();
+  if (!q || !convo) return;
+  const profileId = $("profileSelect").value || undefined;
+  const allowEdits = $("allowEdits").checked;
+  $("btnSend").disabled = true;
+  $("btnSend").textContent = "…";
+  try {
+    const res = await api("/api/ask", { convId: convo.id, query: q, profileId, allowEdits });
+    convo = res.convo;
+    const idx = state.convos.findIndex((c) => c.id === convo.id);
+    if (idx >= 0) state.convos[idx] = convo;
+    $("composer").value = "";
+    renderAll();
+    if (res.appliedEdits.length) toast(`✎ edited ${res.appliedEdits.length} file(s)`);
+  } catch (e) {
+    toast("Error: " + e.message);
+  } finally {
+    $("btnSend").disabled = false;
+    $("btnSend").textContent = "Send";
+  }
+}
+
+$("btnInternal").onclick = () => setView("internal");
+$("btnInteractive").onclick = () => setView("interactive");
+$("btnSend").onclick = ask;
+$("composer").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); }
+});
+$("btnNew").onclick = async () => {
+  convo = (await api("/api/conversations", { title: "Interactive conversation" })).convo;
+  state.convos.unshift(convo);
+  setView("interactive");
+  renderAll();
+  $("composer").focus();
+};
+$("btnActivate").onclick = () => {
+  if (!convo) return;
+  setView("interactive");
+  $("composer").focus();
+  toast("Interactive conversation active");
+};
+$("btnSwitch").onclick = async () => {
+  const profileId = $("profileSelect").value;
+  if (!profileId || !convo) return toast("No account selected");
+  const res = await api("/api/switch", { convId: convo.id, profileId });
+  convo = res.convo;
+  renderAll();
+  toast(`Switched conversation to ${profileId}`);
+};
+
+$("btnCapture").onclick = async () => {
+  const profileId = $("profileSelect").value;
+  if (!profileId) return toast("Select an account first");
+  const note = $("captureNote");
+  note.style.display = "block";
+  note.textContent =
+    "Opening a browser for " + profileId + " — sign in (Google fine). " +
+    "This will wait until you reach the chat screen, then capture + encrypt the session.";
+  $("btnCapture").disabled = true;
+  try {
+    const res = await api("/api/capture", { profileId });
+    note.textContent =
+      "✓ Captured " + res.count + " session cookie(s) for " + profileId + " — " +
+      "encrypted in the vault. Future turns auto-authenticate.";
+    toast("Session captured");
+  } catch (e) {
+    note.textContent = "✗ " + e.message;
+    toast("Capture failed: " + e.message);
+  } finally {
+    $("btnCapture").disabled = false;
+  }
+};
+
+setView("internal");
+
+// --- Ask a model (ask & return) ---
+$("qAsk").onclick = async () => {
+  const provider = $("qProvider").value;
+  const prompt = $("qPrompt").value.trim();
+  if (!prompt) return;
+  $("qResult").textContent = "…";
+  try {
+    const r = await api("/api/query", { provider, prompt });
+    $("qResult").textContent = r.content;
+  } catch (e) {
+    $("qResult").textContent = "Error: " + e.message;
+  }
+};
+
+// --- ⛓ Inject bridge on AI sites ---
+const sites = {
+  claude: "https://claude.ai",
+  chatgpt: "https://chatgpt.com",
+  gemini: "https://gemini.google.com/app",
+  qwen: "https://chat.qwen.ai",
+  deepseek: "https://chat.deepseek.com",
+};
+const injectList = $("injectList");
+injectList.innerHTML = Object.keys(sites)
+  .map((k) => `<button class="btn" data-site="${k}" style="width:100%;margin-top:4px;">${k} · inject</button>`)
+  .join("");
+injectList.querySelectorAll("button").forEach((b) => {
+  b.onclick = () => {
+    const url = `javascript:(()=>{const s=document.createElement('script');s.src='${location.origin}/chatbridge/bridge.js';document.body.appendChild(s)})()`;
+    navigator.clipboard.writeText(url).then(
+      () => toast(`Bookmarklet copied — paste on ${b.dataset.site}`),
+      () => toast("Could not copy (use manual bookmarklet)")
+    );
+  };
+});
+
+loadState().catch((e) => toast("Load error: " + e.message));
+</script>
+</body>
+</html>

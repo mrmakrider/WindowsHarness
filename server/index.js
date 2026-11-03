@@ -37,6 +37,7 @@ import {
   getCookie,
   AUTH_COOKIE,
 } from './lib/auth.js';
+import { chatbridgeRouter } from '../chatbridge/src/harness-router.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -133,6 +134,12 @@ const toolRegistry = new ToolRegistry(activeWorkspace);
 skillsManager.setWorkspace(activeWorkspace);
 const agentEngine = new AgentEngine(toolRegistry, configManager);
 let terminalSession = new TerminalSession(activeWorkspace);
+
+// --- ChatBridge (hosted-LLM continuity layer) — mounted for the internal browser ---
+app.use('/chatbridge', chatbridgeRouter({
+  dataDir: USER_DATA_DIR,
+  workspace: activeWorkspace,
+}));
 
 // Activity observability: record agent tool runs as they happen.
 agentEngine.on('tool_started', e => {

@@ -1,0 +1,7 @@
+node_modules/
+.harness-data/
+.harness/
+*.log
+.env
+*.local
+backups/

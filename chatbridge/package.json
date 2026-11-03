@@ -1,0 +1,22 @@
+{
+  "name": "chatbridge",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ChatBridge - unified continuity layer for chatting with hosted LLMs across multiple accounts without losing conversation context",
+  "main": "src/index.js",
+  "bin": {
+    "chatbridge": "src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test \"test/*.test.js\"",
+    "demo": "node src/demo.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "optionalDependencies": {
+    "puppeteer-core": "^25.15.0"
+  },
+  "license": "MIT"
+}
