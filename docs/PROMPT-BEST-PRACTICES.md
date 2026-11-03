@@ -128,7 +128,11 @@ Key lexicon Media.io uses:
 > mood. Name concrete hardware, atmospheric conditions, and a color grade.
 > Append the aspect-ratio parameter.
 
-## 9. Tool integration
+## 9. Diversity atlas
+See `docs/PROMPT-TECHNIQUE-DIVERSITY.md` for cross-category lighting, framing,
+color-grade, and micro-detail lexicons (food, rooftop, luxury, scene, travel).
+
+## 10. Tool integration
 
 - `scripts/bing-brief.mjs` composes prompts using these categories via its
   style catalog (`photo`, `wildlife`, `product`, `cinematic`, …). Override any
