@@ -374,3 +374,56 @@
 }
 .btn-key-pill:hover { border-color: var(--border-strong); color: var(--text-1); }
 
+/* ── Multi-conversation tabs ─────────────────────────────────────── */
+.conversation-tabs {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-elevated, transparent);
+}
+.conv-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 230px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-hover);
+  color: var(--text-1);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s, box-shadow 0.14s, background 0.14s;
+}
+.conv-tab:hover { border-color: var(--accent); }
+.conv-tab.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+  background: var(--accent-soft, transparent);
+}
+.conv-tab-label { overflow: hidden; text-overflow: ellipsis; }
+.conv-tab-dot {
+  width: 7px; height: 7px; flex: 0 0 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: conv-tab-pulse 1.2s ease-in-out infinite;
+}
+.conv-tab-close {
+  margin-left: 4px;
+  opacity: 0.55;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1;
+}
+.conv-tab-close:hover { opacity: 1; color: var(--err); }
+.conv-tab-add { min-width: 28px; justify-content: center; }
+@keyframes conv-tab-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+

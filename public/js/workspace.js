@@ -536,6 +536,9 @@ async function createNewChat() {
   await fetch('/api/history', { method: 'DELETE' });
   updateHistoryCountBadge();
 
+  // Register the fresh conversation as a tab.
+  if (typeof ensureTab === 'function') ensureTab(currentSessionId);
+
   // Switch to Chat tab if on another tab
   const chatTab = document.querySelector('.nav-tab[data-tab="chat"]');
   if (chatTab && !chatTab.classList.contains('active')) chatTab.click();
@@ -815,6 +818,10 @@ async function resumeArchivedSession(sess) {
   saveHistory();
   closeSessionsModal();
   updateHistoryCountBadge();
+
+  // Register/activate this session as a tab.
+  if (typeof ensureTab === 'function') ensureTab(sess.id, sess.title);
+  if (window.convTabs) window.convTabs.setTabMessages(sess.id, sess.messages || []);
 
   // Switch to the Agent Chat tab to continue conversation
   const chatTab = document.querySelector('.nav-tab[data-tab="chat"]');

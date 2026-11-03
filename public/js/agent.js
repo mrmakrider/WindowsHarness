@@ -701,6 +701,7 @@ function handleServerEvent(type, payload) {
           cached.messages.push({ role: 'assistant', content: payload.delta || '' });
         }
       }
+      if (window.convTabs) window.convTabs.updateBackgroundText(eventSessionId, payload.delta);
     } else if (type === 'agent_run_finished') {
       runningSessionIds.delete(eventSessionId);
       const cached = allCachedSessions.find(s => s.id === eventSessionId);
@@ -712,13 +713,16 @@ function handleServerEvent(type, payload) {
           body: JSON.stringify(cached),
         }).catch(() => {});
       }
+      if (window.convTabs) window.convTabs.setBackgroundMessages(eventSessionId, payload.messages);
       showToast(`Background chat finished`, 'info');
       updateHistoryCountBadge();
     } else if (type === 'agent_error') {
       runningSessionIds.delete(eventSessionId);
+      if (window.convTabs) window.convTabs.markBackgroundDone();
       showToast(`Background chat error: ${payload.message}`, 'error');
     } else if (type === 'cancelled') {
       runningSessionIds.delete(eventSessionId);
+      if (window.convTabs) window.convTabs.markBackgroundDone();
     }
     return;
   }

@@ -20,6 +20,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupCommandPalette();
   setupAudioEngine();
   setupHistoryTab();
+  if (typeof setupConversationTabs === 'function') setupConversationTabs();
   setupImageGallery();
   setupImageGen();
 
