@@ -7,6 +7,7 @@ import * as ws from "./workspace-reader.js";
 import { MockProvider } from "./providers/mock.js";
 import { WebProvider, ClaudeWebProvider, ChatGPTWebProvider, GeminiWebProvider } from "./providers/web.js";
 import { parseEdits, applyEdits } from "./edits.js";
+import { randomUUID } from "node:crypto";
 
 export const DATA_DIR = defaultDataDir();
 
@@ -47,15 +48,23 @@ export async function askTurn({
 } = {}) {
   const dir = conversationDir(dataDir);
   const convo = await store.getConversation(dir, convId);
+  convo.meta ??= {};
+  convo.meta.edits ??= [];
 
   // --- resolve profile ---
+  const explicitProfile = Boolean(profileId);
   let activeId = profileId || convo.activeProfileId;
   let profile;
-  if (activeId && activeId !== "mock@builtin" && vault) {
-    try {
-      profile = await vault.get(activeId);
-    } catch {
-      profile = null; // stale/unknown profile id — fall through to resolution
+  if (activeId && activeId !== "mock@builtin") {
+    if (!vault) {
+      if (explicitProfile) throw new Error("Profile vault is unavailable.");
+    } else {
+      try {
+        profile = await vault.get(activeId);
+      } catch {
+        if (explicitProfile) throw new Error(`Unknown profile: ${activeId}`);
+        profile = null; // only auto-fallback when not explicitly requested
+      }
     }
   }
   if (!profile) {
@@ -111,45 +120,46 @@ export async function askTurn({
     `\n[New user message]\n${query}`,
   ].join("");
 
-  // --- call provider ---
+  // --- call provider (dispose guaranteed via finally) ---
   const provider = resolveProvider(profile);
-  const resp = await provider.send(prompt);
-  const reply = resp.content;
-
-  // --- append canonical transcript ---
-  await store.appendMessage(dir, convo, {
-    role: "user", content: query, provider: profile.provider, profileId: activeId,
-  });
-  await store.appendMessage(dir, convo, {
-    role: "assistant", content: reply, provider: profile.provider, profileId: activeId,
-  });
-
-  // --- optional: apply file edits ---
+  let reply = "";
   let appliedEdits = [];
-  if (allowEdits) {
-    const edits = parseEdits(reply);
-    if (edits.length) {
-      const backupDir = path.join(dataDir, "backups", convId, String(Date.now()));
-      appliedEdits = await applyEdits(workspace, edits, { backupDir });
-      if (appliedEdits.length) {
-        convo.meta = convo.meta || {};
-        convo.meta.edits = convo.meta.edits || [];
-        convo.meta.edits.push(...appliedEdits);
+  try {
+    const resp = await provider.send(prompt);
+    reply = resp.content;
+
+    // --- append canonical transcript ---
+    await store.appendMessage(dir, convo, {
+      role: "user", content: query, provider: profile.provider, profileId: activeId,
+    });
+    await store.appendMessage(dir, convo, {
+      role: "assistant", content: reply, provider: profile.provider, profileId: activeId,
+    });
+
+    // --- optional: apply file edits ---
+    if (allowEdits) {
+      const edits = parseEdits(reply);
+      if (edits.length) {
+        const safeConv = String(convId).replace(/[^a-zA-Z0-9_-]/g, "_");
+        const backupDir = path.join(dataDir, "backups", safeConv, randomUUID());
+        appliedEdits = await applyEdits(workspace, edits, { backupDir });
+        if (appliedEdits.length) {
+          convo.meta.edits.push(...appliedEdits);
+        }
       }
     }
+
+    convo.summary = ctx.summaryText;
+    convo.meta.lastDraft = {
+      at: new Date().toISOString(),
+      profileId: activeId,
+      usedTokens: ctx.usedTokens,
+      files: fileContext ? fileContext.split("### File:").length - 1 : 0,
+    };
+    await store.updateMeta(dir, convo);
+  } finally {
+    await Promise.resolve(provider.dispose?.()).catch(() => {});
   }
-
-  convo.summary = ctx.summaryText;
-  convo.meta = convo.meta || {};
-  convo.meta.lastDraft = {
-    at: new Date().toISOString(),
-    profileId: activeId,
-    usedTokens: ctx.usedTokens,
-    files: fileContext ? fileContext.split("### File:").length - 1 : 0,
-  };
-  await store.updateMeta(dir, convo);
-
-  await provider.dispose?.();
   return { convo, reply, appliedEdits, ctx };
 }
 
@@ -176,7 +186,10 @@ export async function queryModel({
       : { id: "mock@builtin", provider: "mock", label: "builtin" };
   }
   const prov = resolveProvider(profile, { headless });
-  const resp = await prov.send(prompt);
-  await prov.dispose?.();
-  return { content: resp.content, profileId: profile.id };
+  try {
+    const resp = await prov.send(prompt);
+    return { content: resp.content, profileId: profile.id };
+  } finally {
+    await Promise.resolve(prov.dispose?.()).catch(() => {});
+  }
 }
