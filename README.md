@@ -14,6 +14,7 @@ Windows Harness is a native Microsoft Windows application that brings the full p
 ## 📚 Documentation
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — system design, modules, data flow, conventions.
+- [`docs/IMAGE-GEN.md`](docs/IMAGE-GEN.md) — image generation: Bing Image Creator (free, human-in-the-loop) + programmatic providers.
 - [`docs/CAPABILITY_REVIEW.md`](docs/CAPABILITY_REVIEW.md) — capability inventory, gap analysis, roadmap, and the continuous-improvement process.
 - [`docs/CAPABILITY_REPORT.md`](docs/CAPABILITY_REPORT.md) — auto-generated snapshot (run `npm run assess`).
 - `npm run assess` / `npm run assess:write` — regenerate the capability report.
