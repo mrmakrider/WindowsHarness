@@ -269,6 +269,11 @@ function setupDedicatedBrowser() {
     };
   }
 
+  // Multi-tab support: new-tab button + tab strip
+  const newTabBtn = document.getElementById('browserNewTabBtn');
+  if (newTabBtn) newTabBtn.onclick = () => openNewTab();
+  refreshTabs();
+
   // Focus & Keyboard Capture on Viewport
   const activateKeyboard = () => {
     if (kbdBadge) {
@@ -764,6 +769,7 @@ async function navigateBrowser(targetUrl) {
     const data = await res.json();
     if (data.success) {
       updateBrowserUI(data);
+      refreshTabs();
     }
   } catch (err) {
     console.error('Browser navigation failed:', err);
@@ -778,10 +784,91 @@ async function triggerBrowserAction(endpoint) {
     const data = await res.json();
     if (data.success) {
       updateBrowserUI(data);
+      refreshTabs();
     }
   } catch (err) {
     console.error(`Browser action ${endpoint} error:`, err);
   }
+}
+
+// ── Multi-tab support ─────────────────────────────────────────────────
+async function refreshTabs() {
+  const strip = document.getElementById('browserTabStrip');
+  if (!strip) return;
+  try {
+    const res = await fetch('/api/browser/tabs');
+    const data = await res.json();
+    const tabs = Array.isArray(data.tabs) ? data.tabs : [];
+    if (!tabs.length) {
+      strip.classList.add('hidden');
+      strip.innerHTML = '';
+      return;
+    }
+    strip.classList.remove('hidden');
+    strip.innerHTML = '';
+    tabs.forEach(t => {
+      const tab = document.createElement('button');
+      tab.className = 'browser-tab' + (t.active ? ' active' : '');
+      tab.title = t.url || 'blank';
+      const title = (t.title || t.url || '(blank)').slice(0, 40);
+      tab.innerHTML = `<span class="tab-idx">${t.index + 1}</span><span class="tab-title"></span>`;
+      tab.querySelector('.tab-title').textContent = title;
+      tab.addEventListener('click', () => { if (!t.active) switchTab(t.index); });
+      const closeBtn = document.createElement('span');
+      closeBtn.className = 'tab-close';
+      closeBtn.textContent = '×';
+      closeBtn.title = 'Close tab';
+      closeBtn.addEventListener('click', e => { e.stopPropagation(); closeTab(t.index); });
+      tab.appendChild(closeBtn);
+      strip.appendChild(tab);
+    });
+    const addBtn = document.createElement('button');
+    addBtn.className = 'browser-tab-add';
+    addBtn.textContent = '+';
+    addBtn.title = 'Open new tab';
+    addBtn.addEventListener('click', () => openNewTab());
+    strip.appendChild(addBtn);
+  } catch (err) {
+    strip.classList.add('hidden');
+  }
+}
+
+async function openNewTab(url) {
+  const urlInput = document.getElementById('browserUrlInput');
+  const target = url || (urlInput && urlInput.value.trim()) || undefined;
+  try {
+    await fetch('/api/browser/new-tab', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: target }),
+    });
+  } catch (e) { /* ignore */ }
+  await refreshTabs();
+  await refreshBrowserState();
+}
+
+async function switchTab(index) {
+  try {
+    await fetch('/api/browser/switch-tab', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index }),
+    });
+  } catch (e) { /* ignore */ }
+  await refreshTabs();
+  await refreshBrowserState();
+}
+
+async function closeTab(index) {
+  try {
+    await fetch('/api/browser/close-tab', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ index }),
+    });
+  } catch (e) { /* ignore */ }
+  await refreshTabs();
+  await refreshBrowserState();
 }
 
 async function refreshBrowserState() {

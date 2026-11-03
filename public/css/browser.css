@@ -54,6 +54,65 @@
   border-color: var(--border-strong);
 }
 
+/* ── Browser Tab Strip (multi-tab support) ─────────────────────────── */
+.browser-tab-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.02);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.browser-tab-strip.hidden { display: none; }
+.browser-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 4px 8px 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.browser-tab:hover { background: var(--bg-hover); color: var(--text-1); }
+.browser-tab.active {
+  background: var(--accent, #3b82f6);
+  border-color: var(--accent, #3b82f6);
+  color: #fff;
+}
+.browser-tab .tab-idx { opacity: 0.7; font-family: var(--font-mono, monospace); font-size: 10px; }
+.browser-tab .tab-title { overflow: hidden; text-overflow: ellipsis; }
+.browser-tab .tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1;
+  color: inherit;
+  opacity: 0.65;
+}
+.browser-tab .tab-close:hover { opacity: 1; background: rgba(0, 0, 0, 0.2); }
+.browser-tab-add {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.browser-tab-add:hover { color: var(--text-1); border-color: var(--accent, #3b82f6); }
+
 .browser-url-box {
   flex: 1;
   min-width: 220px;

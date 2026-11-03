@@ -628,6 +628,7 @@
               </div>
               <div class="browser-actions-group">
                 <button class="btn-secondary-sm" id="browserNavigateBtn">Navigate</button>
+                <button class="btn-secondary-sm" id="browserNewTabBtn" title="Open a new tab">➕ Tab</button>
                 <button class="btn-secondary-sm" id="browserScreenshotBtn" title="Capture Screenshot">📸</button>
                 <button class="btn-secondary-sm" id="browserDomBtn" title="Inspect DOM Elements">🔍 DOM</button>
                 <button class="btn-secondary-sm" id="browserAskAgentBtn" title="Ask the agent about the page currently loaded">🤖 Ask agent</button>
@@ -638,6 +639,8 @@
                 </div>
               </div>
             </div>
+
+            <div class="browser-tab-strip hidden" id="browserTabStrip"></div>
 
             <div class="browser-viewport-container">
               <div class="browser-session-view" id="browserSessionView">
