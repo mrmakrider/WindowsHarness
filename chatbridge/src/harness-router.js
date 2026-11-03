@@ -23,10 +23,22 @@ function wrap(fn) {
     } catch (err) {
       console.error("[chatbridge] route error:", err);
       if (!res.headersSent) {
-        res.status(500).json({ error: err.message || "internal server error" });
+        const status = Number.isInteger(err?.status) ? err.status : 500;
+        res.status(status).json({ error: err.message || "internal server error" });
       }
     }
   };
+}
+
+/** Require a string field from a request body (throws 400 on missing/invalid). */
+function requireStr(body, key, maxLen = 200) {
+  const v = body?.[key];
+  if (typeof v !== "string" || !v.trim() || v.length > maxLen) {
+    const err = new Error(`Invalid or missing "${key}"`);
+    err.status = 400;
+    throw err;
+  }
+  return v.trim();
 }
 
 /**
@@ -37,16 +49,29 @@ function wrap(fn) {
 async function getPassphrase(dataDir) {
   if (process.env.CHATBRIDGE_PASSPHRASE) return process.env.CHATBRIDGE_PASSPHRASE;
   const metaPath = metaFile(dataDir);
-  let meta = {};
+  let raw = null;
   try {
-    meta = JSON.parse(await fs.readFile(metaPath, "utf8"));
-  } catch {
-    /* no meta yet */
+    raw = await fs.readFile(metaPath, "utf8");
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err; // real IO failure, not "missing"
+  }
+  let meta = {};
+  if (raw != null) {
+    try {
+      meta = JSON.parse(raw);
+    } catch {
+      throw new Error("chatbridge meta file is corrupted (invalid JSON); refusing to overwrite it.");
+    }
+    if (typeof meta !== "object" || meta === null || Array.isArray(meta)) {
+      throw new Error("chatbridge meta file is malformed; expected a JSON object.");
+    }
   }
   if (!meta.vaultPassphrase) {
     meta.vaultPassphrase = crypto.randomBytes(24).toString("hex");
     await fs.mkdir(path.dirname(metaPath), { recursive: true });
-    await fs.writeFile(metaPath, JSON.stringify(meta, null, 2), "utf8");
+    const tmp = `${metaPath}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(meta, null, 2), { encoding: "utf8", mode: 0o600 });
+    await fs.rename(tmp, metaPath);
   }
   return meta.vaultPassphrase;
 }
@@ -60,9 +85,10 @@ export function chatbridgeRouter({ dataDir, workspace, passphrase } = {}) {
   let passphrasePromise = null;
   const resolvePP = () => {
     if (!passphrasePromise) {
-      passphrasePromise = passphrase
-        ? Promise.resolve(passphrase)
-        : Promise.resolve(getPassphrase(dataDir));
+      passphrasePromise = Promise.resolve(passphrase || getPassphrase(dataDir)).catch((err) => {
+        passphrasePromise = null; // allow a later retry after failure
+        throw err;
+      });
     }
     return passphrasePromise;
   };
@@ -87,8 +113,11 @@ export function chatbridgeRouter({ dataDir, workspace, passphrase } = {}) {
   }));
 
   router.post("/api/conversations", wrap(async (req, res) => {
+    const rawTitle = req.body?.title;
+    const title =
+      typeof rawTitle === "string" && rawTitle.trim() ? rawTitle.slice(0, 120) : "Interactive conversation";
     const convo = store.createConversation({
-      title: req.body?.title || "Interactive conversation",
+      title,
       workspace,
     });
     await store.saveConversation(conversationDir(dataDir), convo);
@@ -96,21 +125,25 @@ export function chatbridgeRouter({ dataDir, workspace, passphrase } = {}) {
   }));
 
   router.post("/api/switch", wrap(async (req, res) => {
+    const convId = requireStr(req.body, "convId");
+    const profileId = requireStr(req.body, "profileId");
     const vault = await vaultFor();
-    const convo = await store.getConversation(conversationDir(dataDir), req.body.convId);
-    await vault.get(req.body.profileId); // validate
-    convo.activeProfileId = req.body.profileId;
+    const convo = await store.getConversation(conversationDir(dataDir), convId);
+    await vault.get(profileId); // validate
+    convo.activeProfileId = profileId;
     await store.updateMeta(conversationDir(dataDir), convo);
     res.json({ convo });
   }));
 
   router.post("/api/ask", wrap(async (req, res) => {
     const vault = await vaultFor();
+    const convId = requireStr(req.body, "convId");
+    const query = requireStr(req.body, "query", 8000);
     const result = await askTurn({
-      convId: req.body.convId,
-      query: req.body.query,
+      convId,
+      query,
       profileId: req.body.profileId || undefined,
-      allowEdits: Boolean(req.body.allowEdits),
+      allowEdits: req.body?.allowEdits === true,
       workspace,
       dataDir,
       vault,
@@ -120,9 +153,11 @@ export function chatbridgeRouter({ dataDir, workspace, passphrase } = {}) {
 
   router.post("/api/query", wrap(async (req, res) => {
     const vault = await vaultFor();
+    const provider = requireStr(req.body, "provider");
+    const prompt = requireStr(req.body, "prompt", 8000);
     const result = await queryModel({
-      provider: req.body.provider,
-      prompt: req.body.prompt,
+      provider,
+      prompt,
       profileId: req.body.profileId || undefined,
       vault,
     });
@@ -136,8 +171,7 @@ export function chatbridgeRouter({ dataDir, workspace, passphrase } = {}) {
    */
   router.post("/api/capture", wrap(async (req, res) => {
     const vault = await vaultFor();
-    const profileId = req.body?.profileId;
-    if (!profileId) return res.status(400).json({ error: "profileId required" });
+    const profileId = requireStr(req.body, "profileId");
     let profile;
     try {
       profile = await vault.get(profileId);
