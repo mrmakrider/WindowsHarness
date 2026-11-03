@@ -129,6 +129,8 @@ const RATIO_ALIASES = {
   "4:3": "3:2",  // no 4:3 in Bing UI → nearest horizontal
   "16:9": "3:2", // no 16:9 in Bing UI → nearest horizontal
   "9:16": "2:3", // vertical ≈ 2:3
+  "4:5": "2:3",  // Midjourney-style vertical portrait ≈ 2:3
+  "5:4": "3:2",  // Midjourney-style horizontal ≈ 3:2
 };
 
 // Resolve a requested ratio to what Bing can actually produce.
@@ -141,7 +143,7 @@ function resolveRatio(requested) {
 }
 
 const QUALITY_BOOST =
-  "ultra-detailed, 8k, sharp focus, professional color grading, no text, no watermark";
+  "ultra-detailed, 8k, sharp focus, professional color grading, natural proportions, no text, no watermark, no extra objects, no warped anatomy";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
@@ -175,13 +177,21 @@ export function buildBrief(subject, opts = {}) {
 
   const { ratio: ratioLabel, note: ratioNote } = resolveRatio(opts.ratio || "3:2");
 
+  // Per-component overrides let callers apply best-practice lexicons
+  // (lighting, lens, composition, mood, art direction) on top of a style.
+  const art = opts.art || style.art;
+  const lighting = opts.lighting || style.lighting;
+  const lens = opts.lens || style.lens;
+  const mood = opts.mood || style.mood;
+  const comp = opts.comp || style.comp;
+
   const prompt = [
     subject.trim(),
-    style.art,
-    style.lighting,
-    style.lens,
-    style.mood,
-    style.comp,
+    art,
+    lighting,
+    lens,
+    mood,
+    comp,
     `aspect ratio ${ratioLabel}`,
     QUALITY_BOOST,
   ].filter(Boolean).join(", ");

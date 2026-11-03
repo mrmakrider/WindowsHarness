@@ -55,6 +55,28 @@ test('buildBrief supports the wildlife style', () => {
   assert.ok(b.prompt.includes('telephoto'));
 });
 
+test('buildBrief accepts per-component overrides (lighting/lens/comp/mood/art)', () => {
+  const b = buildBrief('a dog wearing a jacket', {
+    style: 'photo',
+    lighting: 'golden hour warm low sun, long shadows',
+    lens: '85mm prime lens, f/1.8, shallow depth of field',
+    comp: 'rule of thirds, head-and-shoulders framing',
+    mood: 'natural, warm, cinematic',
+    art: 'hyperrealistic, fine fur and fabric texture',
+  });
+  assert.ok(b.prompt.includes('golden hour warm low sun'));
+  assert.ok(b.prompt.includes('85mm prime lens, f/1.8'));
+  assert.ok(b.prompt.includes('rule of thirds'));
+  assert.ok(b.prompt.includes('fine fur and fabric texture'));
+});
+
+test('buildBrief always includes quality boosters and negatives', () => {
+  const b = buildBrief('anything');
+  ['ultra-detailed', '8k', 'no watermark', 'no text', 'no extra objects', 'natural proportions'].forEach((k) => {
+    assert.ok(b.prompt.includes(k), `missing "${k}"`);
+  });
+});
+
 test('CLI emits parseable JSON with --json', () => {
   const out = execFileSync(process.execPath, [SCRIPT, '--json', '--subject', 'a red rose', '--style', 'editorial'], {
     encoding: 'utf8',
