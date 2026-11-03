@@ -32,6 +32,9 @@ reference line. Then:
    The helper verifies the bytes are a real image (JPEG/PNG/GIF/WebP), saves
    under `generated-images/<name>.<ext>`, and prints the inline reference.
 
+   > 🔧 If Node's native `fetch` is blocked by the CDN (e.g. `th.bing.com`),
+   > the helper automatically falls back to PowerShell's `Invoke-WebRequest`.
+
 > ⚠️ Aspect ratio: Bing's UI only offers **1:1, 3:2, 2:3** (no 4:3 / 16:9).
 > The brief auto-maps unsupported ratios to the nearest supported option and
 > prints a note, so the prompt always matches what Bing actually produces.

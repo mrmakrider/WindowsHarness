@@ -21,6 +21,8 @@
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
+import { execFileSync } from "node:child_process";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -67,6 +69,39 @@ export function sniff(buffer) {
   return null;
 }
 
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+
+/**
+ * Fetch an image URL into a Buffer, with a PowerShell fallback.
+ *
+ * Node's global fetch (undici) is sometimes blocked by CDNs like
+ * th.bing.com (TLS/handshake or anti-bot behaviour). When it fails we fall
+ * back to PowerShell's Invoke-WebRequest, which has worked reliably against
+ * those hosts. Throws on non-2xx responses or total failure.
+ */
+async function fetchBuffer(url) {
+  try {
+    const res = await fetch(url, { headers: { "User-Agent": UA }, redirect: "follow" });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText} for ${url}`);
+    return Buffer.from(await res.arrayBuffer());
+  } catch (nativeErr) {
+    // PowerShell fallback.
+    const tmp = path.join(os.tmpdir(), `wh-dl-${process.pid}-${Date.now()}.img`);
+    const cmd =
+      `[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; ` +
+      `Invoke-WebRequest -Uri '${url}' -OutFile '${tmp}' -UserAgent '${UA}' -ErrorAction Stop`;
+    try {
+      execFileSync("powershell.exe", ["-NoProfile", "-Command", cmd], { stdio: "pipe" });
+      const buffer = fs.readFileSync(tmp);
+      fs.rmSync(tmp, { force: true });
+      return buffer;
+    } catch {
+      fs.rmSync(tmp, { force: true });
+      throw new Error(`fetch failed (native: ${nativeErr.message}); PowerShell fallback also failed`);
+    }
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const url = args.positional[0];
@@ -76,22 +111,13 @@ async function main() {
     process.exit(2);
   }
 
-  let res;
+  let buffer;
   try {
-    res = await fetch(url, {
-      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
-      redirect: "follow",
-    });
+    buffer = await fetchBuffer(url);
   } catch (e) {
-    console.error("error: fetch failed: " + e.message);
+    console.error("error: " + e.message);
     process.exit(1);
   }
-  if (!res.ok) {
-    console.error(`error: HTTP ${res.status} ${res.statusText} for ${url}`);
-    process.exit(1);
-  }
-
-  const buffer = Buffer.from(await res.arrayBuffer());
   const kind = sniff(buffer);
   if (!kind) {
     console.error("error: response is not a recognized image (JPEG/PNG/GIF/WebP).");
