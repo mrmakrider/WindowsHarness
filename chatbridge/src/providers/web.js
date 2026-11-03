@@ -59,7 +59,7 @@ export class WebProvider extends BaseProvider {
     this.spec = PROVIDER_SPECS[this.constructor.providerKey] || PROVIDER_SPECS[profile.provider];
     if (!this.spec) throw new Error(`No web spec for provider ${profile.provider}`);
     this.channel = channel || process.env.CHATBRIDGE_BROWSER_CHANNEL || "msedge";
-    this.executablePath = executablePath;
+    this.executablePath = executablePath || process.env.CHATBRIDGE_BROWSER_EXECUTABLE || null;
     this.headless = headless;
     this._browser = null;
     this._page = null;
@@ -156,7 +156,8 @@ export class WebProvider extends BaseProvider {
 
   async send(prompt) {
     await this._launch();
-    const { page, spec } = this;
+    const page = this._page;
+    const { spec } = this;
     // Focus and type the prompt
     const composer = await page.waitForSelector(spec.composer, { timeout: 45000 });
     await composer.click();
