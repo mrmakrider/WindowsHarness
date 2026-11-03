@@ -72,3 +72,16 @@ test("fallbackSummary retains role + truncated content", () => {
   assert.match(s, /User: Very long message/);
   assert.ok(s.includes("…"));
 });
+
+test("fallbackSummary tolerates malformed turns (ChatGPT hardened)", () => {
+  const s = fallbackSummary([
+    { role: "user", content: "A" },
+    { role: "system", content: null },
+    { content: "no-role" },
+    null,
+    { role: "user", content: "" },
+  ]);
+  assert.ok(s.includes("User: A"));
+  assert.ok(s.includes("Unknown: no-role"));
+  assert.ok(!s.includes("system"));
+});

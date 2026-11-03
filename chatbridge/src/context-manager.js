@@ -101,11 +101,21 @@ export async function buildContinueContext({
 /** Extractive fallback summarizer (no LLM required). Every older turn is
  * preserved on disk; only the *injected summary* is reduced. */
 export function fallbackSummary(older) {
-  const parts = older.map((t) => {
-    const role = t.role === "user" ? "User" : "Assistant";
-    const snippet = t.content.replace(/\s+/g, " ").trim().slice(0, 140);
-    return `${role}: ${snippet}${snippet.length >= 140 ? " …" : ""}`;
-  });
+  const parts = [];
+  for (const t of older ?? []) {
+    const rawRole = typeof t?.role === "string" ? t.role.trim() : "";
+    const role =
+      rawRole === "user" ? "User"
+      : rawRole === "assistant" ? "Assistant"
+      : rawRole || "Unknown";
+    const content = typeof t?.content === "string" ? t.content : "";
+    const normalized = content.replace(/\s+/g, " ").trim();
+    if (!normalized) continue;
+    const chars = Array.from(normalized);
+    const snippet = chars.slice(0, 140).join("");
+    const truncated = chars.length > 140;
+    parts.push(`${role}: ${snippet}${truncated ? " …" : ""}`);
+  }
   return parts.join("\n");
 }
 
