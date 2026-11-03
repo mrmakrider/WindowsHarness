@@ -125,6 +125,8 @@
             <span id="splitViewBtnText">Side-by-Side</span>
           </button>
 
+          <button class="icon-btn auth-user-btn" id="authUserBtn" title="Sign in" aria-label="Account"></button>
+
           <button class="icon-btn" id="openSettingsBtn" title="Settings" aria-label="Settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="3"/>
@@ -1511,9 +1513,35 @@
   <!-- ══════════════ TOAST NOTIFICATION CONTAINER ══════════════ -->
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
+  <!-- ══════════════ AUTH (LOGIN / REGISTER) MODAL ══════════════ -->
+  <div class="auth-overlay hidden" id="authOverlay">
+    <div class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" data-authmode="login">Sign In</button>
+        <button type="button" class="auth-tab" data-authmode="register">Create Account</button>
+      </div>
+      <h2 id="authTitle">Welcome back</h2>
+      <p class="auth-subtitle">Sign in to access your conversations.</p>
+      <form id="authForm" autocomplete="on">
+        <label class="auth-field">
+          <span>Username</span>
+          <input type="text" id="authUsername" autocomplete="username" spellcheck="false" required>
+        </label>
+        <label class="auth-field">
+          <span>Password</span>
+          <input type="password" id="authPassword" autocomplete="current-password" required>
+        </label>
+        <p class="auth-error" id="authError"></p>
+        <button type="submit" class="btn-primary auth-submit" id="authSubmitBtn">Sign In</button>
+      </form>
+      <p class="auth-hint">New here? Choose “Create Account” — your first account is linked to your restored chat history.</p>
+    </div>
+  </div>
+
   <!-- Mermaid is loaded lazily on demand (see ensureMermaidLoaded in app.js). -->
   <!-- Frontend split into ordered classic partials (same load order as the legacy app.js monolith). -->
   <script src="js/core.js?v=6.0"></script>
+  <script src="js/auth.js?v=6.0"></script>
   <script src="js/imagegen.js?v=6.0"></script>
   <script src="js/bootstrap.js?v=6.0"></script>
   <script src="js/connection.js?v=6.0"></script>

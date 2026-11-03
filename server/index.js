@@ -26,7 +26,17 @@ import { generateRepoMap } from './repomap.js';
 import { mcpManager } from './mcpManager.js';
 import { skillsManager } from './skills/index.js';
 import { getUserDataDir, getIdentity } from './lib/userIdentity.js';
-import { resolveScope } from './lib/visitor.js';
+import {
+  registerAccount,
+  authenticatePassword,
+  createSession,
+  getUserByToken,
+  destroySession,
+  setAuthCookie,
+  clearAuthCookie,
+  getCookie,
+  AUTH_COOKIE,
+} from './lib/auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,16 +55,34 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
-// Per-visitor scope: mint/read an anonymous visitor cookie and resolve which
-// storage directory this request should read/write (owner vs isolated visitor).
+// Auth: resolve the logged-in account from the HTTP-only session cookie.
 app.use((req, res, next) => {
-  try {
-    req.scope = resolveScope(ROOT_DIR, req, res);
-  } catch (e) {
-    req.scope = { visitorId: 'fallback', isOwner: true, dataDir: USER_DATA_DIR };
+  req.auth = null;
+  const token = getCookie(req, AUTH_COOKIE);
+  if (token) {
+    const acc = getUserByToken(ROOT_DIR, token);
+    if (acc) req.auth = { user: acc, token };
   }
   next();
 });
+
+// Chat storage is scoped to the authenticated account.
+app.use((req, res, next) => {
+  if (req.auth && req.auth.user) {
+    req.scope = { dataDir: req.auth.user.dataDir, userId: req.auth.user.username, isOwner: true };
+  } else {
+    req.scope = null;
+  }
+  next();
+});
+
+// Gate all chat/history endpoints behind login.
+const requireAuth = (req, res, next) => {
+  if (!req.scope) return res.status(401).json({ error: 'login_required' });
+  next();
+};
+app.use('/api/sessions', requireAuth);
+app.use('/api/history', requireAuth);
 
 // Permissive Content-Security-Policy supporting local developer tools, agent viewports, and eval
 app.use((req, res, next) => {
@@ -166,8 +194,43 @@ app.get('/api/status', async (req, res) => {
 // scope its localStorage keys so two users on one machine can't collide.
 app.get('/api/identity', (req, res) => {
   const base = getIdentity(ROOT_DIR);
-  const scope = req.scope || resolveScope(ROOT_DIR, req, res);
-  res.json({ ...base, visitorId: scope.visitorId, isOwner: scope.isOwner, dataDir: scope.dataDir });
+  const user = req.auth?.user
+    ? { id: req.auth.user.id, username: req.auth.user.username, dataDir: req.auth.user.dataDir }
+    : null;
+  res.json({
+    ...base,
+    user,
+    isAuthenticated: !!user,
+    userId: user ? user.username : 'guest',
+    dataDir: user ? user.dataDir : base.dataDir,
+  });
+});
+
+// ── Authentication ──────────────────────────────────────────────────────────
+app.post('/api/auth/register', (req, res) => {
+  const r = registerAccount(ROOT_DIR, req.body || {});
+  if (r.error) return res.status(400).json({ error: r.error });
+  const token = createSession(ROOT_DIR, r.user.id);
+  setAuthCookie(res, token);
+  res.json({ success: true, user: r.user });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const r = authenticatePassword(ROOT_DIR, req.body || {});
+  if (r.error) return res.status(401).json({ error: r.error });
+  const token = createSession(ROOT_DIR, r.user.id);
+  setAuthCookie(res, token);
+  res.json({ success: true, user: r.user });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  destroySession(ROOT_DIR, getCookie(req, AUTH_COOKIE));
+  clearAuthCookie(res);
+  res.json({ success: true });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  res.json({ user: req.auth?.user ? { id: req.auth.user.id, username: req.auth.user.username } : null });
 });
 
 // 2. Settings
@@ -824,7 +887,7 @@ app.get('/api/diagnostics/overview', async (req, res) => {
     activity,
     sessionsCount: (() => {
       try {
-        return loadAllSessions(req.scope?.dataDir || USER_DATA_DIR).length;
+        return req.scope?.dataDir ? loadAllSessions(req.scope.dataDir).length : 0;
       } catch (e) {
         return 0;
       }

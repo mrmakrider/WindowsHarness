@@ -1,6 +1,7 @@
 // Initialize
 document.addEventListener('DOMContentLoaded', async () => {
   await loadIdentity();
+  if (typeof setupAuth === 'function') setupAuth();
   setupThemeToggle();
   setupNavigation();
   setupComposer();
