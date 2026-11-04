@@ -81,6 +81,7 @@ function setupNavigation() {
       }
       if (tab.dataset.tab === 'skills') loadSkillsHub();
       if (tab.dataset.tab === 'history') loadHistoryTab();
+      if (tab.dataset.tab === 'mcp') loadMcpServers();
     });
   });
 

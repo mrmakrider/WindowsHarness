@@ -18,6 +18,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupSplitMode();
   setupSkillsTab();
   setupImportSkillModal();
+  setupMcpManager();
   setupCommandPalette();
   setupAudioEngine();
   setupHistoryTab();

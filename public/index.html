@@ -14,7 +14,7 @@
   <!-- Stylesheets split into ordered partials (same cascade order as the legacy style.css monolith). -->
   <link rel="stylesheet" href="css/base.css?v=6.0">
   <link rel="stylesheet" href="css/themes.css?v=6.0">
-  <link rel="stylesheet" href="css/layout.css?v=6.0">
+  <link rel="stylesheet" href="css/layout.css?v=6.1">
   <link rel="stylesheet" href="css/chat.css?v=6.0">
   <link rel="stylesheet" href="css/files.css?v=6.0">
   <link rel="stylesheet" href="css/browser.css?v=6.0">
@@ -244,6 +244,14 @@
                 <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
               </svg>
               <span>Diagnostics</span>
+            </button>
+
+            <button class="nav-tab" id="tab-mcp" data-tab="mcp" role="tab" aria-selected="false" aria-controls="panel-mcp">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+              </svg>
+              <span>MCP Servers</span>
             </button>
           </nav>
         </div>
@@ -835,6 +843,92 @@
                 </div>
               </div>
               <div id="automationsList" style="margin-top:10px;"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ═══════ MCP SERVERS ═══════ -->
+        <section class="tab-panel" id="panel-mcp" role="tabpanel" aria-labelledby="tab-mcp">
+          <div class="mcp-container">
+            <div class="panel-header-banner">
+              <div class="panel-header-title">
+                <div class="panel-banner-icon">🔌</div>
+                <div>
+                  <h2>MCP Servers</h2>
+                  <p>Manage Model Context Protocol servers — local stdio processes and remote Streamable HTTP endpoints (e.g. Media.io).</p>
+                </div>
+              </div>
+              <div class="panel-header-actions">
+                <button class="btn-secondary" id="mcpRefreshBtn" title="Reload server list">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                    <polyline points="23 4 23 10 17 10"/>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                  </svg>
+                  <span>Refresh</span>
+                </button>
+                <button class="btn-primary" id="mcpAddBtn" title="Register a new MCP server">
+                  <span>+ Add Server</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="mcp-statusline hidden" id="mcpStatusLine"></div>
+
+            <div class="mcp-server-list" id="mcpServerList">
+              <div class="mcp-empty">Loading MCP servers…</div>
+            </div>
+
+            <div class="mcp-add-form hidden" id="mcpAddForm">
+              <h3>Register an MCP server</h3>
+              <form id="mcpAddFormInner" novalidate onsubmit="return false">
+                <div class="mcp-paste-field">
+                  <label>Paste config (JSON or <code>claude mcp add …</code>)
+                    <textarea id="mcpFPaste" rows="3" placeholder='Paste a full config — e.g. {"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"]}}} or: claude mcp add github npx -y @modelcontextprotocol/server-github'></textarea>
+                  </label>
+                  <button type="button" class="btn-secondary btn-sm" id="mcpParsePasteBtn">Parse</button>
+                </div>
+                <div class="mcp-form-grid">
+                  <label>Name
+                    <input id="mcpFName" type="text" placeholder="e.g. GitHub Server" required>
+                  </label>
+                  <label>Type
+                    <select id="mcpFType">
+                      <option value="stdio">stdio (local process)</option>
+                      <option value="url">URL (remote Streamable HTTP)</option>
+                    </select>
+                  </label>
+                  <label class="mcp-stdio-field">Command
+                    <input id="mcpFCommand" type="text" placeholder="e.g. npx">
+                  </label>
+                  <label class="mcp-stdio-field">Args
+                    <input id="mcpFArgs" type="text" placeholder="space-separated args">
+                  </label>
+                  <label class="mcp-url-field">URL
+                    <input id="mcpFUrl" type="text" placeholder="https://…/mcp">
+                  </label>
+                  <label class="mcp-url-field">Bearer token (optional)
+                    <input id="mcpFToken" type="password" placeholder="paste token, or leave blank">
+                  </label>
+                  <label class="mcp-url-field">Token file (optional)
+                    <input id="mcpFTokenFile" type="text" placeholder="e.g. mcp-token.json">
+                  </label>
+                  <label class="mcp-url-field">Token JSON path
+                    <select id="mcpFTokenPath">
+                      <option value="access_token">access_token</option>
+                      <option value="token">token</option>
+                    </select>
+                  </label>
+                  <label class="mcp-full">Description
+                    <input id="mcpFDesc" type="text" placeholder="What this server provides">
+                  </label>
+                </div>
+                <div class="mcp-form-actions">
+                  <label class="mcp-check"><input id="mcpFEnabled" type="checkbox" checked> Enabled by default</label>
+                  <span class="mcp-form-spacer"></span>
+                  <button class="btn-secondary" type="button" id="mcpCancelAdd">Cancel</button>
+                  <button class="btn-primary" type="submit" id="mcpSubmitAdd">Add Server</button>
+                </div>
+              </form>
             </div>
           </div>
         </section>
@@ -1546,8 +1640,8 @@
   <script src="js/core.js?v=6.0"></script>
   <script src="js/auth.js?v=6.0"></script>
   <script src="js/imagegen.js?v=6.0"></script>
-  <script src="js/bootstrap.js?v=6.0"></script>
-  <script src="js/connection.js?v=6.0"></script>
+  <script src="js/bootstrap.js?v=6.1"></script>
+  <script src="js/connection.js?v=6.1"></script>
   <script src="js/composer.js?v=6.0"></script>
   <script src="js/agent.js?v=6.0"></script>
   <script src="js/files.js?v=6.0"></script>
@@ -1561,5 +1655,6 @@
   <script src="js/rendering.js?v=6.0"></script>
   <script src="js/browser.js?v=6.0"></script>
   <script src="js/app-extra.js?v=6.0"></script>
+  <script src="js/mcp-manager.js?v=6.1"></script>
 </body>
 </html>

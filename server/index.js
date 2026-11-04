@@ -24,6 +24,7 @@ import { checkpointManager } from './checkpoint.js';
 import { browserController } from './browser/browserController.js';
 import { generateRepoMap } from './repomap.js';
 import { mcpManager } from './mcpManager.js';
+import { parsePaste } from './lib/mcpConfigParser.js';
 import { skillsManager } from './skills/index.js';
 import { getUserDataDir, getIdentity } from './lib/userIdentity.js';
 import {
@@ -1538,8 +1539,90 @@ app.post('/api/mcp/call', async (req, res) => {
     if (!serverId || !tool) {
       return res.status(400).json({ error: 'serverId and tool are required' });
     }
-    const content = await mcpManager.callServerTool(serverId, tool, args || {});
+    const result = await mcpManager.callServerTool(serverId, tool, args || {});
+    const content = result && result.content !== undefined ? result.content : result;
     res.json({ success: true, content });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// OAuth for remote MCP servers
+app.post('/api/mcp/auth/start', async (req, res) => {
+  try {
+    const { id } = req.body || {};
+    if (!id) return res.status(400).json({ error: 'id is required' });
+    const url = await mcpManager.startAuthentication(id);
+    res.json({ success: true, url });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/mcp/auth/complete', async (req, res) => {
+  try {
+    const { state, code } = req.body || {};
+    if (!state || !code) return res.status(400).json({ error: 'state and code are required' });
+    const serverName = await mcpManager.completeAuthentication(state, code);
+    res.json({ success: true, serverName });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Workspace .harness/mcp.json status + approval gate (security-battery D1)
+app.get('/api/mcp/workspace', (req, res) => {
+  try {
+    const workspaceRoot = req.query.path || process.cwd();
+    const approved = mcpManager.isWorkspaceApproved(workspaceRoot);
+    const workspaceServers = mcpManager.workspaceConfigs(workspaceRoot).map(s => ({
+      name: s.name,
+      type: s.type,
+      url: s.url || '',
+      command: s.command || '',
+      enabled: s.enabled,
+      status: approved ? (s.enabled ? 'idle' : 'disabled') : 'blocked',
+    }));
+    res.json({
+      approved,
+      fingerprint: mcpManager.approvalFingerprint(workspaceRoot),
+      hasConfig: workspaceServers.length > 0,
+      servers: workspaceServers,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/mcp/workspace/approve', (req, res) => {
+  try {
+    const workspaceRoot = (req.body && req.body.path) || process.cwd();
+    mcpManager.approveWorkspace(workspaceRoot);
+    res.json({ success: true, approved: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/mcp/workspace/revoke', (req, res) => {
+  try {
+    const workspaceRoot = (req.body && req.body.path) || process.cwd();
+    mcpManager.revokeWorkspaceApproval(workspaceRoot);
+    res.json({ success: true, approved: false });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Parse a pasted MCP config (JSON or `claude mcp add …`) into server entries.
+app.post('/api/mcp/parse-paste', (req, res) => {
+  try {
+    const text = (req.body && req.body.paste) || '';
+    const servers = parsePaste(text);
+    if (!servers.length) {
+      return res.status(400).json({ error: 'Nothing parseable found. Paste JSON ({"mcpServers":{…}}) or a `claude mcp add …` command.' });
+    }
+    res.json({ success: true, servers });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -1812,6 +1895,42 @@ app.post('/api/browser/click-coords', async (req, res) => {
 app.post('/api/browser/mouse', async (req, res) => {
   try {
     const result = await browserController.dispatchMouseEvent(req.body);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/browser/mouse-move', async (req, res) => {
+  try {
+    const result = await browserController.humanMouseMove(req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/browser/drag', async (req, res) => {
+  try {
+    const result = await browserController.drag(req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/browser/wait-popup', async (req, res) => {
+  try {
+    const result = await browserController.waitForNewTab(req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/browser/oauth-approve', async (req, res) => {
+  try {
+    const result = await browserController.approveOAuth(req.body || {});
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2473,6 +2592,26 @@ wss.on('connection', ws => {
         const result = await browserController.dispatchMouseEvent(payload || {});
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'browser_mouse_ack', payload: result }));
+        }
+      } else if (type === 'browser_mouse_move') {
+        const result = await browserController.humanMouseMove(payload || {});
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'browser_mouse_move_ack', payload: result }));
+        }
+      } else if (type === 'browser_drag') {
+        const result = await browserController.drag(payload || {});
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'browser_drag_ack', payload: result }));
+        }
+      } else if (type === 'browser_wait_popup') {
+        const result = await browserController.waitForNewTab(payload || {});
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'browser_wait_popup_ack', payload: result }));
+        }
+      } else if (type === 'browser_oauth_approve') {
+        const result = await browserController.approveOAuth(payload || {});
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'browser_oauth_approve_ack', payload: result }));
         }
       } else if (type === 'browser_key_event') {
         const result = await browserController.dispatchKeyEvent(payload || {});

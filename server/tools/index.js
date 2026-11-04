@@ -14,6 +14,94 @@ import { summarizeContext } from '../lib/contextBudget.js';
 
 const execPromise = util.promisify(exec);
 
+/**
+ * Resolve the underlying opencode.exe binary. opencode is installed via npm but
+ * the platform binary lives under opencode-ai/bin (not on PATH directly). We
+ * probe the known install locations, then fall back to `where opencode` for the
+ * PowerShell shim path and derive the binary from it.
+ */
+async function resolveOpencodeExe() {
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, 'AppData', 'Roaming', 'npm', 'node_modules', 'opencode-ai', 'bin', 'opencode.exe'),
+    path.join('C:\\nvm4w', 'nodejs', 'node_modules', 'opencode-ai', 'bin', 'opencode.exe'),
+    path.join(home, 'AppData', 'Local', 'opencode', 'opencode-cli.exe'),
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  try {
+    const { stdout } = await execPromise('where.exe opencode', { timeout: 8000 });
+    const shim = stdout.split(/\r?\n/).map(s => s.trim()).find(Boolean);
+    if (shim && shim.toLowerCase().endsWith('.ps1')) {
+      const maybe = path.join(path.dirname(path.dirname(shim)), 'node_modules', 'opencode-ai', 'bin', 'opencode.exe');
+      if (fs.existsSync(maybe)) return maybe;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+/**
+ * Run an opencode CLI process with a hard wall-clock timeout. On timeout the whole
+ * process tree is force-killed (taskkill /T /F) so runaway agent loops or escaped
+ * child processes cannot linger after the tool returns.
+ */
+function runOpencodeBounded(exe, args, { cwd, timeoutMs }) {
+  return new Promise(resolve => {
+    let child;
+    try {
+      child = spawn(exe, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      return resolve({ success: false, error: e.message });
+    }
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', d => {
+      stdout += d.toString();
+      if (stdout.length > 200000) stdout = stdout.slice(-200000);
+    });
+    child.stderr.on('data', d => {
+      stderr += d.toString();
+      if (stderr.length > 100000) stderr = stderr.slice(-100000);
+    });
+    let timedOut = false;
+    let killedPid = null;
+    const killer = setTimeout(() => {
+      timedOut = true;
+      killedPid = child.pid;
+      try {
+        exec(`taskkill /PID ${child.pid} /T /F`, () => {});
+      } catch {
+        /* ignore */
+      }
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* ignore */
+      }
+    }, timeoutMs);
+    child.on('close', code => {
+      clearTimeout(killer);
+      const output = (stdout + '\n' + stderr).trim();
+      resolve({
+        success: !timedOut && code === 0,
+        exitCode: code,
+        timedOut,
+        output: output.slice(-30000),
+        note: timedOut
+          ? `Terminated after ${Math.round(timeoutMs / 1000)}s (process tree killed, pid ${killedPid})`
+          : undefined,
+      });
+    });
+    child.on('error', err => {
+      clearTimeout(killer);
+      resolve({ success: false, error: err.message });
+    });
+  });
+}
+
 // In-memory background processes registry
 const backgroundProcesses = new Map();
 
@@ -217,6 +305,41 @@ export class ToolRegistry {
             id: { type: 'string', description: 'Background job ID (for stop or logs)' },
           },
           required: ['action'],
+        },
+      },
+      {
+        name: 'opencode_check',
+        description: 'Verify the opencode CLI is installed and report its executable path and version.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'opencode_run',
+        description:
+          'Run the opencode CLI (headless) on a task in the workspace, with a hard timeout and automatic process-tree cleanup. Use to delegate a bounded coding/analysis task to opencode.',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            task: { type: 'string', description: 'The instruction/message to pass to opencode run' },
+            model: { type: 'string', description: 'Optional model override (e.g. anthropic/claude-opus-4-6)' },
+            timeoutMs: { type: 'integer', description: 'Hard timeout in ms (default 120000, range 5000-600000)' },
+          },
+          required: ['task'],
+        },
+      },
+      {
+        name: 'llm_ask',
+        description: 'Ask a free LLM a question through a resilient fallback chain (OpenRouter Nemotron -> Gemini Flash -> Cloudflare) with retry/backoff, so rate limits degrade gracefully.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            prompt: { type: 'string', description: 'The question or instruction' },
+            maxTokens: { type: 'integer', description: 'Max output tokens (default auto)' },
+          },
+          required: ['prompt'],
         },
       },
       {
@@ -917,6 +1040,76 @@ export class ToolRegistry {
           required: ['keys'],
         },
       },
+      {
+        name: 'browser_mouse_move',
+        description:
+          'Move the mouse cursor to a point along a smooth, human-like trajectory (with a curved path + easing). Useful for hovering to reveal menus/tooltips or for canvas/map interactions.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            x: { type: 'number', description: 'Target X coordinate in the viewport' },
+            y: { type: 'number', description: 'Target Y coordinate in the viewport' },
+            button: {
+              type: 'string',
+              enum: ['none', 'left', 'right', 'middle'],
+              description: 'Button state to report while moving (default: none)',
+            },
+            duration_ms: { type: 'number', description: 'Total movement duration in ms (default: 260)' },
+          },
+          required: ['x', 'y'],
+        },
+      },
+      {
+        name: 'browser_mouse_drag',
+        description:
+          'Perform a smooth drag-and-drop: press at the start coordinates, glide to the end coordinates with the button held, then release. Ideal for sliders, file-tree drag n drop, canvas drawing, and range inputs.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            from_x: { type: 'number', description: 'Start X coordinate' },
+            from_y: { type: 'number', description: 'Start Y coordinate' },
+            to_x: { type: 'number', description: 'End X coordinate' },
+            to_y: { type: 'number', description: 'End Y coordinate' },
+            button: {
+              type: 'string',
+              enum: ['left', 'right', 'middle'],
+              description: 'Mouse button to drag with (default: left)',
+            },
+          },
+          required: ['from_x', 'from_y', 'to_x', 'to_y'],
+        },
+      },
+      {
+        name: 'browser_wait_for_popup',
+        description:
+          'Wait for an OAuth/login popup or newly opened window to appear (e.g. after a "Sign in with Google" click), then switch focus to it. Returns the popup index, URL, and interactive elements.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            timeout: { type: 'number', description: 'How long to wait in ms (default: 15000)' },
+            url_contains: { type: 'string', description: 'Optional substring the popup URL must contain' },
+          },
+        },
+      },
+      {
+        name: 'browser_oauth_approve',
+        description:
+          'Automate OAuth consent: wait for the login popup, locate the "Allow / Authorize / Continue" button, and click it with a human-like mouse move, then return focus to the originating tab. Credentials are never auto-filled.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            timeout: { type: 'number', description: 'How long to wait for the popup in ms (default: 20000)' },
+            allow_text_pattern: {
+              type: 'string',
+              description: 'Optional regex (string) to match the allow/authorize button text',
+            },
+          },
+        },
+      },
     ];
 
     // Normalize mode: 'ACT' -> 'CODE', 'PLAN' -> 'ARCHITECT'
@@ -969,6 +1162,10 @@ export class ToolRegistry {
         'browser_get_text',
         'browser_screenshot',
         'browser_get_logs',
+        'browser_mouse_move',
+        'browser_mouse_drag',
+        'browser_wait_for_popup',
+        'browser_oauth_approve',
         'skill_execute',
         'system_info',
       ]);
@@ -1012,6 +1209,10 @@ export class ToolRegistry {
         'browser_back',
         'browser_forward',
         'browser_refresh',
+        'browser_mouse_move',
+        'browser_mouse_drag',
+        'browser_wait_for_popup',
+        'browser_oauth_approve',
         'todo_write',
         'todo_read',
         'doctor',
@@ -1079,6 +1280,10 @@ export class ToolRegistry {
         'browser_back',
         'browser_forward',
         'browser_refresh',
+        'browser_mouse_move',
+        'browser_mouse_drag',
+        'browser_wait_for_popup',
+        'browser_oauth_approve',
         'ask_user',
         'skill_execute',
         'system_info',
@@ -1504,6 +1709,57 @@ export class ToolRegistry {
         return { error: `Unknown background action '${action}'` };
       }
 
+      case 'opencode_check': {
+        const exe = await resolveOpencodeExe();
+        if (!exe) {
+          return {
+            installed: false,
+            error: 'opencode CLI not found. Install with: npm install -g opencode-ai',
+          };
+        }
+        let version = '';
+        try {
+          const { stdout } = await execPromise(`"${exe}" --version`, { timeout: 10000 });
+          version = stdout.trim();
+        } catch (e) {
+          version = '(unavailable)';
+        }
+        return { installed: true, path: exe, version };
+      }
+
+      case 'opencode_run': {
+        const task = (args.task || '').trim();
+        if (!task) return { error: 'task is required' };
+        const exe = await resolveOpencodeExe();
+        if (!exe) {
+          return { error: 'opencode CLI not found. Install with: npm install -g opencode-ai' };
+        }
+        const timeoutMs = Math.min(Math.max(args.timeoutMs || 120000, 5000), 600000);
+        const cliArgs = ['run'];
+        if (args.model) cliArgs.push('-m', String(args.model));
+        cliArgs.push(task);
+        const res = await runOpencodeBounded(exe, cliArgs, {
+          cwd: this.workspaceRoot,
+          timeoutMs,
+        });
+        return {
+          tool: 'opencode_run',
+          task,
+          model: args.model || 'default',
+          path: exe,
+          ...res,
+        };
+      }
+
+      case 'llm_ask': {
+        const prompt = (args.prompt || '').trim();
+        if (!prompt) return { error: 'prompt is required' };
+        const { callResilient } = await import('../lib/llm-call.js');
+        const res = await callResilient(prompt, { maxTokens: args.maxTokens });
+        if (res.ok) return { ok: true, provider: res.provider, text: res.text };
+        return { ok: false, error: res.errors.join(' | ') };
+      }
+
       case 'git_status': {
         try {
           const { stdout } = await execPromise('git status --short --branch', { cwd: this.workspaceRoot });
@@ -1903,6 +2159,39 @@ export class ToolRegistry {
 
       case 'browser_key_combination': {
         return await browserController.keyCombination({ keys: args.keys });
+      }
+
+      case 'browser_mouse_move': {
+        return await browserController.humanMouseMove({
+          x: args.x,
+          y: args.y,
+          button: args.button || 'none',
+          durationMs: args.duration_ms || 260,
+        });
+      }
+
+      case 'browser_mouse_drag': {
+        return await browserController.drag({
+          fromX: args.from_x,
+          fromY: args.from_y,
+          toX: args.to_x,
+          toY: args.to_y,
+          button: args.button || 'left',
+        });
+      }
+
+      case 'browser_wait_for_popup': {
+        return await browserController.waitForNewTab({
+          timeout: args.timeout || 15000,
+          urlContains: args.url_contains || '',
+        });
+      }
+
+      case 'browser_oauth_approve': {
+        return await browserController.approveOAuth({
+          timeout: args.timeout || 20000,
+          allowTextPattern: args.allow_text_pattern,
+        });
       }
 
       case 'todo_write': {
