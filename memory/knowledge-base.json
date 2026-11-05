@@ -1,0 +1,56 @@
+{
+  "entities": [
+    {
+      "name": "Windows Harness",
+      "entityType": "Project",
+      "observations": [
+        "Harness server default port is 38888 (overridable via process.env.PORT).",
+        "Codebase is ESM throughout; use relative imports.",
+        "Workspace root is resolved at bootstrap time (config/mcp/servers.json uses the {{WORKSPACE}} placeholder).",
+        "MCP global registry lives at .harness-data/mcp_servers.json with an HMAC sidecar for tamper-detection.",
+        "MCP workspace config (.harness/mcp.json) requires approval and does NOT render in the MCP UI list; only global registry servers show as rows.",
+        "Added and verified free MCP servers: filesystem + memory (official reference servers). Both auto-start on harness boot (enabled + recorded in mcp-status.json).",
+        "CONVENTION (user-mandated, immune-system behavior): Every time the agent solves a problem or finds something new/useful, it must record the lesson here so the same issue is never encountered twice.",
+        "Write pattern for lessons: problem -> root cause -> fix / learned fact, via create_entities / add_observations."
+      ]
+    },
+    {
+      "name": "filesystem MCP server",
+      "entityType": "Tooling",
+      "observations": [
+        "Official @modelcontextprotocol/server-filesystem reference server (v2.2.0).",
+        "Rooted at the workspace. Exposes 16 file tools."
+      ]
+    },
+    {
+      "name": "memory MCP server",
+      "entityType": "Tooling",
+      "observations": [
+        "Official @modelcontextprotocol/server-memory reference server (v2.1.0).",
+        "Knowledge-graph store (entities -> relations -> observations). Exposes 9 tools.",
+        "Persists via MEMORY_FILE_PATH env (provisioned by scripts/bootstrap-mcp.mjs)."
+      ]
+    },
+    {
+      "name": "Lessons Learned",
+      "entityType": "Knowledge",
+      "observations": [
+        "Windows MCP spawn hang: launching MCP servers via `npx` through cmd.exe /d /s /c <resolved npx.cmd> can hang (initialize timeout) and leaves zombie children that lock the npm cache, blocking later npx calls.",
+        "Fix: vendor @modelcontextprotocol/server-{filesystem,memory} as repo dependencies and spawn them directly with `node <dist/index.js>` (a real executable; no cmd shim). Verified via McpManager.connectServer (filesystem 16 tools, memory 9 tools).",
+        "Prefer local `node <dist>` over `npx` for stdio MCP servers on Windows."
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "from": "Windows Harness",
+      "to": "filesystem MCP server",
+      "relationType": "uses"
+    },
+    {
+      "from": "Windows Harness",
+      "to": "memory MCP server",
+      "relationType": "uses"
+    }
+  ]
+}

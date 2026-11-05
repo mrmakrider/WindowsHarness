@@ -16,6 +16,9 @@
     "lint:fix": "eslint --fix server/ public/ tests/",
     "assess": "node scripts/self-assessment.mjs",
     "assess:write": "node scripts/self-assessment.mjs --write",
+    "llm:ask": "node scripts/llm-call.mjs",
+    "mcp:bootstrap": "node scripts/bootstrap-mcp.mjs",
+    "probe:oc-free": "node scripts/oc-free-probe.mjs",
     "format": "prettier --write \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"*.{js,json}\"",
     "format:check": "prettier --check \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"*.{js,json}\"",
     "verify": "npm run lint && npm test"
@@ -31,6 +34,8 @@
   "author": "Windows Harness Contributors",
   "license": "MIT",
   "dependencies": {
+    "@modelcontextprotocol/server-filesystem": "2.2.0",
+    "@modelcontextprotocol/server-memory": "2.1.0",
     "cors": "2.8.6",
     "express": "4.22.3",
     "puppeteer-core": "25.15.0",
