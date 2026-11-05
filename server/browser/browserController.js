@@ -407,12 +407,33 @@ export class BrowserController extends EventEmitter {
 
   async _elementCoordsById(page, id) {
     return page
-      .evaluate((targetId) => {
-        const node = document.querySelector(`[data-harness-id="${targetId}"]`);
+      .evaluate((tid) => {
+        const selector =
+          'a[href], button, input, textarea, select, details, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="option"], [onclick], [tabindex]:not([tabindex="-1"])';
+        // Fast path: the id attribute may still be attached.
+        let node = document.querySelector(`[data-harness-id="${tid}"]`);
+        // Fallback: SPAs often re-render and strip the attribute. Re-derive the
+        // Nth visible interactive element in document order (same ordering capture
+        // uses) and compute its *current* coordinates.
+        if (!node) {
+          const nodes = Array.from(document.querySelectorAll(selector));
+          let counter = 0;
+          for (const n of nodes) {
+            const r = n.getBoundingClientRect();
+            const s = window.getComputedStyle(n);
+            if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0' || r.width <= 0 || r.height <= 0) continue;
+            counter += 1;
+            if (counter === Number(tid)) {
+              node = n;
+              break;
+            }
+          }
+        }
         if (!node) return null;
-        const r = node.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) return null;
-        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        const rect = node.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        node.setAttribute('data-harness-id', tid);
+        return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
       }, String(id))
       .catch(() => null);
   }

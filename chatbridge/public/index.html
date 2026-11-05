@@ -211,6 +211,57 @@ let state = { workspace: "", profiles: [], convos: [] };
 let convo = null; // current conversation object
 let view = "internal";
 
+// The active-conversation pointer is remembered at two scopes:
+//   • sessionStorage (partitioned by origin + tab) — keeps two
+//     browsers/tabs on the same account from snapping onto each other's
+//     conversation after a refresh. Survives F5; dies with the tab.
+//   • localStorage (partitioned by origin) — persistent per-browser
+//     "last known conversation" fallback so that after a full browser
+//     restart the dashboard still returns to your previous conversation.
+// Separate browsers keep isolated storage, so each restores its own.
+const ACTIVE_CONVO_KEY = "chatbridge.activeConvo";
+const LAST_CONVO_KEY = "chatbridge.lastConvo";
+
+function readSavedConvoId() {
+  try { return sessionStorage.getItem(ACTIVE_CONVO_KEY); } catch { return null; }
+}
+function readLastConvoId() {
+  try { return localStorage.getItem(LAST_CONVO_KEY); } catch { return null; }
+}
+function writeLastConvoId(id) {
+  try { localStorage.setItem(LAST_CONVO_KEY, id); } catch {}
+}
+
+// Adopt a conversation as the current one, remember it for this tab, and
+// record it as the browser's last-known conversation.
+function adoptConvo(c) {
+  convo = c;
+  try { sessionStorage.setItem(ACTIVE_CONVO_KEY, c.id); } catch {}
+  writeLastConvoId(c.id);
+}
+
+// On load, restore a conversation in priority order:
+//   1. the live per-tab pointer (sessionStorage) — normal F5 / tab switch;
+//   2. the browser's last-known conversation (localStorage) — after a
+//      browser restart, when no tab pointer survived;
+//   3. otherwise start a fresh conversation, rather than auto-opening the
+//      globally-most-recent one (which is what made two views converge on
+//      each other's conversation).
+async function initConvo() {
+  const saved = readSavedConvoId();
+  if (saved) {
+    const match = state.convos.find((c) => c.id === saved);
+    if (match) { adoptConvo(match); return; }
+  }
+  const last = readLastConvoId();
+  if (last) {
+    const match = state.convos.find((c) => c.id === last);
+    if (match) { adoptConvo(match); return; }
+  }
+  const created = (await api("/api/conversations", { title: "Interactive conversation" })).convo;
+  adoptConvo(created);
+}
+
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function toast(msg) {
@@ -238,8 +289,7 @@ async function loadState() {
   renderProfiles();
   renderConvoList();
   if (!convo) {
-    if (state.convos.length) convo = state.convos[0];
-    else convo = (await api("/api/conversations", { title: "Interactive conversation" })).convo;
+    await initConvo();
   }
   renderAll();
 }
@@ -263,7 +313,7 @@ function renderConvoList() {
   }).join("");
   el.querySelectorAll(".conv-item").forEach((el2) => {
     el2.onclick = async () => {
-      convo = state.convos.find((c) => c.id === el2.dataset.id);
+      adoptConvo(state.convos.find((c) => c.id === el2.dataset.id));
       renderAll();
     };
   });
@@ -328,7 +378,7 @@ async function ask() {
   $("btnSend").textContent = "…";
   try {
     const res = await api("/api/ask", { convId: convo.id, query: q, profileId, allowEdits });
-    convo = res.convo;
+    adoptConvo(res.convo);
     const idx = state.convos.findIndex((c) => c.id === convo.id);
     if (idx >= 0) state.convos[idx] = convo;
     $("composer").value = "";
@@ -349,7 +399,7 @@ $("composer").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); }
 });
 $("btnNew").onclick = async () => {
-  convo = (await api("/api/conversations", { title: "Interactive conversation" })).convo;
+  adoptConvo((await api("/api/conversations", { title: "Interactive conversation" })).convo);
   state.convos.unshift(convo);
   setView("interactive");
   renderAll();
@@ -365,7 +415,7 @@ $("btnSwitch").onclick = async () => {
   const profileId = $("profileSelect").value;
   if (!profileId || !convo) return toast("No account selected");
   const res = await api("/api/switch", { convId: convo.id, profileId });
-  convo = res.convo;
+  adoptConvo(res.convo);
   renderAll();
   toast(`Switched conversation to ${profileId}`);
 };

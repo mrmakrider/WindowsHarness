@@ -1,4 +1,12 @@
 {
   "defaultProvider": "cloudflare",
-  "cloudflareModel": "flux-1-schnell"
+  "cloudflareModel": "flux-1-schnell",
+  "defaultLLM": "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "llmProvider": "openrouter",
+  "llmFallback": [
+    "gemini/gemini-2.5-flash",
+    "cloudflare/mistral-7b-instruct-v0.2-lora"
+  ],
+  "resilientCaller": "scripts/llm-call.mjs",
+  "llmNote": "Resilient free-LLM default (2026-11). Primary + fallback chain so rate limits degrade gracefully instead of stalling the project. Uses retry/backoff, then escalates through providers."
 }

@@ -28,6 +28,8 @@ const FIELDS = [
   { env: "FAL_KEY", label: "fal.ai Key (video)", hint: "https://fal.ai/dashboard/keys", type: "password" },
   { env: "IMAGE_API_BASE", label: "OpenAI-compatible Base URL", hint: "e.g. https://api.openai.com/v1 (optional)", type: "text" },
   { env: "IMAGE_API_KEY", label: "OpenAI-compatible API Key", hint: "optional", type: "password" },
+  { env: "GEMINI_API_KEY", label: "Google AI Studio (Gemini) API Key", hint: "https://aistudio.google.com/apikey (free tier)", type: "password" },
+  { env: "OPENROUTER_API_KEY", label: "OpenRouter API Key", hint: "https://openrouter.ai/keys (free models use the :free suffix)", type: "password" },
 ];
 
 function readEnvLines() {
