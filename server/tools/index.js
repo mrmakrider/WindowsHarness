@@ -15,6 +15,7 @@ import * as githubLib from '../lib/github.js';
 import { bookmarkStore } from '../lib/bookmarks.js';
 import { autoVerify as verifyWorkspaceChecks } from '../lib/verify.js';
 import { codeGraphQuery } from '../lib/codegraph.js';
+import { loadHarnessConfig } from '../lib/harnessConfig.js';
 
 const execPromise = util.promisify(exec);
 
@@ -840,6 +841,13 @@ export class ToolRegistry {
           },
           required: ['query'],
         },
+      },
+      {
+        name: 'harness_config',
+        description:
+          'Load the workspace harness.json / harness.jsonc configuration (instructions, skills, agents, permissions, MCP servers with env/file/secret substitution). Secrets are redacted.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} },
       },
       // Context budget / awareness tool
       {
@@ -2428,6 +2436,10 @@ export class ToolRegistry {
       case 'code_graph': {
         const res = codeGraphQuery(this.workspaceRoot, args.query);
         return { success: true, ...res };
+      }
+
+      case 'harness_config': {
+        return loadHarnessConfig(this.workspaceRoot);
       }
 
       case 'context_status': {
