@@ -27,9 +27,48 @@ function startFixtureServer() {
   });
 }
 
+function startClickServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      res.end(`<!doctype html><title>Click</title><body>
+        <button id="btn" onclick="document.getElementById('log').textContent='CLICKED'">Press me</button>
+        <div id="log">nothing</div>
+      </body>`);
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
 function edgeAvailable() {
   return !!new BrowserController().findEdgeExecutable();
 }
+
+test('headless Edge: real mouse click lands on the intended element', async (t) => {
+  if (!edgeAvailable()) return t.skip('Microsoft Edge / Chrome not installed');
+  const ctrl = new BrowserController();
+  const server = await startClickServer();
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const nav = await ctrl.navigate(base);
+    assert.equal(nav.success, true, `navigate failed: ${nav.error}`);
+
+    // captureState ran inside navigate, so interactiveElements (with ids) is fresh.
+    const btn = ctrl.latestState.interactiveElements.find((e) => e.text.includes('Press me'));
+    assert.ok(btn, 'button should be detected as an interactive element');
+
+    const clickRes = await ctrl.click({ id: btn.id });
+    assert.equal(clickRes.success, true);
+
+    await new Promise((r) => setTimeout(r, 300));
+    const ev = await ctrl.evalCode({ code: `document.getElementById('log').textContent` });
+    assert.equal(ev.success, true);
+    assert.equal(ev.result, 'CLICKED');
+  } finally {
+    await ctrl.close();
+    server.close();
+  }
+});
 
 test('headless Edge: localhost HTTP + same-origin fetch works with web-security bypass OFF', async (t) => {
   if (!edgeAvailable()) return t.skip('Microsoft Edge / Chrome not installed');

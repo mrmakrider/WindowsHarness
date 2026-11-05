@@ -151,3 +151,35 @@ test('ensureCDP rebinds when the active tab changed', async () => {
   assert.notEqual(s1, s2);
   assert.equal(made, 2);
 });
+
+test('_retry retries transient failures then succeeds', async () => {
+  const ctrl = new BrowserController(mkworkspace());
+  let calls = 0;
+  const out = await ctrl._retry(
+    async () => {
+      calls += 1;
+      if (calls < 3) throw new Error('transient');
+      return 'ok';
+    },
+    { attempts: 4, delayMs: 1 },
+  );
+  assert.equal(out, 'ok');
+  assert.equal(calls, 3);
+});
+
+test('_retry gives up after exhausting attempts', async () => {
+  const ctrl = new BrowserController(mkworkspace());
+  await assert.rejects(
+    () => ctrl._retry(async () => Promise.reject(new Error('persistent')), { attempts: 2, delayMs: 1 }),
+    /persistent/,
+  );
+});
+
+test('_waitForVisible returns visibility status without throwing', async () => {
+  const ctrl = new BrowserController(mkworkspace());
+  const okPage = { waitForSelector: async () => {} };
+  const badPage = { waitForSelector: async () => Promise.reject(new Error('timeout')) };
+  assert.equal(await ctrl._waitForVisible(okPage, '#x', 100), true);
+  assert.equal(await ctrl._waitForVisible(badPage, '#x', 50), false);
+  assert.equal(await ctrl._waitForVisible(okPage, '', 50), true);
+});

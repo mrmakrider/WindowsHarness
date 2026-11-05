@@ -700,6 +700,30 @@ export class BrowserController extends EventEmitter {
       .catch(() => null);
   }
 
+  async _waitForVisible(page, selector, timeoutMs = 4000) {
+    if (!selector) return true;
+    try {
+      await page.waitForSelector(selector, { visible: true, timeout: timeoutMs });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Bounded retry for transient browser interactions (re-query each attempt). */
+  async _retry(fn, { attempts = 3, delayMs = 250 } = {}) {
+    let lastErr = null;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        return await fn();
+      } catch (err) {
+        lastErr = err;
+        if (i < attempts - 1) await this._sleep(delayMs);
+      }
+    }
+    throw lastErr;
+  }
+
   // 2. browser_click
   async click({ id, selector }) {
     if (id === undefined && !selector) {
@@ -709,19 +733,23 @@ export class BrowserController extends EventEmitter {
     const page = await this.ensurePage();
     const targetSelector = id !== undefined ? `[data-harness-id="${id}"]` : selector;
 
-    let el = await page.$(targetSelector);
-    if (!el && id !== undefined) {
-      const coords = await this._elementCoordsById(page, id);
-      if (coords) return await this.clickCoords(coords);
-    }
-    if (!el) {
-      throw new Error(
-        `Element not found with identifier: ${targetSelector}. Run browser_get_dom to inspect available elements.`,
-      );
-    }
-
-    await el.scrollIntoView().catch(() => {});
-    await el.click();
+    // Retry with fresh element/coordinate lookup each attempt: DOM re-renders and
+    // transient overlays are the usual cause of "click did nothing".
+    await this._retry(async () => {
+      let el = await page.$(targetSelector);
+      if (!el && id !== undefined) {
+        const coords = await this._elementCoordsById(page, id);
+        if (coords) return await this.clickCoords(coords);
+      }
+      if (!el) {
+        throw new Error(
+          `Element not found with identifier: ${targetSelector}. Run browser_get_dom to inspect available elements.`,
+        );
+      }
+      await this._waitForVisible(page, targetSelector, 3000);
+      await el.scrollIntoView().catch(() => {});
+      await el.click();
+    });
 
     // Allow either navigation to finish or dynamic scripts to settle
     await Promise.race([
@@ -749,20 +777,22 @@ export class BrowserController extends EventEmitter {
     const page = await this.ensurePage();
     const targetSelector = id !== undefined ? `[data-harness-id="${id}"]` : selector;
 
-    let el = await page.$(targetSelector);
-    if (!el && id !== undefined) {
-      const coords = await this._elementCoordsById(page, id);
-      if (coords) {
-        await page.mouse.click(coords.x, coords.y);
-        return await this.typeText({ text, pressEnter: press_enter });
+    await this._retry(async () => {
+      let el = await page.$(targetSelector);
+      if (!el && id !== undefined) {
+        const coords = await this._elementCoordsById(page, id);
+        if (coords) {
+          await page.mouse.click(coords.x, coords.y);
+          return await this.typeText({ text, pressEnter: press_enter });
+        }
       }
-    }
-    if (!el) {
-      throw new Error(`Element not found with identifier: ${targetSelector}`);
-    }
-
-    await el.scrollIntoView().catch(() => {});
-    await el.focus();
+      if (!el) {
+        throw new Error(`Element not found with identifier: ${targetSelector}`);
+      }
+      await this._waitForVisible(page, targetSelector, 3000);
+      await el.scrollIntoView().catch(() => {});
+      await el.focus();
+    });
 
     if (clear_first) {
       await page.evaluate(sel => {
@@ -1297,13 +1327,15 @@ export class BrowserController extends EventEmitter {
     const clampedX = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(x) || 0)));
     const clampedY = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(y) || 0)));
 
-    await this.dispatchMouseEvent({
-      type: 'click',
-      x: clampedX,
-      y: clampedY,
-      button,
-      clickCount,
-    });
+    await this._retry(async () => {
+      await this.dispatchMouseEvent({
+        type: 'click',
+        x: clampedX,
+        y: clampedY,
+        button,
+        clickCount,
+      });
+    }, { attempts: 3, delayMs: 200 });
 
     if (!this.isScreencasting) {
       await Promise.race([
