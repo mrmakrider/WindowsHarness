@@ -748,19 +748,20 @@ export class BrowserController extends EventEmitter {
       }
       await this._waitForVisible(page, targetSelector, 3000);
       await el.scrollIntoView().catch(() => {});
-      await el.click();
+      // Click and wait-for-navigation concurrently so navigation-triggering clicks
+      // (links, forms) are captured reliably without racing the page.
+      const navPromise = page.waitForNavigation({ timeout: 4000, waitUntil: 'domcontentloaded' }).catch(() => null);
+      await Promise.all([navPromise, el.click()]);
     });
 
-    // Allow either navigation to finish or dynamic scripts to settle
-    await Promise.race([
-      page.waitForNavigation({ timeout: 4000, waitUntil: 'domcontentloaded' }).catch(() => {}),
-      new Promise(r => setTimeout(r, 800)),
-    ]);
+    await new Promise(r => setTimeout(r, 400));
 
     const state = await this.captureState(page);
     return {
       success: true,
       clicked: targetSelector,
+      url: state.url,
+      title: state.title,
       summary: this.formatBrowserState(state),
     };
   }
@@ -845,24 +846,44 @@ export class BrowserController extends EventEmitter {
   // 4. browser_scroll
   async scroll({ direction = 'down', amount = 400 }) {
     const page = await this.ensurePage();
-    const dist = Number(amount) || 400;
+    const dist = Math.max(1, Number(amount) || 400);
+    const dir = String(direction).toLowerCase();
 
+    // Scroll the scrollable element under the viewport center (the element the
+    // user is looking at), falling back to the document scroller. This makes
+    // scroll work for inner/virtualized containers, not just the <body>.
     await page.evaluate(
-      (dir, d) => {
-        if (dir === 'down') window.scrollBy(0, d);
-        else if (dir === 'up') window.scrollBy(0, -d);
-        else if (dir === 'right') window.scrollBy(d, 0);
-        else if (dir === 'left') window.scrollBy(-d, 0);
+      (d, px) => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const at = document.elementFromPoint(Math.floor(vw / 2), Math.floor(vh / 2));
+        let node = at && at.nodeType === 1 ? at : null;
+        while (node && node !== document.body) {
+          const st = getComputedStyle(node);
+          const oy = st.overflowY;
+          const ox = st.overflowX;
+          const scrollableY = (oy === 'auto' || oy === 'scroll' || oy === 'overlay') && node.scrollHeight > node.clientHeight;
+          const scrollableX = (ox === 'auto' || ox === 'scroll' || ox === 'overlay') && node.scrollWidth > node.clientWidth;
+          if (scrollableY || scrollableX) break;
+          node = node.parentElement;
+        }
+        const target = node || document.scrollingElement || document.documentElement;
+        const horizontal = d === 'left' || d === 'right';
+        const sign = d === 'up' || d === 'left' ? -1 : 1;
+        const delta = sign * px;
+        if (horizontal) target.scrollLeft += delta;
+        else target.scrollTop += delta;
+        return { scrollX: target.scrollLeft, scrollY: target.scrollTop };
       },
-      direction.toLowerCase(),
+      dir,
       dist,
     );
 
-    await new Promise(r => setTimeout(r, 300));
+    await new Promise(r => setTimeout(r, 250));
     const state = await this.captureState(page);
     return {
       success: true,
-      direction,
+      direction: dir,
       amount: dist,
       scrollY: state.scrollY,
       summary: this.formatBrowserState(state),

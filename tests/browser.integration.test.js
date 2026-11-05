@@ -70,6 +70,77 @@ test('headless Edge: real mouse click lands on the intended element', async (t) 
   }
 });
 
+function startScrollServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      res.end(`<!doctype html><title>Scroll</title>
+        <style>#box{height:100vh;overflow-y:auto}#fill{height:2000px}</style>
+        <div id="box"><div id="fill"></div></div>`);
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+test('headless Edge: scroll moves an inner scrollable container', async (t) => {
+  if (!edgeAvailable()) return t.skip('Microsoft Edge / Chrome not installed');
+  const ctrl = new BrowserController();
+  const server = await startScrollServer();
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await ctrl.navigate(base);
+    const before = await ctrl.evalCode({ code: `document.getElementById('box').scrollTop` });
+    assert.equal(Number(before.result), 0);
+
+    const res = await ctrl.scroll({ direction: 'down', amount: 300 });
+    assert.equal(res.success, true);
+
+    await new Promise((r) => setTimeout(r, 200));
+    const after = await ctrl.evalCode({ code: `document.getElementById('box').scrollTop` });
+    assert.ok(Number(after.result) > 0, `inner container should have scrolled, got scrollTop=${after.result}`);
+  } finally {
+    await ctrl.close();
+    server.close();
+  }
+});
+
+function startLinkServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      if (req.url === '/next') {
+        res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+        return res.end('<!doctype html><title>Next</title><h1>next page</h1>');
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      res.end('<!doctype html><title>Home</title><a id="l" href="/next">Go</a>');
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+test('headless Edge: clicking a link navigates to its target URL', async (t) => {
+  if (!edgeAvailable()) return t.skip('Microsoft Edge / Chrome not installed');
+  const ctrl = new BrowserController();
+  const server = await startLinkServer();
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const nav = await ctrl.navigate(base);
+    assert.equal(nav.success, true, `navigate failed: ${nav.error}`);
+
+    const link = ctrl.latestState.interactiveElements.find(
+      (e) => e.tag === 'a' && e.href && e.href.includes('/next'),
+    );
+    assert.ok(link, 'link should be detected as an interactive element');
+
+    const clickRes = await ctrl.click({ id: link.id });
+    assert.equal(clickRes.success, true);
+    assert.ok(String(clickRes.url).includes('/next'), `expected navigation to /next, got ${clickRes.url}`);
+  } finally {
+    await ctrl.close();
+    server.close();
+  }
+});
+
 test('headless Edge: localhost HTTP + same-origin fetch works with web-security bypass OFF', async (t) => {
   if (!edgeAvailable()) return t.skip('Microsoft Edge / Chrome not installed');
   const ctrl = new BrowserController();
