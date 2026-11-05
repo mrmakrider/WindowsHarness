@@ -849,6 +849,21 @@ export class ToolRegistry {
         readOnly: true,
         parameters: { type: 'object', properties: {} },
       },
+      {
+        name: 'subagent_run',
+        description:
+          'Spawn a bounded sub-agent to work on an independent task and return its output. Runs outside the main agent loop (upstream subagent parity).',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            task: { type: 'string', description: 'The task/prompt for the subagent' },
+            model: { type: 'string', description: 'Optional model override' },
+            timeoutMs: { type: 'integer', description: 'Max wall-clock time ms (default 180000)' },
+          },
+          required: ['task'],
+        },
+      },
       // Context budget / awareness tool
       {
         name: 'context_status',
@@ -2440,6 +2455,27 @@ export class ToolRegistry {
 
       case 'harness_config': {
         return loadHarnessConfig(this.workspaceRoot);
+      }
+
+      case 'subagent_run': {
+        const exe = await resolveOpencodeExe();
+        if (!exe) {
+          return { error: 'opencode CLI not found on this machine; cannot spawn a sub-agent.' };
+        }
+        const cargs = ['run', args.task];
+        if (args.model) cargs.push('--model', args.model);
+        const r = await runOpencodeBounded(exe, cargs, {
+          cwd: this.workspaceRoot,
+          timeoutMs: args.timeoutMs || 180000,
+        });
+        if (r.error) return { error: r.error };
+        return {
+          success: r.success,
+          exitCode: r.exitCode,
+          timedOut: r.timedOut,
+          note: r.note,
+          output: r.output,
+        };
       }
 
       case 'context_status': {
