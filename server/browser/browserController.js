@@ -22,6 +22,8 @@ export class BrowserController extends EventEmitter {
     this.viewportWidth = 1280;
     this.viewportHeight = 800;
     this._lastDiskSync = 0;
+    this._lastMouse = null;
+    this._previousPage = null;
     this.consoleLogs = [];
     this.maxLogs = 200;
     this.latestState = {
@@ -34,6 +36,8 @@ export class BrowserController extends EventEmitter {
       error: null,
     };
     this.isLaunching = false;
+    this._writeChain = Promise.resolve();
+    this._intentionalClose = false;
     this.isHeadless = process.env.EDGE_HEADLESS !== 'false';
   }
 
@@ -105,8 +109,16 @@ export class BrowserController extends EventEmitter {
       });
 
       this.browser.on('disconnected', () => {
+        const browser = this.browser;
         this.browser = null;
         this.page = null;
+        this.cdp = null;
+        // Best-effort cleanup of lingering render/GPU processes on unexpected loss.
+        if (!this._intentionalClose && browser && typeof browser.process === 'function') {
+          try {
+            browser.process()?.kill();
+          } catch { /* ignore */ }
+        }
         this.emit('browser_closed');
       });
 
@@ -312,6 +324,13 @@ export class BrowserController extends EventEmitter {
     return { success: true, isScreencasting: false };
   }
 
+  _serializeWrite(fn) {
+    const prev = this._writeChain || Promise.resolve();
+    const next = prev.then(() => fn()).catch(() => {});
+    this._writeChain = next.catch(() => {});
+    return next;
+  }
+
   throttledSyncScreenshot(base64Data) {
     const now = Date.now();
     if (now - this._lastDiskSync < 1000) return;
@@ -320,7 +339,7 @@ export class BrowserController extends EventEmitter {
       const dir = path.join(this.workspaceRoot, '.harness', 'screenshots');
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const fullPath = path.join(dir, 'latest.png');
-      fs.writeFile(fullPath, Buffer.from(base64Data, 'base64'), () => {});
+      this._serializeWrite(() => fs.promises.writeFile(fullPath, Buffer.from(base64Data, 'base64')));
     } catch (e) {}
   }
 
@@ -440,7 +459,8 @@ export class BrowserController extends EventEmitter {
         const dir = path.join(this.workspaceRoot, '.harness', 'screenshots');
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
         screenshotPath = path.join(dir, 'latest.png');
-        await page.screenshot({ path: screenshotPath, type: 'png' });
+        const buf = await page.screenshot({ type: 'png' }).catch(() => null);
+        if (buf) await this._serializeWrite(() => fs.promises.writeFile(screenshotPath, buf));
       } catch (e) {
         // Screenshot capture error
       }
@@ -609,12 +629,24 @@ export class BrowserController extends EventEmitter {
     }
 
     return {
-      success: !navError || (state.url && state.url !== 'about:blank'),
+      success: !navError && !!state.url && state.url !== 'about:blank',
       url: state.url,
       title: state.title,
       error: navError || undefined,
       summary: this.formatBrowserState(state),
     };
+  }
+
+  async _elementCoordsById(page, id) {
+    return page
+      .evaluate(targetId => {
+        const node = document.querySelector(`[data-harness-id="${targetId}"]`);
+        if (!node) return null;
+        const r = node.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return null;
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      }, String(id))
+      .catch(() => null);
   }
 
   // 2. browser_click
@@ -627,11 +659,9 @@ export class BrowserController extends EventEmitter {
     const targetSelector = id !== undefined ? `[data-harness-id="${id}"]` : selector;
 
     let el = await page.$(targetSelector);
-    if (!el && id !== undefined && this.latestState && this.latestState.interactiveElements) {
-      const match = this.latestState.interactiveElements.find(e => e.id === Number(id));
-      if (match && match.x !== undefined && match.y !== undefined) {
-        return await this.clickCoords({ x: match.x, y: match.y });
-      }
+    if (!el && id !== undefined) {
+      const coords = await this._elementCoordsById(page, id);
+      if (coords) return await this.clickCoords(coords);
     }
     if (!el) {
       throw new Error(
@@ -669,10 +699,10 @@ export class BrowserController extends EventEmitter {
     const targetSelector = id !== undefined ? `[data-harness-id="${id}"]` : selector;
 
     let el = await page.$(targetSelector);
-    if (!el && id !== undefined && this.latestState && this.latestState.interactiveElements) {
-      const match = this.latestState.interactiveElements.find(e => e.id === Number(id));
-      if (match && match.x !== undefined && match.y !== undefined) {
-        await page.mouse.click(match.x, match.y);
+    if (!el && id !== undefined) {
+      const coords = await this._elementCoordsById(page, id);
+      if (coords) {
+        await page.mouse.click(coords.x, coords.y);
         return await this.typeText({ text, pressEnter: press_enter });
       }
     }
@@ -686,7 +716,13 @@ export class BrowserController extends EventEmitter {
     if (clear_first) {
       await page.evaluate(sel => {
         const input = document.querySelector(sel);
-        if (input) input.value = '';
+        if (!input) return;
+        const ctor = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+        const setter = Object.getOwnPropertyDescriptor(ctor.prototype, 'value')?.set;
+        if (setter) setter.call(input, '');
+        else input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
       }, targetSelector);
     }
 
@@ -774,6 +810,20 @@ export class BrowserController extends EventEmitter {
     const cdp = await this.ensureCDP();
     const cdpButton = button === 'right' ? 'right' : button === 'middle' ? 'middle' : 'left';
 
+    // Human-like touch: glide the cursor to the target before acting (unless
+    // the caller explicitly wants a pure teleport for a wheel event).
+    if (type !== 'wheel') {
+      await this
+        .humanMouseMove({
+          x: clampedX,
+          y: clampedY,
+          button: type === 'mousemove' ? 'none' : cdpButton,
+          steps: 16,
+          durationMs: 220,
+        })
+        .catch(() => {});
+    }
+
     if (cdp) {
       try {
         if (type === 'click') {
@@ -856,6 +906,213 @@ export class BrowserController extends EventEmitter {
     }
 
     return { success: true, x: clampedX, y: clampedY, type, button: cdpButton };
+  }
+
+  // --- Human-like input layer (smooth cursor + OAuth popup helpers) ---
+
+  _sleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  // Cubic-bezier cursor path with a small perpendicular bend (anti-robotic).
+  _humanMousePath(x0, y0, x1, y1, { steps = 22 } = {}) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy) || 1;
+    const bend = len * 0.12 * (Math.random() - 0.5);
+    const nx = -dy / len;
+    const ny = dx / len;
+    const cx1 = x0 + dx * 0.35 + nx * bend;
+    const cy1 = y0 + dy * 0.35 + ny * bend;
+    const cx2 = x0 + dx * 0.7 + nx * bend * 0.6;
+    const cy2 = y0 + dy * 0.7 + ny * bend * 0.6;
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const mt = 1 - t;
+      const x = mt * mt * mt * x0 + 3 * mt * mt * t * cx1 + 3 * mt * t * t * cx2 + t * t * t * x1;
+      const y = mt * mt * mt * y0 + 3 * mt * mt * t * cy1 + 3 * mt * t * t * cy2 + t * t * t * y1;
+      pts.push([Math.round(x), Math.round(y)]);
+    }
+    return pts;
+  }
+
+  // Move the cursor along a smooth, human-like trajectory to a point.
+  async humanMouseMove({ x, y, button = 'none', steps = 22, durationMs = 260 } = {}) {
+    const page = await this.ensurePage();
+    const cx = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(x) || 0)));
+    const cy = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(y) || 0)));
+    const start = this._lastMouse || {
+      x: Math.round((this.viewportWidth || 1280) / 2),
+      y: Math.round((this.viewportHeight || 800) / 2),
+    };
+    const pts = this._humanMousePath(start.x, start.y, cx, cy, { steps });
+    const stepDelay = Math.max(4, Math.round((durationMs || 260) / pts.length));
+    const cdp = await this.ensureCDP();
+    for (const [px, py] of pts) {
+      if (cdp) {
+        try {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py, button, modifiers: 0 });
+        } catch { /* ignore */ }
+      } else {
+        try {
+          await page.mouse.move(px, py);
+        } catch { /* ignore */ }
+      }
+      await this._sleep(stepDelay + (Math.random() < 0.3 ? 1 + Math.floor(Math.random() * 4) : 0));
+    }
+    this._lastMouse = { x: cx, y: cy };
+    return { success: true, x: cx, y: cy, steps: pts.length, movedFrom: start };
+  }
+
+  // Smooth drag-and-drop: press at the origin, glide with the button held, release.
+  async drag({ fromX, fromY, toX, toY, button = 'left', steps = 28, durationMs = 320 } = {}) {
+    const page = await this.ensurePage();
+    const f = {
+      x: Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(fromX) || 0))),
+      y: Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(fromY) || 0))),
+    };
+    const t = {
+      x: Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(toX) || 0))),
+      y: Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(toY) || 0))),
+    };
+    const btn = button === 'right' ? 'right' : button === 'middle' ? 'middle' : 'left';
+    const cdp = await this.ensureCDP();
+
+    await this.humanMouseMove({ x: f.x, y: f.y, button: 'none' });
+
+    if (cdp) {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: f.x, y: f.y, button: btn, clickCount: 1, modifiers: 0 }).catch(() => {});
+    } else {
+      await page.mouse.down({ button: btn }).catch(() => {});
+    }
+    await this._sleep(40);
+
+    const pts = this._humanMousePath(f.x, f.y, t.x, t.y, { steps });
+    const stepDelay = Math.max(6, Math.round((durationMs || 320) / pts.length));
+    for (const [px, py] of pts) {
+      if (cdp) {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py, button: btn, modifiers: 0 }).catch(() => {});
+      } else {
+        await page.mouse.move(px, py).catch(() => {});
+      }
+      await this._sleep(stepDelay);
+    }
+
+    if (cdp) {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: t.x, y: t.y, button: btn, clickCount: 1, modifiers: 0 }).catch(() => {});
+    } else {
+      await page.mouse.up({ button: btn }).catch(() => {});
+    }
+
+    this._lastMouse = { x: t.x, y: t.y };
+    return { success: true, from: f, to: t, button: btn };
+  }
+
+  // Wait for an OAuth login popup / newly opened window to appear and switch to it.
+  // With includeExisting:true, an already-open non-active page that matches is
+  // also accepted (useful when the popup opened before we were called).
+  async waitForNewTab({ timeout = 15000, urlContains = '', includeExisting = false } = {}) {
+    const started = Date.now();
+    const browser = await this.ensureBrowser();
+    const baseline = new Set(await browser.pages());
+    const candidateFilter = (p) => {
+      if (p.isClosed()) return false;
+      if (this.page && p === this.page) return false; // skip the active tab
+      const u = p.url();
+      if (u === 'about:blank') return false;
+      return !urlContains || u.includes(urlContains);
+    };
+    let found = null;
+    while (Date.now() - started < timeout) {
+      const pages = await browser.pages();
+      found = pages.find((p) => candidateFilter(p) && (includeExisting || !baseline.has(p)));
+      if (found) break;
+      await this._sleep(250);
+    }
+    if (!found) {
+      return { success: false, error: `No new tab/popup appeared within ${timeout}ms`, tabs: await this.listTabs() };
+    }
+    this._previousPage = this.page;
+    this.page = found;
+    this.cdp = null;
+    const state = await this.captureState(found);
+    const pages = await browser.pages();
+    return {
+      success: true,
+      index: pages.indexOf(found),
+      url: state.url,
+      title: state.title,
+      summary: this.formatBrowserState(state),
+    };
+  }
+
+  // Approve an OAuth consent screen: waits for the popup, finds the
+  // "Allow / Authorize / Continue" button and clicks it like a human would.
+  // NOTE: never auto-fills password fields — credentials are entered manually.
+  async approveOAuth({ timeout = 20000, allowTextPattern } = {}) {
+    console.log('[approveOAuth] start');
+    const popup = await this.waitForNewTab({ timeout, includeExisting: true });
+    console.log('[approveOAuth] popup success=' + popup.success);
+    if (!popup.success) return popup;
+
+    const pattern =
+      allowTextPattern instanceof RegExp
+        ? allowTextPattern
+        : allowTextPattern
+          ? new RegExp(allowTextPattern, 'i')
+          : /(?:allow|authorize|grant|continue|sign\s*in|log\s*in|connect|approve|accept|confirm)/i;
+
+    const dom = await this.getDom();
+    console.log('[approveOAuth] getDom els=' + (dom.interactiveElements || []).length);
+    const els = dom.interactiveElements || [];
+    const candidates = els.filter((e) =>
+      pattern.test((e.text || '') + ' ' + (e.ariaLabel || '') + ' ' + (e.href || '')),
+    );
+    console.log('[approveOAuth] candidates=' + candidates.length);
+
+    if (candidates.length === 0) {
+      return {
+        success: false,
+        step: 'popup_opened',
+        popup: popup.url,
+        error:
+          'No authorization/allow button detected in the OAuth popup. Inspect it with browser_get_dom (or switch to its tab index) and click it manually.',
+        interactiveElements: els.map((e) => ({ id: e.id, tag: e.tag, text: e.text })),
+      };
+    }
+
+    const pick = candidates[0];
+    console.log('[approveOAuth] clicking pick id=' + pick.id);
+    await this.clickCoords({ x: pick.x, y: pick.y });
+    console.log('[approveOAuth] clicked');
+    await this._sleep(1200);
+    console.log('[approveOAuth] slept');
+
+    let returned = false;
+    console.log('[approveOAuth] returnToOrigin start, hasPrev=' + !!this._previousPage);
+    if (this._previousPage && !this._previousPage.isClosed()) {
+      try {
+        console.log('[approveOAuth] getting pages');
+        const pages = await (await this.ensureBrowser()).pages();
+        const idx = pages.indexOf(this._previousPage);
+        console.log('[approveOAuth] idx=' + idx + ' pages=' + pages.length);
+        if (idx >= 0) {
+          await this.switchToTab(idx);
+          returned = true;
+          console.log('[approveOAuth] switched back, returned=' + returned);
+        }
+      } catch (e) {
+        console.log('[approveOAuth] returnToOrigin error: ' + e.message);
+      }
+    }
+
+    return {
+      success: true,
+      approvedButton: { id: pick.id, tag: pick.tag, text: pick.text.slice(0, 80) },
+      url: pick.href || null,
+      returnedToOrigin: returned,
+    };
   }
 
   // Low-latency unified keyboard event dispatcher (CDP + fallback)
@@ -1232,8 +1489,8 @@ export class BrowserController extends EventEmitter {
     const buffer = fs.readFileSync(fullPath);
     const base64 = buffer.toString('base64');
 
-    // Also update latest.png
-    fs.copyFileSync(fullPath, path.join(dir, 'latest.png'));
+    // Also update latest.png (single-writer via serialize queue)
+    await this._serializeWrite(() => fs.promises.copyFile(fullPath, path.join(dir, 'latest.png')));
 
     return {
       success: true,
@@ -1420,6 +1677,7 @@ export class BrowserController extends EventEmitter {
     this.isScreencasting = false;
     this.lastFrameData = null;
     if (this.browser) {
+      this._intentionalClose = true;
       await this.browser.close().catch(() => {});
       this.browser = null;
       this.page = null;
