@@ -12,6 +12,7 @@ import { mcpManager } from '../mcpManager.js';
 import { agentMemory } from '../memory.js';
 import { summarizeContext } from '../lib/contextBudget.js';
 import * as githubLib from '../lib/github.js';
+import { bookmarkStore } from '../lib/bookmarks.js';
 
 const execPromise = util.promisify(exec);
 
@@ -773,6 +774,44 @@ export class ToolRegistry {
             section: { type: 'string', enum: ['chat', 'code', 'shared'], description: 'Consolidate only this section (default all)' },
             minSimilarity: { type: 'number', description: 'Similarity threshold 0..1 (default 0.3)' },
           },
+        },
+      },
+      {
+        name: 'bookmark_save',
+        description:
+          'Save an assistant answer as a bookmark. The stored copy survives regenerating, editing, or rewinding the chat.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            text: { type: 'string', description: 'The answer text to save' },
+            conversationId: { type: 'string', description: 'Optional conversation id' },
+            source: { type: 'string', description: 'Optional source label (e.g. chat/code)' },
+          },
+          required: ['text'],
+        },
+      },
+      {
+        name: 'bookmark_list',
+        description: 'List saved bookmarks (most recent first).',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            limit: { type: 'integer', description: 'Max results (default 500)' },
+          },
+        },
+      },
+      {
+        name: 'bookmark_remove',
+        description: 'Remove a saved bookmark by its id.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'integer', description: 'Bookmark id to remove' },
+          },
+          required: ['id'],
         },
       },
       // Context budget / awareness tool
@@ -2332,6 +2371,24 @@ export class ToolRegistry {
       case 'memory_consolidate': {
         const res = agentMemory.consolidate({ section: args.section, minSimilarity: args.minSimilarity });
         return { success: true, digests: res.digests, reviewed: res.reviewed, originalsKept: res.originalsKept };
+      }
+
+      case 'bookmark_save': {
+        const res = bookmarkStore.add({ text: args.text, conversationId: args.conversationId, source: args.source });
+        if (res.error) return { error: res.error };
+        return { success: true, id: res.bookmark.id, message: `Bookmark #${res.bookmark.id} saved.` };
+      }
+
+      case 'bookmark_list': {
+        return { success: true, items: bookmarkStore.list({ limit: args.limit || 500 }) };
+      }
+
+      case 'bookmark_remove': {
+        const res = bookmarkStore.remove(args.id);
+        return {
+          success: res.success,
+          message: res.success ? `Bookmark #${args.id} removed.` : `Bookmark #${args.id} not found.`,
+        };
       }
 
       case 'context_status': {
