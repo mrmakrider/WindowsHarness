@@ -38,11 +38,26 @@ export class BrowserController extends EventEmitter {
     this.isLaunching = false;
     this._writeChain = Promise.resolve();
     this._intentionalClose = false;
+    this._launchPromise = null;
+    this.autoAcceptDialogs = process.env.BROWSER_AUTOACCEPT_DIALOGS === 'true';
+    this.disableWebSecurity = process.env.BROWSER_DISABLE_WEB_SECURITY !== 'false';
     this.isHeadless = process.env.EDGE_HEADLESS !== 'false';
   }
 
   setWorkspace(newWs) {
     this.workspaceRoot = newWs;
+  }
+
+  /** Opt in to auto-accepting JS dialogs (default: dismiss/suppress). */
+  setAutoAcceptDialogs(enabled) {
+    this.autoAcceptDialogs = !!enabled;
+    return { autoAcceptDialogs: this.autoAcceptDialogs };
+  }
+
+  /** Toggle the global web-security bypass used at launch (default preserves prior behavior). */
+  setDisableWebSecurity(enabled) {
+    this.disableWebSecurity = !!enabled;
+    return { disableWebSecurity: this.disableWebSecurity };
   }
 
   async setHeadlessMode(headless = true) {
@@ -76,6 +91,18 @@ export class BrowserController extends EventEmitter {
       return this.browser;
     }
 
+    // Single-flight: concurrent callers share one launch.
+    if (this._launchPromise) return this._launchPromise;
+    const p = this._launch();
+    this._launchPromise = p;
+    try {
+      return await p;
+    } finally {
+      this._launchPromise = null;
+    }
+  }
+
+  async _launch() {
     const executablePath = this.findEdgeExecutable();
     if (!executablePath) {
       throw new Error('Microsoft Edge or Chrome executable not found. Please install Microsoft Edge on Windows.');
@@ -88,10 +115,16 @@ export class BrowserController extends EventEmitter {
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
         '--disable-gpu',
-        '--disable-web-security',
         '--disable-features=IsolateOrigins,site-per-process',
-        '--allow-running-insecure-content',
       ];
+
+      // The global web-security bypass is OFF by default when explicitly disabled.
+      // It is kept on by default to preserve workspace `file://` preview behavior;
+      // operators can disable it via setDisableWebSecurity(false) / env
+      // BROWSER_DISABLE_WEB_SECURITY=false once previews are served over localhost.
+      if (this.disableWebSecurity) {
+        args.push('--disable-web-security', '--allow-running-insecure-content');
+      }
 
       if (!this.isHeadless) {
         // Position visible native Edge window on right side of desktop (side-by-side)
@@ -197,16 +230,23 @@ export class BrowserController extends EventEmitter {
       this.emit('page_error', entry);
     });
 
-    // Auto-handle JavaScript dialogs (alert, confirm, prompt) so page never hangs
+    // Handle JavaScript dialogs (alert, confirm, prompt) so the page never hangs.
+    // Default: dismiss/suppress (mirrors upstream, avoids blindly confirming destructive
+    // prompts). Auto-accept is opt-in via setAutoAcceptDialogs(true) / env
+    // BROWSER_AUTOACCEPT_DIALOGS=true.
     page.on('dialog', async dialog => {
       const entry = {
         level: 'INFO',
-        message: `[Auto-handled ${dialog.type()}] ${dialog.message()}`,
+        message: `[${this.autoAcceptDialogs ? 'Auto-accepted' : 'Dismissed'} ${dialog.type()}] ${dialog.message()}`,
         timestamp: new Date().toISOString(),
       };
       this.consoleLogs.push(entry);
       this.emit('console_log', entry);
-      await dialog.accept().catch(() => dialog.dismiss().catch(() => {}));
+      if (this.autoAcceptDialogs) {
+        await dialog.accept().catch(() => dialog.dismiss().catch(() => {}));
+      } else {
+        await dialog.dismiss().catch(() => {});
+      }
     });
 
     return page;
@@ -215,20 +255,32 @@ export class BrowserController extends EventEmitter {
   async ensureCDP() {
     const page = await this.ensurePage();
     if (this.cdp) {
-      try {
-        if (
-          this.cdp.connection &&
-          (typeof this.cdp.connection.isConnected === 'function' ? this.cdp.connection.isConnected() : true)
-        ) {
-          return this.cdp;
-        }
-      } catch (e) {
+      // A CDP session is bound to the page it was created on. If we switched tabs
+      // (and a switch path forgot to null `this.cdp`), drop the stale session so a
+      // fresh one is created for the current page.
+      if (this.cdp._page && this.cdp._page !== page) {
+        const stale = this.cdp;
         this.cdp = null;
+        try {
+          stale.detach?.();
+        } catch { /* ignore */ }
+      } else {
+        try {
+          if (
+            this.cdp.connection &&
+            (typeof this.cdp.connection.isConnected === 'function' ? this.cdp.connection.isConnected() : true)
+          ) {
+            return this.cdp;
+          }
+        } catch (e) {
+          this.cdp = null;
+        }
       }
     }
 
     try {
       this.cdp = await page.createCDPSession();
+      this.cdp._page = page;
 
       this.cdp.on('Page.screencastFrame', async ({ data, sessionId, metadata }) => {
         this.lastFrameData = data;

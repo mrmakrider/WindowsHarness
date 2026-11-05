@@ -111,3 +111,43 @@ test('_serializeWrite queues disk writes so they never interleave', async () => 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('dialog and web-security defaults are safe; setters reflect them', () => {
+  const ctrl = new BrowserController(mkworkspace());
+  assert.equal(ctrl.autoAcceptDialogs, false); // dismiss by default
+  assert.equal(ctrl.disableWebSecurity, true); // preserved for file:// previews
+  assert.equal(ctrl.setAutoAcceptDialogs(true).autoAcceptDialogs, true);
+  assert.equal(ctrl.setDisableWebSecurity(false).disableWebSecurity, false);
+});
+
+test('ensureBrowser is single-flight under concurrent calls', async () => {
+  const ctrl = new BrowserController(mkworkspace());
+  let launches = 0;
+  ctrl._launch = async () => {
+    launches += 1;
+    await new Promise((r) => setTimeout(r, 30));
+    return { connected: true };
+  };
+  const [a, b] = await Promise.all([ctrl.ensureBrowser(), ctrl.ensureBrowser()]);
+  assert.equal(launches, 1);
+  assert.equal(a, b);
+});
+
+test('ensureCDP rebinds when the active tab changed', async () => {
+  const ctrl = new BrowserController(mkworkspace());
+  let made = 0;
+  const mkPage = () => ({
+    createCDPSession: async () => {
+      made += 1;
+      return { connection: { isConnected: () => true }, send: async () => {}, on: () => {} };
+    },
+  });
+  const p1 = mkPage();
+  const p2 = mkPage();
+  ctrl.ensurePage = async () => p1;
+  const s1 = await ctrl.ensureCDP();
+  ctrl.ensurePage = async () => p2; // simulate tab switch
+  const s2 = await ctrl.ensureCDP();
+  assert.notEqual(s1, s2);
+  assert.equal(made, 2);
+});
