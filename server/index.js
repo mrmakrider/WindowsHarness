@@ -22,6 +22,7 @@ import { AgentEngine } from './agentEngine.js';
 import { TerminalSession } from './terminal.js';
 import { checkpointManager } from './checkpoint.js';
 import { browserController } from './browser/browserController.js';
+import * as cookieImporter from './browser/cookieImport.js';
 import { generateRepoMap } from './repomap.js';
 import { mcpManager } from './mcpManager.js';
 import { parsePaste } from './lib/mcpConfigParser.js';
@@ -1889,6 +1890,31 @@ app.post('/api/browser/mode', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Cookie import from the user's real Edge/Chrome profile. This lets the harness
+// carry over real-browser logins (cookies) without re-authenticating.
+app.get('/api/browser/cookies/stores', (req, res) => {
+  try {
+    const stores = cookieImporter.findCookieStores();
+    res.json({ stores });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/browser/cookies/import', async (req, res) => {
+  try {
+    const { domains } = req.body || {};
+    await browserController.ensureBrowser();
+    const result = await cookieImporter.importCookiesIntoController(browserController, { domains });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    // A locked source browser (the user's Edge/Chrome is open) is a recoverable
+    // condition, not a server fault — surface it as a 409 conflict.
+    const locked = /locked|running|could not read|close edge/i.test(String(err.message));
+    res.status(locked ? 409 : 500).json({ error: err.message });
   }
 });
 

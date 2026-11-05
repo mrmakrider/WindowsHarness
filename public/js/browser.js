@@ -146,6 +146,44 @@ function setupDedicatedBrowser() {
       }
     });
   }
+  const importCookiesBtn = document.getElementById('browserImportCookiesBtn');
+  if (importCookiesBtn) {
+    importCookiesBtn.addEventListener('click', async () => {
+      let domains = null;
+      try {
+        const storesRes = await fetch('/api/browser/cookies/stores');
+        const storesData = await storesRes.json();
+        const stores = (storesData.stores || []).map((s) => `${s.vendor} · ${s.profile}`);
+        const promptText =
+          'Optionally enter domains to import (comma-separated, e.g. deepseek.com, chatgpt.com). ' +
+          `Leave empty to import all cookies from your real browser.\n\nAvailable profiles:\n${stores.join('\n') || '(none found)'}`;
+        const typed = await showPrompt(promptText, { title: 'Import cookies from my browser' });
+        if (typed === null) return;
+        if (typed.trim()) {
+          domains = typed.split(',').map((d) => d.trim()).filter(Boolean);
+        }
+      } catch (e) {
+        showToast('Could not read browser profiles.', 'warning');
+        return;
+      }
+      showToast('Importing cookies from your browser…', 'info');
+      try {
+        const res = await fetch('/api/browser/cookies/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ domains }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Imported ${data.injected} cookie(s). Reload the page to use them.`, 'success');
+        } else {
+          showToast(`Import failed: ${data.error || 'unknown error'}`, 'error');
+        }
+      } catch (e) {
+        showToast('Cookie import failed.', 'error');
+      }
+    });
+  }
   const sessionView = document.getElementById('browserSessionView');
   const iframeView = document.getElementById('previewFrame');
   const btnSession = document.getElementById('btnViewSession');
