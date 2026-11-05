@@ -157,3 +157,21 @@ test('_retry alias works for back-compat', async () => {
   }, { attempts: 3, delayMs: 1 });
   assert.equal(out, 'done');
 });
+
+test('setProfileDir resolves and creates a persistent profile directory', () => {
+  const ws = mkworkspace();
+  try {
+    const ctrl = new BrowserController(ws);
+    assert.equal(ctrl.profileDir, null);
+    const prof = path.join(ws, 'nested', 'profile');
+    const res = ctrl.setProfileDir(prof);
+    assert.ok(res.profileDir, 'returns the resolved profileDir');
+    assert.equal(ctrl.profileDir, path.resolve(prof));
+    assert.ok(fs.existsSync(ctrl.profileDir), 'profile directory is created');
+    // null disables persistence
+    ctrl.setProfileDir(null);
+    assert.equal(ctrl.profileDir, null);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});

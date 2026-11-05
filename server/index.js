@@ -141,6 +141,11 @@ let terminalSession = new TerminalSession(activeWorkspace);
 // DeepSeek; without it those sites fail to load chunks.
 browserController.isHeadless = settings.browserHeadless !== false;
 
+// Use a persistent browser profile so logins (cookies / localStorage) survive
+// server restarts and headless↔visible toggles. Without this, every browser
+// relaunch starts from a clean slate and the user has to re-authenticate.
+browserController.setProfileDir(path.join(USER_DATA_DIR, 'browser-profile'));
+
 // --- ChatBridge (hosted-LLM continuity layer) — mounted for the internal browser ---
 app.use('/chatbridge', chatbridgeRouter({
   dataDir: USER_DATA_DIR,

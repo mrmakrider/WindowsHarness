@@ -202,3 +202,27 @@ test('headless Edge: file:// workspace page still renders with bypass OFF', asyn
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('persistent profile: expiring cookies survive a browser relaunch', async (t) => {
+  if (!edgeAvailable()) return t.skip('Microsoft Edge / Chrome not installed');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-persist-'));
+  const ctrl = new BrowserController(dir);
+  ctrl.setProfileDir(path.join(dir, 'profile'));
+  try {
+    await ctrl.ensureBrowser();
+    const expires = Math.floor(Date.now() / 1000) + 3600;
+    await ctrl.context.addCookies([
+      { name: 'sess_token', value: 'persisted', domain: 'example.com', path: '/', expires, httpOnly: true },
+    ]);
+    await ctrl.close();
+
+    await ctrl.ensureBrowser();
+    const cookies = await ctrl.context.cookies('https://example.com');
+    const hit = cookies.find((c) => c.name === 'sess_token');
+    assert.ok(hit, 'expiring cookie should survive the relaunch');
+    assert.equal(hit.value, 'persisted');
+  } finally {
+    await ctrl.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

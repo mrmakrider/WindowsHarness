@@ -100,6 +100,22 @@ export class BrowserController extends EventEmitter {
     this.autoAcceptDialogs = process.env.BROWSER_AUTOACCEPT_DIALOGS === 'true';
     this.disableWebSecurity = process.env.BROWSER_DISABLE_WEB_SECURITY === 'true';
     this.isHeadless = process.env.EDGE_HEADLESS !== 'false';
+    // Optional persistent profile directory. When set, the browser runs on a
+    // fixed profile (launchPersistentContext) so cookies / login state survive
+    // restarts and headless↔visible toggles. When null, an ephemeral in-memory
+    // context is used (default, used by tests).
+    this.profileDir = null;
+  }
+
+  /**
+   * Enable a persistent browser profile so logins survive restarts.
+   * @param {string|null} dir Absolute path to the profile directory (or null to
+   *   return to ephemeral contexts). The directory is created if missing.
+   */
+  setProfileDir(dir) {
+    this.profileDir = dir ? path.resolve(dir) : null;
+    if (this.profileDir) fs.mkdirSync(this.profileDir, { recursive: true });
+    return { profileDir: this.profileDir };
   }
 
   setWorkspace(newWs) {
@@ -156,11 +172,25 @@ export class BrowserController extends EventEmitter {
       launchOpts.args.push('--disable-web-security', '--allow-running-insecure-content');
     }
 
-    this.browser = await chromium.launch(launchOpts);
-    this.context = await this.browser.newContext({
-      viewport: { width: this.viewportWidth, height: this.viewportHeight },
-      acceptDownloads: true,
-    });
+    if (this.profileDir) {
+      // Persistent profile: reuse a fixed profile directory so cookies and
+      // login state persist across restarts and headless↔visible toggles.
+      const ctx = await chromium.launchPersistentContext(this.profileDir, {
+        ...launchOpts,
+        viewport: { width: this.viewportWidth, height: this.viewportHeight },
+        acceptDownloads: true,
+      });
+      this.context = ctx;
+      this.browser = ctx.browser() || null;
+      this._persistentLaunch = true;
+    } else {
+      this.browser = await chromium.launch(launchOpts);
+      this.context = await this.browser.newContext({
+        viewport: { width: this.viewportWidth, height: this.viewportHeight },
+        acceptDownloads: true,
+      });
+      this._persistentLaunch = false;
+    }
 
     this.browser.on('disconnected', () => {
       const browser = this.browser;
@@ -882,7 +912,11 @@ export class BrowserController extends EventEmitter {
     this.isHeadless = headless;
     if (this.browser) {
       this._intentionalClose = true;
-      await this.browser.close().catch(() => {});
+      if (this._persistentLaunch && this.context) {
+        await this.context.close().catch(() => {});
+      } else {
+        await this.browser.close().catch(() => {});
+      }
       this.browser = null;
       this.context = null;
       this.page = null;
@@ -993,7 +1027,11 @@ export class BrowserController extends EventEmitter {
     this.lastFrameData = null;
     if (this.browser) {
       this._intentionalClose = true;
-      await this.browser.close().catch(() => {});
+      if (this._persistentLaunch && this.context) {
+        await this.context.close().catch(() => {});
+      } else {
+        await this.browser.close().catch(() => {});
+      }
       this.browser = null;
       this.context = null;
       this.page = null;
