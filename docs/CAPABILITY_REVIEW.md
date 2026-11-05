@@ -83,3 +83,20 @@ available"; never assume a feature works just because it is listed here.
    `curl` the endpoint, or drive it via the browser) before being marked done.
 4. **Security**: run `secret_scan` (tool or CI) on every PR; keep secrets out of the repo.
 5. **Track gaps**: issues with `enhancement` label; update section 2 as items ship.
+
+## 6. Upstream (AndroidHarness 3.2) parity — added on `feat/upstream-integration`
+
+Each landed as its own verified commit (unit tests + lint 0 errors).
+
+| Capability | Tool(s) | Tests |
+| --- | --- | --- |
+| GitHub pull requests | `create_pull_request` | `tests/github.test.js` |
+| Live context pill | composer UI (`#contextLivePill`) | — |
+| Memory sections / configurable limit / consolidation | `memory_consolidate` | `tests/memory-upgrade.test.js` |
+| Saved answers (bookmarks) | `bookmark_save` / `bookmark_list` / `bookmark_remove` | `tests/bookmarks.test.js` |
+| Verification cards | `verify_change` | `tests/verify.test.js` |
+| Workspace harness config (read-only, secret-redacted) | `harness_config` | `tests/harnessConfig.test.js` |
+| Structural code graph (CodeGraph) | `code_graph` | `tests/codegraph.test.js` |
+| Subagents (bounded) | `subagent_run` | — |
+
+Tool count: 64 → 84. See commit history details branch for details.
