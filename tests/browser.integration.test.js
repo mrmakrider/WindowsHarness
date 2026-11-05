@@ -161,6 +161,28 @@ test('headless Edge: localhost HTTP + same-origin fetch works with web-security 
   }
 });
 
+test('headless Edge: listTabs() resolves real page titles (not empty strings)', async (t) => {
+  if (!edgeAvailable()) return t.skip('Microsoft Edge / Chrome not installed');
+  const ctrl = new BrowserController();
+  const server = await startFixtureServer();
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const nav = await ctrl.navigate(base);
+    assert.equal(nav.success, true, `navigate failed: ${nav.error}`);
+
+    await new Promise((r) => setTimeout(r, 400)); // let the title settle
+
+    const tabs = await ctrl.listTabs();
+    assert.ok(Array.isArray(tabs) && tabs.length >= 1, 'should report at least one tab');
+    const tab = tabs[0];
+    assert.equal(tab.title, 'Fixture', `expected resolved page title "Fixture", got ${JSON.stringify(tab.title)}`);
+    assert.equal(String(tab.url).replace(/\/$/, ''), base, 'tab url should match the fixture origin');
+  } finally {
+    await ctrl.close();
+    server.close();
+  }
+});
+
 test('headless Edge: file:// workspace page still renders with bypass OFF', async (t) => {
   if (!edgeAvailable()) return t.skip('Microsoft Edge / Chrome not installed');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-int-'));

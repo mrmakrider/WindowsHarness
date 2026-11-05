@@ -750,7 +750,22 @@ export class BrowserController extends EventEmitter {
 
   async listTabs() {
     const pages = this.context ? this.context.pages() : [];
-    return pages.map((p, i) => ({ index: i, url: p.url(), title: p.isClosed() ? '(closed)' : '', active: p === this.page }));
+    const results = [];
+    for (let i = 0; i < pages.length; i++) {
+      const p = pages[i];
+      let title = '';
+      if (!p.isClosed()) {
+        try {
+          title = (await p.title()).trim();
+        } catch (e) {
+          title = '';
+        }
+      } else {
+        title = '(closed)';
+      }
+      results.push({ index: i, url: p.url(), title, active: p === this.page });
+    }
+    return results;
   }
 
   async switchTab(index) {
