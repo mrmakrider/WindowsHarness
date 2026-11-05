@@ -115,9 +115,9 @@ test('_serializeWrite queues disk writes so they never interleave', async () => 
 test('dialog and web-security defaults are safe; setters reflect them', () => {
   const ctrl = new BrowserController(mkworkspace());
   assert.equal(ctrl.autoAcceptDialogs, false); // dismiss by default
-  assert.equal(ctrl.disableWebSecurity, true); // preserved for file:// previews
+  assert.equal(ctrl.disableWebSecurity, false); // bypass off by default
   assert.equal(ctrl.setAutoAcceptDialogs(true).autoAcceptDialogs, true);
-  assert.equal(ctrl.setDisableWebSecurity(false).disableWebSecurity, false);
+  assert.equal(ctrl.setDisableWebSecurity(true).disableWebSecurity, true);
 });
 
 test('ensureBrowser is single-flight under concurrent calls', async () => {

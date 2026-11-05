@@ -40,7 +40,7 @@ export class BrowserController extends EventEmitter {
     this._intentionalClose = false;
     this._launchPromise = null;
     this.autoAcceptDialogs = process.env.BROWSER_AUTOACCEPT_DIALOGS === 'true';
-    this.disableWebSecurity = process.env.BROWSER_DISABLE_WEB_SECURITY !== 'false';
+    this.disableWebSecurity = process.env.BROWSER_DISABLE_WEB_SECURITY === 'true';
     this.isHeadless = process.env.EDGE_HEADLESS !== 'false';
   }
 
@@ -118,10 +118,9 @@ export class BrowserController extends EventEmitter {
         '--disable-features=IsolateOrigins,site-per-process',
       ];
 
-      // The global web-security bypass is OFF by default when explicitly disabled.
-      // It is kept on by default to preserve workspace `file://` preview behavior;
-      // operators can disable it via setDisableWebSecurity(false) / env
-      // BROWSER_DISABLE_WEB_SECURITY=false once previews are served over localhost.
+      // Global web-security bypass is OFF by default. Re-enable when you need
+      // cross-origin XHR from `file://` workspace pages, via setDisableWebSecurity(true)
+      // or env BROWSER_DISABLE_WEB_SECURITY=true.
       if (this.disableWebSecurity) {
         args.push('--disable-web-security', '--allow-running-insecure-content');
       }
