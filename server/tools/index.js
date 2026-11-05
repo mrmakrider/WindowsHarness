@@ -11,6 +11,7 @@ import { assessCommandSafety } from '../lib/security.js';
 import { mcpManager } from '../mcpManager.js';
 import { agentMemory } from '../memory.js';
 import { summarizeContext } from '../lib/contextBudget.js';
+import * as githubLib from '../lib/github.js';
 
 const execPromise = util.promisify(exec);
 
@@ -623,6 +624,21 @@ export class ToolRegistry {
             artifactId: { type: 'string', description: 'Unique identifier for updates' },
           },
           required: ['title', 'html'],
+        },
+      },
+      {
+        name: 'create_pull_request',
+        description:
+          'Open a GitHub pull request for the current branch after committing/pushing. Derives repo/head/base from git, refuses duplicates, and generates title/body from commits & changed files.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            base: { type: 'string', description: 'Target base branch (default: repository default branch)' },
+            head: { type: 'string', description: 'Source branch (default: current branch)' },
+            title: { type: 'string', description: 'PR title (default: first commit subject)' },
+            body: { type: 'string', description: 'PR description (default: generated from commits + diff stat)' },
+          },
         },
       },
       {
@@ -1988,6 +2004,17 @@ export class ToolRegistry {
           previewUrl: `/api/artifacts/${id}.html`,
           message: `Artifact '${args.title}' created successfully.`,
         };
+      }
+
+      case 'create_pull_request': {
+        const ghCfg = mcpManager.getServers().find((s) => s.id === 'github-mcp');
+        const token = ghCfg && ghCfg.env ? ghCfg.env.GITHUB_PERSONAL_ACCESS_TOKEN : '';
+        try {
+          const result = await githubLib.createPullRequest({ token, cwd: this.workspaceRoot, ...args });
+          return result;
+        } catch (e) {
+          return { error: e.message };
+        }
       }
 
       case 'doctor': {
