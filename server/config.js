@@ -20,6 +20,7 @@ const DEFAULT_SETTINGS = {
   autoUpdateIntervalMinutes: 30,
   autoUpdateEnabled: true,
   shellPreference: 'powershell', // 'powershell' | 'cmd'
+  browserHeadless: true, // headless Edge (true) vs visible Native Edge window (false). Visible mode is required to pass AWS WAF bot challenges on sites like DeepSeek.
   providers: {
     custom: {
       id: 'custom',

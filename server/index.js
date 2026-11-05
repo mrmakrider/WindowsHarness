@@ -136,6 +136,11 @@ skillsManager.setWorkspace(activeWorkspace);
 const agentEngine = new AgentEngine(toolRegistry, configManager);
 let terminalSession = new TerminalSession(activeWorkspace);
 
+// Apply persisted browser headless preference (default headless). Visible /
+// non-headless mode is required to pass AWS WAF bot challenges on sites like
+// DeepSeek; without it those sites fail to load chunks.
+browserController.isHeadless = settings.browserHeadless !== false;
+
 // --- ChatBridge (hosted-LLM continuity layer) — mounted for the internal browser ---
 app.use('/chatbridge', chatbridgeRouter({
   dataDir: USER_DATA_DIR,
@@ -1875,6 +1880,7 @@ app.post('/api/browser/mode', async (req, res) => {
   try {
     const headless = req.body.headless !== false;
     const result = await browserController.setHeadlessMode(headless);
+    configManager.saveSettings({ browserHeadless: headless });
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
