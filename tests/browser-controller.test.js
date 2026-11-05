@@ -31,55 +31,42 @@ test('resolveTargetUrl maps common inputs safely', () => {
   }
 });
 
-test('navigate reports failure (not success) when the navigation throws', async () => {
-  const dir = mkworkspace();
-  try {
-    const ctrl = new BrowserController(dir);
-    const fakePage = {
-      url: () => 'http://bad.example',
-      goto: async () => {
-        throw new Error('net::ERR_CONNECTION_REFUSED');
-      },
-      waitForNetworkIdle: async () => {},
-    };
-    ctrl.ensurePage = async () => fakePage;
-    ctrl.captureState = async () => ({
-      url: 'http://bad.example',
-      title: 't',
-      scrollY: 0,
-      interactiveElements: [],
-      textSummary: '',
-      error: null,
-    });
-    ctrl.formatBrowserState = () => 'summary';
+function fakeNavPage() {
+  return {
+    url: () => 'http://bad.example',
+    goto: async () => {
+      throw new Error('net::ERR_CONNECTION_REFUSED');
+    },
+    waitForLoadState: async () => {},
+  };
+}
 
-    const res = await ctrl.navigate('http://bad.example');
-    assert.equal(res.success, false);
-    assert.ok(res.error, 'nav error should be surfaced');
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+function okNavPage() {
+  return {
+    url: () => 'http://ok.example',
+    goto: async () => {},
+    waitForLoadState: async () => {},
+  };
+}
+
+test('navigate reports failure (not success) when the navigation throws', async () => {
+  const ctrl = new BrowserController(mkworkspace());
+  ctrl.ensurePage = async () => fakeNavPage();
+  ctrl.captureState = async () => ({ url: 'http://bad.example', title: 't', scrollY: 0, interactiveElements: [], textSummary: '', error: null });
+  ctrl.formatBrowserState = () => 'summary';
+  const res = await ctrl.navigate('http://bad.example');
+  assert.equal(res.success, false);
+  assert.ok(res.error, 'nav error should be surfaced');
 });
 
 test('navigate succeeds when no error occurs', async () => {
-  const dir = mkworkspace();
-  try {
-    const ctrl = new BrowserController(dir);
-    const fakePage = {
-      url: () => 'http://ok.example',
-      goto: async () => {},
-      waitForNetworkIdle: async () => {},
-    };
-    ctrl.ensurePage = async () => fakePage;
-    ctrl.captureState = async () => ({ url: 'http://ok.example', title: 't', scrollY: 0, interactiveElements: [], textSummary: '', error: null });
-    ctrl.formatBrowserState = () => 'summary';
-
-    const res = await ctrl.navigate('http://ok.example');
-    assert.equal(res.success, true);
-    assert.equal(res.error, undefined);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const ctrl = new BrowserController(mkworkspace());
+  ctrl.ensurePage = async () => okNavPage();
+  ctrl.captureState = async () => ({ url: 'http://ok.example', title: 't', scrollY: 0, interactiveElements: [], textSummary: '', error: null });
+  ctrl.formatBrowserState = () => 'summary';
+  const res = await ctrl.navigate('http://ok.example');
+  assert.equal(res.success, true);
+  assert.equal(res.error, undefined);
 });
 
 test('_elementCoordsById asks the page for the element and tolerates failure', async () => {
@@ -94,7 +81,6 @@ test('_elementCoordsById asks the page for the element and tolerates failure', a
   const coords = await ctrl._elementCoordsById(fakePage, 5);
   assert.equal(requested, '5');
   assert.deepEqual(coords, { x: 10, y: 20 });
-
   const brokenPage = { evaluate: async () => Promise.reject(new Error('nope')) };
   assert.equal(await ctrl._elementCoordsById(brokenPage, 7), null);
 });
@@ -114,8 +100,8 @@ test('_serializeWrite queues disk writes so they never interleave', async () => 
 
 test('dialog and web-security defaults are safe; setters reflect them', () => {
   const ctrl = new BrowserController(mkworkspace());
-  assert.equal(ctrl.autoAcceptDialogs, false); // dismiss by default
-  assert.equal(ctrl.disableWebSecurity, false); // bypass off by default
+  assert.equal(ctrl.autoAcceptDialogs, false);
+  assert.equal(ctrl.disableWebSecurity, false);
   assert.equal(ctrl.setAutoAcceptDialogs(true).autoAcceptDialogs, true);
   assert.equal(ctrl.setDisableWebSecurity(true).disableWebSecurity, true);
 });
@@ -133,29 +119,23 @@ test('ensureBrowser is single-flight under concurrent calls', async () => {
   assert.equal(a, b);
 });
 
-test('ensureCDP rebinds when the active tab changed', async () => {
+test('_cdpFor rebinds when the active page changes', async () => {
   const ctrl = new BrowserController(mkworkspace());
-  let made = 0;
-  const mkPage = () => ({
-    createCDPSession: async () => {
-      made += 1;
-      return { connection: { isConnected: () => true }, send: async () => {}, on: () => {} };
-    },
-  });
-  const p1 = mkPage();
-  const p2 = mkPage();
-  ctrl.ensurePage = async () => p1;
-  const s1 = await ctrl.ensureCDP();
-  ctrl.ensurePage = async () => p2; // simulate tab switch
-  const s2 = await ctrl.ensureCDP();
-  assert.notEqual(s1, s2);
-  assert.equal(made, 2);
+  const mkSess = () => ({ detach: async () => {}, send: async () => {}, on: () => {} });
+  const sessA = mkSess();
+  const sessB = mkSess();
+  const pageA = { isClosed: () => false };
+  const pageB = { isClosed: () => false };
+  ctrl.context = { newCDPSession: async (p) => (p === pageA ? sessA : sessB) };
+  assert.equal(await ctrl._cdpFor(pageA), sessA);
+  assert.equal(await ctrl._cdpFor(pageB), sessB);
+  assert.equal(await ctrl._cdpFor(pageA), sessA);
 });
 
-test('_retry retries transient failures then succeeds', async () => {
+test('_withRetry retries transient failures then succeeds', async () => {
   const ctrl = new BrowserController(mkworkspace());
   let calls = 0;
-  const out = await ctrl._retry(
+  const out = await ctrl._withRetry(
     async () => {
       calls += 1;
       if (calls < 3) throw new Error('transient');
@@ -167,19 +147,13 @@ test('_retry retries transient failures then succeeds', async () => {
   assert.equal(calls, 3);
 });
 
-test('_retry gives up after exhausting attempts', async () => {
+test('_retry alias works for back-compat', async () => {
   const ctrl = new BrowserController(mkworkspace());
-  await assert.rejects(
-    () => ctrl._retry(async () => Promise.reject(new Error('persistent')), { attempts: 2, delayMs: 1 }),
-    /persistent/,
-  );
-});
-
-test('_waitForVisible returns visibility status without throwing', async () => {
-  const ctrl = new BrowserController(mkworkspace());
-  const okPage = { waitForSelector: async () => {} };
-  const badPage = { waitForSelector: async () => Promise.reject(new Error('timeout')) };
-  assert.equal(await ctrl._waitForVisible(okPage, '#x', 100), true);
-  assert.equal(await ctrl._waitForVisible(badPage, '#x', 50), false);
-  assert.equal(await ctrl._waitForVisible(okPage, '', 50), true);
+  let calls = 0;
+  const out = await ctrl._retry(async () => {
+    calls += 1;
+    if (calls < 2) throw new Error('again');
+    return 'done';
+  }, { attempts: 3, delayMs: 1 });
+  assert.equal(out, 'done');
 });

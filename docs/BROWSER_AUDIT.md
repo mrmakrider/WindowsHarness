@@ -1,6 +1,9 @@
 # Browser Controller Audit & Follow-up
 
-Scope: `server/browser/browserController.js` (Puppeteer-core over Microsoft Edge/Chrome on Windows).
+Scope: `server/browser/browserController.js`.
+
+**Engine (current):** rebuilt from scratch on **Playwright core 1.64** (Microsoft Edge via resolved executablePath, headless by default). Reliability comes from Playwright's actionability auto-waiting (visible / stable / receives-events / enabled). Live preview screencast uses a CDP session (`context.newCDPSession`). Puppeteer is no longer used.
+
 Audited against upstream AndroidHarness `BrowserController.kt` / `ArtifactWebView.kt` patterns.
 
 ## Fixed (committed)
