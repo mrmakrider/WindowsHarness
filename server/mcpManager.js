@@ -703,11 +703,16 @@ export class McpManager {
         'The server did not advertise an OAuth provider. If it uses a static token instead, add it as a header (e.g. "Authorization: Bearer …") in the server\'s edit dialog.',
       );
     }
-    const registered = await oauth.registerClient({ fetchFn: fetch, ctx });
+    const receiver = await oauth.startLoopbackReceiver();
+    const registered = await oauth.registerClient({ fetchFn: fetch, ctx, redirectUri: receiver.redirectUri });
     const state = oauth.createState();
     const verifier = oauth.createVerifier();
-    this.pendingAuth = { serverName: name, state, verifier, context: registered };
-    return oauth.authorizationUrl(registered, state, oauth.codeChallenge(verifier));
+    this.pendingAuth = { serverName: name, state, verifier, context: registered, receiver };
+    receiver.onCallback(({ code, state: cbState, error }) => {
+      if (cbState !== state) return;
+      this.completeAuthentication(state, error ? null : code).catch(() => {});
+    });
+    return oauth.authorizationUrl(registered, state, oauth.codeChallenge(verifier), receiver.redirectUri);
   }
 
   async completeAuthentication(stateParam, code) {
@@ -730,12 +735,14 @@ export class McpManager {
       });
       this._saveOAuthState(pending.serverName, { context: pending.context, ...tokens });
       this.pendingAuth = null;
+      pending.receiver?.close();
       // Reconnect eagerly so the status reflects success.
       await this.disconnectServer(pending.serverName);
       await this.connectServer(pending.serverName).catch(() => {});
       return pending.serverName;
     } catch (err) {
       this.pendingAuth = null;
+      pending.receiver?.close();
       throw err;
     }
   }

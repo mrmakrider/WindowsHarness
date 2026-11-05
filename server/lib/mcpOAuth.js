@@ -16,6 +16,7 @@
  * `fetchFn` (defaults to global fetch) so it is unit-testable.
  */
 import crypto from 'crypto';
+import http from 'http';
 
 export class McpOAuthException extends Error {
   constructor(message) {
@@ -24,7 +25,9 @@ export class McpOAuthException extends Error {
   }
 }
 
-const REDIRECT_URI = 'windows-harness://mcp/oauth';
+export const DEFAULT_REDIRECT_URI = 'windows-harness://mcp/oauth';
+// Back-compat alias for legacy importers.
+export const REDIRECT_URI = DEFAULT_REDIRECT_URI;
 
 function base64UrlNoPadding(bytes) {
   return Buffer.from(bytes).toString('base64url');
@@ -52,11 +55,11 @@ function stringArray(el) {
   return el.filter(v => typeof v === 'string').map(v => v.trim()).filter(Boolean);
 }
 
-export function authorizationUrl(ctx, state, challenge) {
+export function authorizationUrl(ctx, state, challenge, redirectUri = DEFAULT_REDIRECT_URI) {
   const params = [
     ['response_type', 'code'],
     ['client_id', ctx.clientId || ''],
-    ['redirect_uri', REDIRECT_URI],
+    ['redirect_uri', redirectUri],
     ['state', state],
     ['code_challenge', challenge],
     ['code_challenge_method', 'S256'],
@@ -150,11 +153,11 @@ export async function discover({ fetchFn = fetch, challengeMetadataUrl, serverUr
 }
 
 /** Dynamic Client Registration (RFC 7591); fills clientId/clientSecret in place. */
-export async function registerClient({ fetchFn = fetch, ctx }) {
+export async function registerClient({ fetchFn = fetch, ctx, redirectUri = DEFAULT_REDIRECT_URI }) {
   if (!ctx.registrationEndpoint) return ctx;
   const body = JSON.stringify({
     client_name: 'Windows Harness',
-    redirect_uris: [REDIRECT_URI],
+    redirect_uris: [redirectUri],
     grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
     token_endpoint_auth_method: 'none',
@@ -218,11 +221,11 @@ async function tokenRequest(fetchFn, ctx, form) {
   };
 }
 
-export async function exchangeCode({ fetchFn = fetch, ctx, code, verifier }) {
+export async function exchangeCode({ fetchFn = fetch, ctx, code, verifier, redirectUri = DEFAULT_REDIRECT_URI }) {
   return tokenRequest(fetchFn, ctx, {
     grant_type: 'authorization_code',
     code,
-    redirect_uri: REDIRECT_URI,
+    redirect_uri: redirectUri,
     client_id: ctx.clientId || '',
     ...(ctx.clientSecret ? { client_secret: ctx.clientSecret } : {}),
     code_verifier: verifier,
@@ -240,7 +243,71 @@ export async function refreshTokens({ fetchFn = fetch, ctx, refreshToken }) {
   });
 }
 
-export { REDIRECT_URI };
+/**
+ * Start an ephemeral loopback HTTP callback on 127.0.0.1:<port>/oauth.
+ * The Windows analog of upstream's Custom-Tab round-trip: we self-register a
+ * localhost redirect URI, so no OS-level custom URL-scheme is needed to get the
+ * authorization `code` back into the harness.
+ */
+export function startLoopbackReceiver({ timeoutMs = 600000 } = {}) {
+  return new Promise((resolve, reject) => {
+    let handler = null;
+    const server = http.createServer((req, res) => {
+      let url = null;
+      try {
+        url = new URL(req.url, 'http://127.0.0.1');
+      } catch {}
+      if (!url || url.pathname !== '/oauth') {
+        res.writeHead(404).end('not found');
+        return;
+      }
+      const code = url.searchParams.get('code');
+      const state = url.searchParams.get('state');
+      const error = url.searchParams.get('error');
+      if (handler) {
+        try {
+          handler({ code, state, error });
+        } catch { /* never let UI errors affect the response */ }
+      }
+      const html =
+        '<!doctype html><meta charset="utf-8"><title>Authorized</title>' +
+        '<body style="font-family:sans-serif;padding:40px;text-align:center">' +
+        '<h2>✅ Authorized</h2><p>You can close this window/tab and return to the harness.</p></body>';
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        server.close();
+        reject(new Error('Could not bind loopback OAuth callback.'));
+        return;
+      }
+      resolve({
+        port: addr.port,
+        redirectUri: `http://127.0.0.1:${addr.port}/oauth`,
+        onCallback(fn) {
+          handler = fn;
+        },
+        close() {
+          try {
+            server.close();
+          } catch { /* already closed */ }
+        },
+      });
+      // Idle cleanup: never leave a listener open forever if the flow stalls.
+      if (timeoutMs > 0) {
+        const t = setTimeout(() => {
+          try {
+            server.close();
+          } catch { /* already closed */ }
+        }, timeoutMs);
+        t.unref();
+      }
+    });
+  });
+}
 
 /** True when a stored access token is still valid (30s safety buffer). */
 export function accessTokenValid(state, nowMs = Date.now()) {
