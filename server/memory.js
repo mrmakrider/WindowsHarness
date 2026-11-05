@@ -75,12 +75,19 @@ class PersistentAgentMemory {
     return max + 1;
   }
 
-  /** Enforce the configurable entry cap (evict lowest-importance, oldest first). */
+  /** Configurable cap: evict lowest-importance/oldest when the store exceeds maxEntries. */
+  setMaxEntries(n) {
+    this.maxEntries = Math.max(0, Number(n) || 0);
+    if (this.maxEntries > 0) this._enforceLimit();
+    this.saveFile();
+    return { success: true, maxEntries: this.maxEntries };
+  }
+
   _enforceLimit() {
     if (this.maxEntries <= 0 || this.entries.length <= this.maxEntries) return;
     const sorted = [...this.entries].sort((a, b) => {
-      const imp = (a.importance || 3) - (b.importance || 3);
-      if (imp !== 0) return imp;
+      const byImp = (a.importance || 3) - (b.importance || 3);
+      if (byImp !== 0) return byImp;
       return new Date(a.createdAt) - new Date(b.createdAt);
     });
     const keepIds = new Set(sorted.slice(-this.maxEntries).map(e => e.id));
