@@ -1,9 +1,46 @@
 // Full Dedicated Chat History Tab Implementation
 let currentHistoryWorkspaceFilter = 'all';
 
+// ── Sign-in-required helpers ──────────────────────────────────────────────
+// Protected endpoints return `401 { error: 'login_required' }` when the
+// browser has no session cookie. Detect it and render a friendly prompt
+// instead of a raw error / empty panel.
+async function isLoginRequiredResponse(res) {
+  if (!res || res.status !== 401) return false;
+  try {
+    const body = await res.clone().json();
+    return body && body.error === 'login_required';
+  } catch (e) {
+    return false;
+  }
+}
+
+function renderSignInRequired(container, { inline = false } = {}) {
+  if (!container) return;
+  if (inline) {
+    container.classList.add('auth-required-inline');
+  }
+  container.innerHTML = `
+    <div class="auth-required-card">
+      <div class="auth-required-icon">🔒</div>
+      <p class="auth-required-title">Sign in required</p>
+      <p class="auth-required-sub">Your conversations are stored per account. Sign in (or create the first account) to view and resume them.</p>
+      <button type="button" class="btn-primary" id="authRequiredSignInBtn">Sign In / Create Account</button>
+    </div>
+  `;
+  const btn = document.getElementById('authRequiredSignInBtn');
+  if (btn) btn.addEventListener('click', () => { if (typeof openAuthModal === 'function') openAuthModal(); });
+}
+
 async function updateHistoryCountBadge() {
   try {
     const res = await fetch('/api/sessions');
+    if (await isLoginRequiredResponse(res)) {
+      allCachedSessions = [];
+      const badge = document.getElementById('historySessionsCountBadge');
+      if (badge) badge.textContent = '0';
+      return;
+    }
     const sessions = await res.json();
     allCachedSessions = sessions || [];
     const count = allCachedSessions.length;
@@ -23,6 +60,11 @@ async function loadHistoryTab() {
     container.innerHTML = '<p class="empty-hint loading-hint-centered">Loading conversation history...</p>';
   try {
     const res = await fetch('/api/sessions');
+    if (await isLoginRequiredResponse(res)) {
+      renderSignInRequired(container, { inline: true });
+      updateHistoryCountBadge();
+      return;
+    }
     allCachedSessions = (await res.json()) || [];
     updateHistoryCountBadge();
     const searchInput = document.getElementById('historyTabSearchInput');
@@ -512,6 +554,11 @@ function renderMessageItem(m, container) {
 async function loadHistory() {
   try {
     const res = await fetch('/api/history');
+    if (await isLoginRequiredResponse(res)) {
+      const container = document.getElementById('chatMessages');
+      if (container) renderSignInRequired(container);
+      return;
+    }
     const data = await res.json();
     if (data.messages && data.messages.length > 0) {
       chatHistory = data.messages;

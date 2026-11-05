@@ -1,5 +1,44 @@
 // Username/password authentication UI.
 (function () {
+  // ── Global 401 interceptor ─────────────────────────────────────────────
+  // Any protected API that returns `401 { error: 'login_required' }` (e.g.
+  // /api/history, /api/sessions, /api/history/stats) reliably surfaces the
+  // sign-in modal + a toast, no matter which module made the call or when the
+  // session expired. Logins with bad credentials return a *different* 401
+  // body, so those are left untouched.
+  let authInterceptorInstalled = false;
+  let lastAuthPromptAt = 0;
+
+  async function safeJson(res) {
+    try {
+      return await res.clone().json();
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function installAuthInterceptor() {
+    if (authInterceptorInstalled) return;
+    authInterceptorInstalled = true;
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const res = await originalFetch(...args);
+      if (res.status === 401 && res.url && !/\/api\/auth\/(login|register|logout)/.test(res.url)) {
+        const body = await safeJson(res);
+        if (body && body.error === 'login_required') {
+          const now = Date.now();
+          if (now - lastAuthPromptAt > 5000) {
+            lastAuthPromptAt = now;
+            if (typeof openAuthModal === 'function') openAuthModal();
+            if (typeof showToast === 'function') {
+              showToast('Sign in required to access conversations', 'warning', 6000);
+            }
+          }
+        }
+      }
+      return res;
+    };
+  }
   function setAuthUI(user) {
     const btn = document.getElementById('authUserBtn');
     if (!btn) return;
@@ -81,6 +120,7 @@
   }
 
   function setupAuth() {
+    installAuthInterceptor();
     const form = document.getElementById('authForm');
     if (form) form.addEventListener('submit', submitAuth);
     document.querySelectorAll('.auth-tab').forEach(t => t.addEventListener('click', () => setMode(t.dataset.authmode)));

@@ -608,6 +608,11 @@ async function loadSessionsList() {
   if (container) container.innerHTML = '<p class="empty-hint">Loading sessions from .harness-data/sessions.json...</p>';
   try {
     const res = await fetch('/api/sessions');
+    if (typeof isLoginRequiredResponse === 'function' && (await isLoginRequiredResponse(res))) {
+      if (typeof renderSignInRequired === 'function') renderSignInRequired(container);
+      if (countEl) countEl.textContent = '0';
+      return;
+    }
     const sessions = await res.json();
     allCachedSessions = Array.isArray(sessions) ? sessions : [];
 
