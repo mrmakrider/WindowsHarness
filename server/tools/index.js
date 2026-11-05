@@ -14,6 +14,7 @@ import { summarizeContext } from '../lib/contextBudget.js';
 import * as githubLib from '../lib/github.js';
 import { bookmarkStore } from '../lib/bookmarks.js';
 import { autoVerify as verifyWorkspaceChecks } from '../lib/verify.js';
+import { codeGraphQuery } from '../lib/codegraph.js';
 
 const execPromise = util.promisify(exec);
 
@@ -825,6 +826,19 @@ export class ToolRegistry {
           properties: {
             kind: { type: 'string', enum: ['all', 'test', 'lint', 'build'], description: 'Which checks to run (default: all)' },
           },
+        },
+      },
+      {
+        name: 'code_graph',
+        description:
+          'Query the structural code graph for a symbol: definition locations, callers, callees, and affected tests. Mirrors upstream CodeGraph across the workspace.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: 'Symbol name to investigate' },
+          },
+          required: ['query'],
         },
       },
       // Context budget / awareness tool
@@ -2409,6 +2423,11 @@ export class ToolRegistry {
         const checks = await verifyWorkspaceChecks(this.workspaceRoot, { only: onlyKind });
         const passed = checks.filter((c) => c.passed).length;
         return { success: true, total: checks.length, passed, failed: checks.length - passed, checks };
+      }
+
+      case 'code_graph': {
+        const res = codeGraphQuery(this.workspaceRoot, args.query);
+        return { success: true, ...res };
       }
 
       case 'context_status': {
