@@ -56,6 +56,15 @@ async function updateContextStats() {
       text.textContent = `~${tokenK}k / 128k (${data.percentUsed}%)`;
     }
 
+    const pill = document.getElementById('contextLivePill');
+    if (pill) {
+      const pct = data.percentUsed || 0;
+      pill.textContent = `~${tokenK}k tok · ${pct}%`;
+      pill.classList.remove('hidden');
+      pill.style.color = pct >= 80 ? '#ef4444' : pct >= 50 ? '#f59e0b' : '#10b981';
+      pill.title = `Estimated context: ${pct}% of 128k tokens`;
+    }
+
     if (undoBtn) {
       if (data.canUndo) {
         undoBtn.classList.remove('disabled');

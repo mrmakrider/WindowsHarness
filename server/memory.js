@@ -18,10 +18,13 @@ import { getUserDataDir } from './lib/userIdentity.js';
  *    stable and unit-testable (no external embeddings required).
  */
 class PersistentAgentMemory {
-  constructor(dataDir = null) {
+  constructor(dataDir = null, opts = {}) {
     this.dataDir = dataDir || getUserDataDir(process.cwd());
     this.memoryFile = path.join(this.dataDir, 'memory.json');
     this.entries = [];
+    // Optional cap on total entries (0/undefined = unlimited). When exceeded the
+    // least-important, oldest entries are evicted first.
+    this.maxEntries = opts.maxEntries || Number(process.env.MEMORY_MAX_ENTRIES) || 0;
     this.load();
   }
 
@@ -72,6 +75,18 @@ class PersistentAgentMemory {
     return max + 1;
   }
 
+  /** Enforce the configurable entry cap (evict lowest-importance, oldest first). */
+  _enforceLimit() {
+    if (this.maxEntries <= 0 || this.entries.length <= this.maxEntries) return;
+    const sorted = [...this.entries].sort((a, b) => {
+      const imp = (a.importance || 3) - (b.importance || 3);
+      if (imp !== 0) return imp;
+      return new Date(a.createdAt) - new Date(b.createdAt);
+    });
+    const keepIds = new Set(sorted.slice(-this.maxEntries).map(e => e.id));
+    this.entries = this.entries.filter(e => keepIds.has(e.id));
+  }
+
   /**
    * Store a memory entry.
    * @param {object} opts
@@ -80,22 +95,25 @@ class PersistentAgentMemory {
    * @param {number} [opts.importance] 1 (low) .. 5 (critical). Default 3.
    * @param {string} [opts.scope]     Workspace path the memory applies to.
    */
-  add({ content, tags = [], importance = 3, scope = null } = {}) {
+  add({ content, tags = [], importance = 3, scope = null, section = 'shared' } = {}) {
     if (!content || typeof content !== 'string') {
       return { error: 'Memory content must be a non-empty string.' };
     }
     const importanceNum = Math.max(1, Math.min(5, Number(importance) || 3));
+    const sectionName = ['chat', 'code', 'shared'].includes(section) ? section : 'shared';
     const entry = {
       id: this._nextId(),
       content: content.slice(0, 2000),
       tags: Array.isArray(tags) ? tags.filter(t => typeof t === 'string').slice(0, 20) : [],
       importance: importanceNum,
       scope: scope || null,
+      section: sectionName,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       refCount: 0,
     };
     this.entries.push(entry);
+    if (this.maxEntries > 0) this._enforceLimit();
     this.saveFile();
     return { success: true, id: entry.id, entry };
   }
@@ -128,7 +146,7 @@ class PersistentAgentMemory {
    * Recall the most relevant memories for a query.
    * Scoring = tag match bonus + content token-overlap + importance/recency.
    */
-  recall(query = '', { limit = 5, scope = null, minImportance = 1 } = {}) {
+  recall(query = '', { limit = 5, scope = null, minImportance = 1, section = null } = {}) {
     if (this.entries.length === 0) return { success: true, results: [] };
     const queryTerms = this._tokenize(query);
 
@@ -136,6 +154,7 @@ class PersistentAgentMemory {
       .map(e => {
         // Scope filter (only if a scope was requested).
         if (scope && e.scope && e.scope !== scope) return null;
+        if (section && e.section !== section) return null;
         if (e.importance < minImportance) return null;
 
         const contentTerms = this._tokenize(e.content);
@@ -166,6 +185,7 @@ class PersistentAgentMemory {
         tags: e.tags,
         importance: e.importance,
         scope: e.scope,
+        section: e.section || 'shared',
         createdAt: e.createdAt,
         score: Math.round(s.score * 100) / 100,
       };
@@ -184,15 +204,17 @@ class PersistentAgentMemory {
   }
 
   /** List all entries, optionally filtered by tag. */
-  list({ tag = null, limit = 100 } = {}) {
+  list({ tag = null, limit = 100, section = null } = {}) {
     let out = [...this.entries].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     if (tag) out = out.filter(e => e.tags.includes(tag));
+    if (section) out = out.filter(e => e.section === section);
     return out.slice(0, limit).map(e => ({
       id: e.id,
       content: e.content,
       tags: e.tags,
       importance: e.importance,
       scope: e.scope,
+      section: e.section || 'shared',
       createdAt: e.createdAt,
       refCount: e.refCount || 0,
     }));
@@ -200,12 +222,17 @@ class PersistentAgentMemory {
 
   stats() {
     const byImportance = {};
+    const bySection = { chat: 0, code: 0, shared: 0 };
     for (const e of this.entries) {
       byImportance[e.importance] = (byImportance[e.importance] || 0) + 1;
+      const s = e.section || 'shared';
+      bySection[s] = (bySection[s] || 0) + 1;
     }
     return {
       total: this.entries.length,
       byImportance,
+      bySection,
+      maxEntries: this.maxEntries || null,
       file: this.memoryFile,
     };
   }
@@ -215,6 +242,58 @@ class PersistentAgentMemory {
     this.entries = [];
     this.saveFile();
     return { success: true, total: 0 };
+  }
+
+  /**
+   * Consolidate related entries into digest entries. Originals are kept
+   * (restorable), matching upstream's "originals stay restorable" behavior.
+   * Returns the created digests.
+   */
+  consolidate({ section = null, minSimilarity = 0.3, limit = 100 } = {}) {
+    let pool = this.entries;
+    if (section) pool = pool.filter(e => e.section === section);
+    if (pool.length < 2) return { success: true, digests: [], reviewed: 0, originalsKept: true };
+
+    const groups = [];
+    const used = new Set();
+    for (const e of pool.slice(0, limit)) {
+      if (used.has(e.id)) continue;
+      const terms = this._tokenize(e.content);
+      const group = [e];
+      used.add(e.id);
+      for (const other of pool) {
+        if (used.has(other.id)) continue;
+        const oTerms = this._tokenize(other.content);
+        if (this._overlap(terms, oTerms) >= minSimilarity) {
+          group.push(other);
+          used.add(other.id);
+        }
+      }
+      if (group.length >= 2) groups.push(group);
+    }
+
+    const digests = groups.map(group => {
+      const ids = group.map(g => g.id);
+      const title = group[0].tags[0] || 'Consolidated memory';
+      const content = group.map(g => `- ${g.content}`).join('\n');
+      const entry = {
+        id: this._nextId(),
+        content: content.slice(0, 4000),
+        tags: ['consolidated', title].filter(Boolean).slice(0, 20),
+        importance: Math.max(...group.map(g => g.importance)),
+        scope: null,
+        section: section || group[0].section || 'shared',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        refCount: 0,
+        consolidatedFrom: ids,
+      };
+      this.entries.push(entry);
+      return { id: entry.id, sourceIds: ids, content: entry.content, size: ids.length };
+    });
+
+    if (digests.length) this.saveFile();
+    return { success: true, digests, reviewed: digests.length, originalsKept: true };
   }
 
   // ---- internal helpers ----

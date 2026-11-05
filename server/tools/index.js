@@ -710,6 +710,7 @@ export class ToolRegistry {
               description: 'Optional search tags (e.g. ["convention", "windows"])',
             },
             importance: { type: 'integer', description: 'Importance 1 (low) to 5 (critical). Default 3.' },
+            section: { type: 'string', enum: ['chat', 'code', 'shared'], description: 'Memory section (default shared)' },
           },
           required: ['content'],
         },
@@ -725,6 +726,7 @@ export class ToolRegistry {
             query: { type: 'string', description: 'Keyword / topic to search for' },
             limit: { type: 'integer', description: 'Maximum results to return (default 5)' },
             minImportance: { type: 'integer', description: 'Only return memories at or above this importance (1-5)' },
+            section: { type: 'string', enum: ['chat', 'code', 'shared'], description: 'Restrict recall to one section' },
           },
           required: ['query'],
         },
@@ -738,6 +740,7 @@ export class ToolRegistry {
           properties: {
             tag: { type: 'string', description: 'Optional tag filter' },
             limit: { type: 'integer', description: 'Maximum results (default 100)' },
+            section: { type: 'string', enum: ['chat', 'code', 'shared'], description: 'Optional section filter' },
           },
         },
       },
@@ -758,6 +761,19 @@ export class ToolRegistry {
         description: 'Show memory store statistics (total entries, importance distribution).',
         readOnly: true,
         parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'memory_consolidate',
+        description:
+          'Group related memories into digest entries (originals are kept and restorable). Useful for reducing clutter while preserving detail.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            section: { type: 'string', enum: ['chat', 'code', 'shared'], description: 'Consolidate only this section (default all)' },
+            minSimilarity: { type: 'number', description: 'Similarity threshold 0..1 (default 0.3)' },
+          },
+        },
       },
       // Context budget / awareness tool
       {
@@ -2273,6 +2289,7 @@ export class ToolRegistry {
           tags: args.tags,
           importance: args.importance,
           scope: this.workspaceRoot,
+          section: args.section,
         });
         if (res.error) return { error: res.error };
         return {
@@ -2287,6 +2304,7 @@ export class ToolRegistry {
           limit: args.limit || 5,
           scope: this.workspaceRoot,
           minImportance: args.minImportance || 1,
+          section: args.section,
         });
         if (res.results && res.results.length === 0) {
           return { success: true, results: [], message: 'No matching memories found.' };
@@ -2295,7 +2313,7 @@ export class ToolRegistry {
       }
 
       case 'memory_list': {
-        const items = agentMemory.list({ tag: args.tag, limit: args.limit || 100 });
+        const items = agentMemory.list({ tag: args.tag, limit: args.limit || 100, section: args.section });
         return { success: true, total: items.length, items };
       }
 
@@ -2309,6 +2327,11 @@ export class ToolRegistry {
 
       case 'memory_stats': {
         return agentMemory.stats();
+      }
+
+      case 'memory_consolidate': {
+        const res = agentMemory.consolidate({ section: args.section, minSimilarity: args.minSimilarity });
+        return { success: true, digests: res.digests, reviewed: res.reviewed, originalsKept: res.originalsKept };
       }
 
       case 'context_status': {
