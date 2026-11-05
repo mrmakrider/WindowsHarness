@@ -37,6 +37,19 @@ Two stores are used:
 To add durable knowledge, extend `memory/knowledge-base.json` and re-run the bootstrap,
 or use the memory MCP server directly while it is connected.
 
+## GitHub MCP token
+
+The GitHub MCP server (`github-mcp`) needs a Personal Access Token. Enter it
+securely (never through chat) via the local Secret Box:
+
+```powershell
+node scripts/secret-box-github.mjs    # open http://127.0.0.1:8731
+```
+
+It runs a local-only server and writes the token into the GitHub MCP server's
+runtime config (`.harness-data/mcp_servers.json`), keeping the HMAC sidecar valid.
+The token is never logged, echoed, or sent anywhere else.
+
 ## Notes
 
 - `.harness-data/` is intentionally gitignored; the bootstrap regenerates it.
