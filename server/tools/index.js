@@ -13,6 +13,7 @@ import { agentMemory } from '../memory.js';
 import { summarizeContext } from '../lib/contextBudget.js';
 import * as githubLib from '../lib/github.js';
 import { bookmarkStore } from '../lib/bookmarks.js';
+import { autoVerify as verifyWorkspaceChecks } from '../lib/verify.js';
 
 const execPromise = util.promisify(exec);
 
@@ -812,6 +813,18 @@ export class ToolRegistry {
             id: { type: 'integer', description: 'Bookmark id to remove' },
           },
           required: ['id'],
+        },
+      },
+      {
+        name: 'verify_change',
+        description:
+          'Run auto-detected test/lint/build checks for the workspace and report their outcomes (a verification card). Call after edits that touch files.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            kind: { type: 'string', enum: ['all', 'test', 'lint', 'build'], description: 'Which checks to run (default: all)' },
+          },
         },
       },
       // Context budget / awareness tool
@@ -2389,6 +2402,13 @@ export class ToolRegistry {
           success: res.success,
           message: res.success ? `Bookmark #${args.id} removed.` : `Bookmark #${args.id} not found.`,
         };
+      }
+
+      case 'verify_change': {
+        const onlyKind = args.kind && args.kind !== 'all' ? args.kind : null;
+        const checks = await verifyWorkspaceChecks(this.workspaceRoot, { only: onlyKind });
+        const passed = checks.filter((c) => c.passed).length;
+        return { success: true, total: checks.length, passed, failed: checks.length - passed, checks };
       }
 
       case 'context_status': {
