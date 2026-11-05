@@ -746,15 +746,19 @@ export class BrowserController extends EventEmitter {
           `Element not found with identifier: ${targetSelector}. Run browser_get_dom to inspect available elements.`,
         );
       }
-      await this._waitForVisible(page, targetSelector, 3000);
+      await this._waitForVisible(page, targetSelector, 1500);
       await el.scrollIntoView().catch(() => {});
-      // Click and wait-for-navigation concurrently so navigation-triggering clicks
-      // (links, forms) are captured reliably without racing the page.
-      const navPromise = page.waitForNavigation({ timeout: 4000, waitUntil: 'domcontentloaded' }).catch(() => null);
-      await Promise.all([navPromise, el.click()]);
+      await el.click();
     });
 
-    await new Promise(r => setTimeout(r, 400));
+    // If the click started a navigation, wait for it; otherwise settle quickly.
+    // (Do NOT block on waitForNavigation here — that stalls every non-navigating
+    //  click for the full timeout, which makes interactions feel dead.)
+    await Promise.race([
+      page.waitForNavigation({ timeout: 3000, waitUntil: 'domcontentloaded' }).catch(() => {}),
+      new Promise(r => setTimeout(r, 700)),
+    ]);
+    await new Promise(r => setTimeout(r, 150));
 
     const state = await this.captureState(page);
     return {
