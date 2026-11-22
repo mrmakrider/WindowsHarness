@@ -560,7 +560,16 @@ async function loadHistory() {
       return;
     }
     const data = await res.json();
-    if (data.messages && data.messages.length > 0) {
+    // Guard against cross-tab clobbering: the legacy /api/history is a single
+    // global history. If the active tab already carries its own (restored or
+    // in-memory) messages, do NOT overwrite them — otherwise distinct tab
+    // conversations would be collapsed into one.
+    const tabMsgs =
+      window.convTabs && typeof window.convTabs.getTabMessages === 'function'
+        ? window.convTabs.getTabMessages(currentSessionId)
+        : null;
+    const activeHasOwn = Array.isArray(tabMsgs) && tabMsgs.length > 0;
+    if (data.messages && data.messages.length > 0 && !activeHasOwn) {
       chatHistory = data.messages;
       const container = document.getElementById('chatMessages');
       container.innerHTML = '<div class="chat-virtual-content" id="virtualContent"></div>';

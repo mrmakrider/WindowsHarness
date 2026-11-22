@@ -7,11 +7,22 @@
   let tabBar = null;
   const STORAGE_KEY = 'harness_open_tabs';
 
+  // Cap persisted per-tab messages so we never blow the sessionStorage quota.
+  // We keep the tail (most recent) messages; it is enough to restore a tab's
+  // visible conversation after a reload. Full lossless history stays in the
+  // server archive (sessions.json).
+  const MAX_PERSISTED_MSGS = 120;
+
   function persistTabs() {
     try {
       const list = [];
       for (const [id, t] of openTabs.entries()) {
-        list.push({ id, title: t.title || 'Conversation' });
+        const entry = { id, title: t.title || 'Conversation' };
+        if (Array.isArray(t.messages) && t.messages.length) {
+          const slim = t.messages.slice(-MAX_PERSISTED_MSGS);
+          entry.messages = slim;
+        }
+        list.push(entry);
       }
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(list));
       if (currentSessionId) {
@@ -495,6 +506,7 @@
 
   function setBackgroundMessages(sessionId, messages) {
     setTabMessages(sessionId, messages);
+    persistTabs();
     renderTabBar();
   }
 
@@ -506,7 +518,8 @@
     tabBar = document.getElementById('conversationTabs');
     if (!tabBar) return;
 
-    // Restore saved tabs from sessionStorage
+    // Restore saved tabs from sessionStorage (including per-tab messages so a
+    // reload does not collapse distinct conversations into one).
     try {
       const raw = sessionStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -516,7 +529,7 @@
             if (item && item.id) {
               openTabs.set(item.id, {
                 title: item.title || 'Conversation',
-                messages: null,
+                messages: Array.isArray(item.messages) ? item.messages : null,
                 createdAt: Date.now(),
               });
             }
