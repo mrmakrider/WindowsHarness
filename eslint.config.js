@@ -113,6 +113,17 @@ export default [
       'no-unused-vars': 'off',
       'no-console': 'warn',
       'no-constant-condition': ['error', { checkLoops: false }],
+      // Governance: no raw innerHTML. Route all LLM/tool output rendering through
+      // the sanitizer (public/src/ui/sanitizer.js) or use textContent.
+      'no-restricted-properties': [
+        'warn',
+        {
+          object: '*',
+          property: 'innerHTML',
+          message:
+            'Avoid writing innerHTML; render untrusted LLM/tool output via the sanitizer or textContent.',
+        },
+      ],
     },
   },
 ];

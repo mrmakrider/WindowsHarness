@@ -8,6 +8,7 @@ import cors from 'cors';
 import { spawn, exec } from 'child_process';
 import util from 'util';
 import { fileURLToPath } from 'url';
+import { isLoopbackHost, isAllowedWsOrigin } from './ws/originPolicy.js';
 
 const execPromise = util.promisify(exec);
 
@@ -1752,6 +1753,24 @@ app.post('/api/sessions', (req, res) => {
 
   saveAllSessions(req.scope.dataDir, sessions);
   res.json({ success: true, sessionId: targetId, sessions });
+});
+
+// Quick side question (/btw) — a one-shot LLM call that does not touch the
+// active conversation, its history, or any running agent. Returns the plain
+// text answer from the resilient fallback provider chain.
+app.post('/api/chat/quick', async (req, res) => {
+  try {
+    const prompt = String(req.body?.prompt || '').trim();
+    if (!prompt) return res.status(400).json({ ok: false, error: 'prompt is required' });
+    const { callResilient } = await import('./lib/llm-call.js');
+    const result = await callResilient(`You are a quick side assistant inside Windows Harness. Answer the user's brief question concisely (2-6 sentences), no preamble, no markdown headers. Question: ${prompt}`, {
+      maxTokens: req.body?.maxTokens || 800,
+    });
+    if (result.ok) return res.json({ ok: true, provider: result.provider, text: result.text });
+    return res.status(502).json({ ok: false, error: result.errors.join(' | ') });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
 });
 
 app.post('/api/sessions/bulk-delete', (req, res) => {
@@ -3797,22 +3816,16 @@ app.use('/api/*', (req, res) => {
 // Create HTTP and WebSocket server
 const server = http.createServer(app);
 
-// Allowed origins for WebSocket connections (localhost / loopback only).
-const ALLOWED_WS_ORIGINS = new Set([
-  'http://localhost:38888',
-  'http://127.0.0.1:38888',
-  'http://localhost',
-  'http://127.0.0.1',
-]);
+// Allowed origins for WebSocket connections (loopback only). The Origin header
+// is parsed as a URL and validated against a real loopback hostname. This is
+// stricter than naive substring matching, which would accept spoofed origins
+// such as "http://localhost.evil.com" or "http://bank.com.127.0.0.1".
 const wss = new WebSocketServer({
   server,
   verifyClient: (info, cb) => {
-    const origin = info.origin || '';
     const host = info.req?.headers?.host || '';
-    const isLoopback = /^(127\.0\.0\.1|localhost|::1)(:\d+)?$/.test(host);
-    const originOk =
-      origin === '' || ALLOWED_WS_ORIGINS.has(origin) || origin.includes('localhost') || origin.includes('127.0.0.1');
-    cb(isLoopback && originOk);
+    const origin = info.origin || '';
+    cb(isLoopbackHost(host) && isAllowedWsOrigin(origin));
   },
 });
 

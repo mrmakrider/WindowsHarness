@@ -20,8 +20,86 @@ import { toolOutputStore } from '../lib/toolOutputStore.js';
 import { executeWebSearch } from '../lib/searchPool.js';
 import { configManager } from '../config.js';
 import { fileHistory } from '../lib/fileHistory.js';
+import { sanitizeChildEnv } from '../lib/envSanitizer.js';
 
 const execPromise = util.promisify(exec);
+
+/**
+ * Read PNG/JPEG/GIF/WebP/BMP pixel dimensions by parsing the binary header.
+ * Returns { width, height, format } (or default 0s / unknown format).
+ */
+function readImageDimensions(filePath) {
+  const out = { width: null, height: null, format: null };
+  let buf;
+  try {
+    buf = fs.readFileSync(filePath);
+  } catch {
+    return out;
+  }
+  if (buf.length < 24) return out;
+
+  // PNG (8-byte signature, then IHDR chunk: W(4) H(4))
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    out.format = 'png';
+    out.width = buf.readUInt32BE(16);
+    out.height = buf.readUInt32BE(20);
+    return out;
+  }
+
+  // JPEG (scan markers: SOF0-SOF15, excluding SOF1 used in JPEG 2000)
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    out.format = 'jpeg';
+    let i = 2;
+    while (i < buf.length - 9) {
+      if (buf[i] !== 0xff) { i += 1; continue; }
+      const marker = buf[i + 1];
+      if (marker === 0xd8 || marker === 0xd9) { i += 2; continue; }
+      const len = buf.readUInt16BE(i + 2);
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc && marker !== 0xc6 && marker !== 0xca && marker !== 0xce) {
+        out.height = buf.readUInt16BE(i + 5);
+        out.width = buf.readUInt16BE(i + 7);
+        return out;
+      }
+      i += 2 + len;
+    }
+    return out;
+  }
+
+  // GIF ("GIF87a"/"GIF89a")
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) {
+    out.format = 'gif';
+    out.width = buf.readUInt16LE(6);
+    out.height = buf.readUInt16LE(8);
+    return out;
+  }
+
+  // BMP ("BM")
+  if (buf[0] === 0x42 && buf[1] === 0x4d) {
+    out.format = 'bmp';
+    out.width = buf.readInt32LE(18);
+    out.height = Math.abs(buf.readInt32LE(22));
+    return out;
+  }
+
+  // WebP (RIFF....WEBP)
+  if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    out.format = 'webp';
+    const vp8x = buf.indexOf(Buffer.from('VP8X'));
+    if (vp8x > 0) {
+      out.width = 1 + buf.readUIntLE(vp8x + 4, 3);
+      out.height = 1 + buf.readUIntLE(vp8x + 7, 3);
+    } else {
+      const vp8 = buf.indexOf(Buffer.from('VP8 '));
+      if (vp8 > 0) {
+        out.width = buf.readUInt16LE(vp8 + 26) & 0x3fff;
+        out.height = buf.readUInt16LE(vp8 + 28) & 0x3fff;
+      }
+    }
+    return out;
+  }
+
+  return out;
+}
 
 /**
  * Run a command with an argument array (never shell string interpolation), so
@@ -32,7 +110,7 @@ function runCommand(cmd, args, { cwd, timeout, signal } = {}) {
   return new Promise(resolve => {
     let child;
     try {
-      child = spawn(cmd, args, { cwd, windowsHide: true, shell: false, signal });
+      child = spawn(cmd, args, { cwd, windowsHide: true, shell: false, signal, env: sanitizeChildEnv() });
     } catch (e) {
       return resolve({ error: e.message });
     }
@@ -122,7 +200,7 @@ function runOpencodeBounded(exe, args, { cwd, timeoutMs, signal }) {
   return new Promise(resolve => {
     let child;
     try {
-      child = spawn(exe, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal });
+      child = spawn(exe, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal, env: sanitizeChildEnv() });
     } catch (e) {
       return resolve({ success: false, error: e.message });
     }
@@ -320,6 +398,79 @@ export class ToolRegistry {
     }
   }
 
+  /**
+   * Resolve an image reference (filename, relative path, or /generated-images/...
+   * URL fragment) to an absolute path and a loadable URL. Searches, in order:
+   *   1. an exact filesystem path,
+   *   2. <workspace>/generated-images/<ref>,
+   *   3. <workspace>/media/<ref>,
+   *   4. a recursive search under the workspace for a file whose basename
+   *      matches the reference.
+   */
+  resolveChatImage(ref) {
+    const root = this.workspaceRoot;
+    const strip = r => decodeURIComponent(String(r)).replace(/^\/+/, '');
+    const clean = strip(ref).replace(/^generated-images\//, '').replace(/^media\//, '');
+    const candidates = [];
+
+    const direct = path.isAbsolute(ref) ? ref : path.resolve(root, clean);
+    candidates.push(direct);
+    candidates.push(path.join(root, 'generated-images', clean));
+    candidates.push(path.join(root, 'media', clean));
+
+    for (const c of candidates) {
+      try {
+        if (c && fs.existsSync(c) && fs.statSync(c).isFile()) {
+          const absPath = fs.realpathSync(c);
+          let url;
+          if (absPath.startsWith(path.join(root, 'generated-images'))) {
+            url = '/generated-images/' + path.relative(path.join(root, 'generated-images'), absPath).split(path.sep).map(encodeURIComponent).join('/');
+          } else if (absPath.startsWith(path.join(root, 'media'))) {
+            url = '/media/' + path.relative(path.join(root, 'media'), absPath).split(path.sep).map(encodeURIComponent).join('/');
+          } else {
+            url = '/api/file/raw?path=' + encodeURIComponent(path.relative(root, absPath));
+          }
+          return { absPath, fileName: path.basename(absPath), url };
+        }
+      } catch {
+        /* try next */
+      }
+    }
+
+    // Recursive basename search under the workspace (bounded).
+    if (clean && clean.length < 300) {
+      const needle = path.basename(clean).toLowerCase();
+      const stack = [root];
+      let scanned = 0;
+      while (stack.length && scanned < 4000) {
+        const dir = stack.pop();
+        let entries;
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const ent of entries) {
+          scanned += 1;
+          const full = path.join(dir, ent.name);
+          if (ent.isDirectory()) {
+            if (!ent.name.startsWith('.') && !['node_modules', '.git'].includes(ent.name)) stack.push(full);
+          } else if (ent.name.toLowerCase() === needle) {
+            const absPath = fs.realpathSync(full);
+            let url;
+            if (absPath.startsWith(path.join(root, 'generated-images'))) {
+              url = '/generated-images/' + path.relative(path.join(root, 'generated-images'), absPath).split(path.sep).map(encodeURIComponent).join('/');
+            } else {
+              url = '/api/file/raw?path=' + encodeURIComponent(path.relative(root, absPath));
+            }
+            return { absPath, fileName: ent.name, url };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   getToolSchemas(mode = 'ACT', options = {}) {
     const allowSubagents = options.allowSubagents !== false;
     const allTools = [
@@ -429,6 +580,50 @@ export class ToolRegistry {
             path: { type: 'string', description: 'Relative path to the file' },
           },
           required: ['path'],
+        },
+      },
+      {
+        name: 'view_chat_image',
+        description:
+          'Resolve and inspect an image referenced in the chat or in the generated-images / media directory. Returns loadable URL, absolute path, byte size, pixel dimensions, and format. Use this to confirm what image is present and where it lives before referencing it.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            image: {
+              type: 'string',
+              description: 'Image filename, relative path, or URL fragment (e.g. "flower.jpg", "generated-images/a.png", "media/..." or a /generated-images/... URL)',
+            },
+          },
+          required: ['image'],
+        },
+      },
+      {
+        name: 'zoom_chat_image',
+        description:
+          'Compute a zoom region for an image referenced in the chat. Returns the resolved image details plus the pixel crop box (x, y, width, height) for the requested zoom scale, and the loadable URL. Mirrors the on-screen zoom/lightbox interaction so the agent can reason about a magnified sub-region.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            image: {
+              type: 'string',
+              description: 'Image filename, relative path, or URL fragment',
+            },
+            scale: {
+              type: 'number',
+              description: 'Zoom scale factor (0.5 to 4). Default 2.',
+            },
+            focusX: {
+              type: 'number',
+              description: 'Center focus as fraction 0..1 of width (default 0.5).',
+            },
+            focusY: {
+              type: 'number',
+              description: 'Center focus as fraction 0..1 of height (default 0.5).',
+            },
+          },
+          required: ['image'],
         },
       },
       {
@@ -1991,6 +2186,45 @@ export class ToolRegistry {
         };
       }
 
+      case 'view_chat_image':
+      case 'zoom_chat_image': {
+        const imageRef = String(args.image || '').trim();
+        if (!imageRef) {
+          return { error: 'image (filename or path) is required' };
+        }
+        const resolved = this.resolveChatImage(imageRef);
+        if (!resolved) {
+          return { error: `Could not resolve image: ${imageRef}. Looked in generated-images/, media/, and workspace files.` };
+        }
+        const dims = readImageDimensions(resolved.absPath);
+        const base = {
+          input: imageRef,
+          found: true,
+          fileName: resolved.fileName,
+          absPath: resolved.absPath,
+          url: resolved.url,
+          sizeBytes: fs.existsSync(resolved.absPath) ? fs.statSync(resolved.absPath).size : null,
+          width: dims.width,
+          height: dims.height,
+          format: dims.format,
+        };
+        if (name === 'view_chat_image') return { ...base };
+        // zoom_chat_image: compute a pixel crop box for the requested scale.
+        const w = dims.width || 1024;
+        const h = dims.height || 1024;
+        const scale = Math.max(0.5, Math.min(4, Number.isFinite(Number(args.scale)) ? Number(args.scale) : 2));
+        const fx = Math.max(0, Math.min(1, Number.isFinite(Number(args.focusX)) ? Number(args.focusX) : 0.5));
+        const fy = Math.max(0, Math.min(1, Number.isFinite(Number(args.focusY)) ? Number(args.focusY) : 0.5));
+        const cw = Math.round(w / scale);
+        const ch = Math.round(h / scale);
+        const x = Math.max(0, Math.min(w - cw, Math.round(fx * w - cw / 2)));
+        const y = Math.max(0, Math.min(h - ch, Math.round(fy * h - ch / 2)));
+        return {
+          ...base,
+          zoom: { scale, source: { x, y, width: cw, height: ch } },
+        };
+      }
+
       case 'write_file': {
         const filePath = this.resolvePath(args.path);
         this.assertInsideWorkspace(filePath, fullAccess);
@@ -2360,6 +2594,7 @@ export class ToolRegistry {
             cwd: this.workspaceRoot,
             detached: true,
             stdio: ['ignore', 'pipe', 'pipe'],
+            env: sanitizeChildEnv(),
           });
 
           let logs = '';
