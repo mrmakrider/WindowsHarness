@@ -30,6 +30,8 @@ import { createGitRouter } from './routes/git.routes.js';
 import { createAutomationsRouter } from './routes/automations.routes.js';
 import { createWorkspacesRouter } from './routes/workspaces.routes.js';
 import { createBrowserRouter } from './routes/browser.routes.js';
+import { createAuthRouter } from './routes/auth.routes.js';
+import { createUpstreamRouter } from './routes/upstream.routes.js';
 import { createSessionsRouter } from './routes/sessions.routes.js';
 import { createFsRouter } from './routes/fs.routes.js';
 import { createToolsRouters } from './routes/tools.routes.js';
@@ -40,17 +42,7 @@ import { generateRepoMap } from './repomap.js';
 import { mcpManager } from './mcpManager.js';
 import { skillsManager } from './skills/index.js';
 import { getUserDataDir, getIdentity } from './lib/userIdentity.js';
-import {
-  registerAccount,
-  authenticatePassword,
-  createSession,
-  getUserByToken,
-  destroySession,
-  setAuthCookie,
-  clearAuthCookie,
-  getCookie,
-  AUTH_COOKIE,
-} from './lib/auth.js';
+import { getUserByToken, getCookie, AUTH_COOKIE } from './lib/auth.js';
 import { chatbridgeRouter } from '../chatbridge/src/harness-router.js';
 import { getProviderInstance, HarnessKeylessProvider } from './llm/providers.js';
 
@@ -239,31 +231,7 @@ app.get('/api/identity', (req, res) => {
 });
 
 // ── Authentication ──────────────────────────────────────────────────────────
-app.post('/api/auth/register', (req, res) => {
-  const r = registerAccount(ROOT_DIR, req.body || {});
-  if (r.error) return res.status(400).json({ error: r.error });
-  const token = createSession(ROOT_DIR, r.user.id);
-  setAuthCookie(res, token);
-  res.json({ success: true, user: r.user });
-});
-
-app.post('/api/auth/login', (req, res) => {
-  const r = authenticatePassword(ROOT_DIR, req.body || {});
-  if (r.error) return res.status(401).json({ error: r.error });
-  const token = createSession(ROOT_DIR, r.user.id);
-  setAuthCookie(res, token);
-  res.json({ success: true, user: r.user });
-});
-
-app.post('/api/auth/logout', (req, res) => {
-  destroySession(ROOT_DIR, getCookie(req, AUTH_COOKIE));
-  clearAuthCookie(res);
-  res.json({ success: true });
-});
-
-app.get('/api/auth/me', (req, res) => {
-  res.json({ user: req.auth?.user ? { id: req.auth.user.id, username: req.auth.user.username } : null });
-});
+app.use('/api/auth', createAuthRouter({ rootDir: ROOT_DIR }));
 
 // 2. Settings (extracted to routes/settings.routes.js)
 app.use('/api/settings', createSettingsRouter({ toolRegistry, terminalSession }));
@@ -1127,51 +1095,8 @@ app.get('/api/diff', async (req, res) => {
   }
 });
 
-// 6. Upstream GitHub Repository Sync & Auto-Update
-app.get('/api/upstream/status', async (req, res) => {
-  try {
-    const status = await repoUpdater.checkUpdates();
-    res.json(status);
-  } catch (err) {
-    res.json({
-      repoUrl: 'https://github.com/Sanuu7/AndroidHarness',
-      hasUpdate: false,
-      error: err.message,
-      offline: true,
-      lastChecked: new Date().toISOString(),
-    });
-  }
-});
-
-app.post('/api/upstream/preview', async (req, res) => {
-  try {
-    const result = await repoUpdater.previewSync();
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/upstream/sync', async (req, res) => {
-  try {
-    const result = await repoUpdater.syncUpstream({
-      dryRun: !!req.body?.dryRun,
-      force: !!req.body?.force,
-    });
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.get('/api/upstream/diff', async (req, res) => {
-  try {
-    const diff = await repoUpdater.getDiff();
-    res.json({ diff });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+// 6. Upstream GitHub Repository Sync & Auto-Update (extracted to routes/upstream.routes.js)
+app.use('/api/upstream', createUpstreamRouter());
 
 // 7. Doctor Self-Test
 app.get('/api/doctor', async (req, res) => {
