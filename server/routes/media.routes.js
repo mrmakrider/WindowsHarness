@@ -6,6 +6,8 @@
  * All dependencies are module-level singletons — no injection needed.
  */
 import { Router } from 'express';
+import path from 'path';
+import { browserController } from '../browser/browserController.js';
 import { configManager, REDACTED_SECRET } from '../config.js';
 import {
   imgModelsCacheMap,
@@ -18,7 +20,7 @@ import {
   AUTO_IMAGE_MODELS,
 } from '../lib/image-models.js';
 
-export function createMediaRouter() {
+export function createMediaRouter({ toolRegistry } = {}) {
   const router = Router();
 
 // 1. GET /api/img-models — Multi-provider live image models discovery
@@ -279,6 +281,138 @@ router.get('/img-models', async (req, res) => {
       error: err.message,
       imageModels: fallbackList,
     });
+  }
+});
+
+
+// Generate an image via the workspace generator (scripts/generate-image.mjs)
+router.post('/generate-image', async (req, res) => {
+  const { prompt, provider, model, video, vmodel, width, height } = req.body || {};
+  if (!prompt || !String(prompt).trim()) {
+    return res.status(400).json({ error: 'prompt is required' });
+  }
+  try {
+    const { spawn } = await import('node:child_process');
+    const cwd = (toolRegistry && toolRegistry.workspaceRoot) || process.cwd();
+
+    // Microsoft MAI Image (Web): drive the signed-in harness browser.
+    if (!video && String(provider).toLowerCase() === 'mai') {
+      const { generateMaiViaBrowser } = await import('./lib/generateMaiWeb.js');
+      const r = await generateMaiViaBrowser(browserController, {
+        prompt: String(prompt),
+        width,
+        height,
+        seed: req.body.seed,
+        model: String(model || ''),
+        outDir: path.join(cwd, 'generated-images'),
+      });
+      return res.json({
+        ok: true,
+        file: r.file,
+        abs: r.abs,
+        provider: 'mai',
+        model: r.model,
+        kind: 'image',
+        note: r.note,
+      });
+    }
+
+    const args = ['scripts/generate-image.mjs', '--prompt', String(prompt).slice(0, 4000)];
+    if (video) args.push('--video');
+
+    const allSettings = configManager.getSettings();
+    const settings = allSettings.providers || {};
+    const cfSettings = settings.cloudflare || {};
+    const geminiSettings = settings.gemini || {};
+    const customSettings = settings.custom || {};
+    const activeProvId = allSettings.activeProvider;
+    const activeProv = settings[activeProvId] || {};
+    const imageGen = allSettings.imageGen || {};
+    const videoGen = allSettings.videoGen || {};
+
+    const effProvider = provider || (video ? (videoGen.provider || 'auto') : (imageGen.provider || 'auto'));
+    if (effProvider) args.push('--provider', String(effProvider));
+    if (model) args.push('--model', String(model));
+    if (vmodel || (video && effProvider)) args.push('--vmodel', String(vmodel || effProvider));
+    if (width) args.push('--width', String(width));
+    if (height) args.push('--height', String(height));
+
+    if (video) {
+      if (videoGen.durationSeconds) args.push('--duration', String(videoGen.durationSeconds));
+      if (videoGen.resolution) args.push('--resolution', String(videoGen.resolution));
+      if (videoGen.fps) args.push('--fps', String(videoGen.fps));
+      if (videoGen.motionBucket) args.push('--motionBucket', String(videoGen.motionBucket));
+      if (videoGen.negativePrompt) args.push('--negativePrompt', String(videoGen.negativePrompt));
+    } else {
+      if (imageGen.steps) args.push('--steps', String(imageGen.steps));
+      if (imageGen.cfgScale) args.push('--cfgScale', String(imageGen.cfgScale));
+      if (imageGen.sampler && imageGen.sampler !== 'auto') args.push('--sampler', String(imageGen.sampler));
+      if (imageGen.negativePrompt) args.push('--negativePrompt', String(imageGen.negativePrompt));
+      if (imageGen.format) args.push('--format', String(imageGen.format));
+      if (imageGen.seed !== undefined && imageGen.seed !== -1) args.push('--seed', String(imageGen.seed));
+    }
+
+    const childEnv = { ...process.env };
+    if (cfSettings.apiToken) childEnv.CF_API_TOKEN = cfSettings.apiToken;
+    if (cfSettings.accountId) childEnv.CF_ACCOUNT_ID = cfSettings.accountId;
+    if (geminiSettings.apiKey) childEnv.GEMINI_API_KEY = geminiSettings.apiKey;
+
+    // Support OpenAI-compatible & custom image endpoints
+    const resolvedBaseUrl = imageGen.apiBase || activeProv.baseUrl || customSettings.baseUrl || process.env.IMAGE_API_BASE;
+    const resolvedApiKey = imageGen.apiKey || activeProv.apiKey || customSettings.apiKey || process.env.IMAGE_API_KEY;
+    if (resolvedBaseUrl) childEnv.IMAGE_API_BASE = resolvedBaseUrl;
+    if (resolvedApiKey) childEnv.IMAGE_API_KEY = resolvedApiKey;
+    if (imageGen.customHeaders) {
+      childEnv.IMAGE_CUSTOM_HEADERS = typeof imageGen.customHeaders === 'object'
+        ? JSON.stringify(imageGen.customHeaders)
+        : imageGen.customHeaders;
+    }
+
+    // Video credentials
+    const resolvedVideoBaseUrl = videoGen.apiBase || customSettings.baseUrl || process.env.VIDEO_API_BASE;
+    const resolvedVideoApiKey = videoGen.apiKey || customSettings.apiKey || process.env.VIDEO_API_KEY;
+    if (resolvedVideoBaseUrl) childEnv.VIDEO_API_BASE = resolvedVideoBaseUrl;
+    if (resolvedVideoApiKey) childEnv.VIDEO_API_KEY = resolvedVideoApiKey;
+    if (videoGen.customHeaders) {
+      childEnv.VIDEO_CUSTOM_HEADERS = typeof videoGen.customHeaders === 'object'
+        ? JSON.stringify(videoGen.customHeaders)
+        : videoGen.customHeaders;
+    }
+    if (videoGen.apiKey || process.env.FAL_KEY) childEnv.FAL_KEY = videoGen.apiKey || process.env.FAL_KEY;
+    if (imageGen.hfToken || process.env.HF_TOKEN) childEnv.HF_TOKEN = imageGen.hfToken || process.env.HF_TOKEN;
+    childEnv.MAI_FOUNDRY_ENDPOINT = settings.mai?.endpoint || process.env.MAI_FOUNDRY_ENDPOINT || '';
+    childEnv.MAI_FOUNDRY_KEY = settings.mai?.apiKey || process.env.MAI_FOUNDRY_KEY || '';
+    const out = await new Promise((resolve, reject) => {
+      const p = spawn(process.execPath, args, { cwd, windowsHide: true, env: childEnv });
+      let stdout = '';
+      let stderr = '';
+      p.stdout.on('data', d => (stdout += d));
+      p.stderr.on('data', d => (stderr += d));
+      p.on('error', reject);
+      p.on('close', code =>
+        code === 0 ? resolve(stdout) : reject(new Error(stderr.trim() || `generator exited ${code}`)),
+      );
+    });
+    let parsed = null;
+    try {
+      parsed = JSON.parse(out);
+    } catch {
+      /* not JSON */
+    }
+    if (parsed && parsed.ok) {
+      return res.json({
+        ok: true,
+        file: parsed.file,
+        abs: parsed.abs,
+        provider: parsed.provider,
+        model: parsed.model,
+        kind: parsed.kind || (video ? 'video' : 'image'),
+        note: parsed.note,
+      });
+    }
+    res.status(500).json({ error: out.slice(0, 300) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
