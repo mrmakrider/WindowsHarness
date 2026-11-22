@@ -26,6 +26,7 @@ import { checkpointManager } from './checkpoint.js';
 import { fileHistory } from './lib/fileHistory.js';
 // Backup / Restore routes are extracted to routes/backup.routes.js.
 import backupRouter from './routes/backup.routes.js';
+import { createGitRouter } from './routes/git.routes.js';
 import { browserController } from './browser/browserController.js';
 import * as cookieImporter from './browser/cookieImport.js';
 import { generateRepoMap } from './repomap.js';
@@ -1216,111 +1217,8 @@ app.post('/api/fs/pick-folder', async (req, res) => {
   }
 });
 
-// 3.2. GitHub Repository Integration Endpoints
-app.post('/api/git/clone', async (req, res) => {
-  const { url, destPath } = req.body;
-  if (!url) return res.status(400).json({ error: 'GitHub repository URL is required' });
-
-  const cleanUrl = url.trim();
-  const repoName =
-    cleanUrl
-      .split('/')
-      .pop()
-      .replace(/\.git$/i, '') || 'github-project';
-  let targetDir = destPath ? path.resolve(destPath) : path.join(path.dirname(toolRegistry.workspaceRoot), repoName);
-
-  if (fs.existsSync(targetDir) && fs.readdirSync(targetDir).length > 0) {
-    if (!destPath) {
-      targetDir = `${targetDir}-${Date.now()}`;
-    } else {
-      return res.status(400).json({ error: `Destination directory is not empty: ${targetDir}` });
-    }
-  }
-
-  try {
-    const { stdout, stderr } = await execPromise(`git clone "${cleanUrl}" "${targetDir}"`, {
-      timeout: 180000,
-      maxBuffer: 20 * 1024 * 1024,
-    });
-
-    toolRegistry.setWorkspace(targetDir);
-    terminalSession.resizeCwd(targetDir);
-
-    const history = Array.from(new Set([targetDir, ...(configManager.getSettings().workspaceHistory || [])]));
-    configManager.saveSettings({ currentWorkspace: targetDir, workspaceHistory: history.slice(0, 10) });
-
-    res.json({
-      success: true,
-      current: targetDir,
-      history,
-      message: `Cloned ${cleanUrl} into ${targetDir}`,
-      output: (stdout + '\n' + stderr).trim(),
-    });
-  } catch (err) {
-    res.status(500).json({ error: `Git clone failed: ${err.message}` });
-  }
-});
-
-app.get('/api/git/info', async (req, res) => {
-  try {
-    const isGit = fs.existsSync(path.join(toolRegistry.workspaceRoot, '.git'));
-    if (!isGit) {
-      return res.json({ isGit: false });
-    }
-
-    let branch = 'unknown';
-    let remoteUrl = '';
-    let status = '';
-
-    try {
-      const b = await execPromise('git rev-parse --abbrev-ref HEAD', { cwd: toolRegistry.workspaceRoot });
-      branch = b.stdout.trim();
-    } catch {}
-
-    try {
-      const r = await execPromise('git remote get-url origin', { cwd: toolRegistry.workspaceRoot });
-      remoteUrl = r.stdout.trim();
-    } catch {}
-
-    try {
-      const s = await execPromise('git status --short', { cwd: toolRegistry.workspaceRoot });
-      status = s.stdout.trim();
-    } catch {}
-
-    res.json({
-      isGit: true,
-      branch,
-      remoteUrl,
-      status: status || 'Clean',
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/git/pull', async (req, res) => {
-  try {
-    const { stdout, stderr } = await execPromise('git pull', {
-      cwd: toolRegistry.workspaceRoot,
-      timeout: 60000,
-    });
-    res.json({ success: true, output: (stdout + '\n' + stderr).trim() });
-  } catch (err) {
-    res.status(500).json({ error: `Git pull failed: ${err.message}` });
-  }
-});
-
-app.post('/api/git/push', async (req, res) => {
-  try {
-    const { stdout, stderr } = await execPromise('git push', {
-      cwd: toolRegistry.workspaceRoot,
-      timeout: 60000,
-    });
-    res.json({ success: true, output: (stdout + '\n' + stderr).trim() });
-  } catch (err) {
-    res.status(500).json({ error: `Git push failed: ${err.message}` });
-  }
-});
+// 3.2. GitHub Repository Integration Endpoints (extracted to routes/git.routes.js)
+app.use('/api/git', createGitRouter({ toolRegistry, terminalSession }));
 
 // 4. File Explorer & Editor
 app.get('/api/files', (req, res) => {
