@@ -30,6 +30,7 @@ import { createGitRouter } from './routes/git.routes.js';
 import { createAutomationsRouter } from './routes/automations.routes.js';
 import { createSessionsRouter } from './routes/sessions.routes.js';
 import { createFsRouter } from './routes/fs.routes.js';
+import { createToolsRouters } from './routes/tools.routes.js';
 import { browserController } from './browser/browserController.js';
 import * as cookieImporter from './browser/cookieImport.js';
 import { generateRepoMap } from './repomap.js';
@@ -1845,113 +1846,11 @@ app.post('/api/mcp/parse-paste', (req, res) => {
   }
 });
 
-// Token usage & cost ledger endpoints
-app.get('/api/cost', (req, res) => {
-  try {
-    res.json(costLedger.status());
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/cost/record', (req, res) => {
-  try {
-    const entry = costLedger.record(req.body || {});
-    res.json({ success: true, entry });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-app.delete('/api/cost', (req, res) => {
-  try {
-    costLedger.reset();
-    res.json({ success: true, message: 'Cost ledger cleared' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// 8.8. Skills Library & Custom Skills Manager
-app.get('/api/skills', (req, res) => {
-  try {
-    skillsManager.setWorkspace(toolRegistry.workspaceRoot);
-    const skills = skillsManager.getAllSkills();
-    res.json({ skills, count: skills.length });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.get('/api/skills/:id', (req, res) => {
-  try {
-    skillsManager.setWorkspace(toolRegistry.workspaceRoot);
-    const skill = skillsManager.getSkill(req.params.id);
-    if (!skill) return res.status(404).json({ error: 'Skill not found' });
-    res.json(skill);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/skills', (req, res) => {
-  try {
-    const created = skillsManager.createCustomSkill(req.body);
-    res.json({ success: true, skill: created });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-app.post('/api/skills/import', async (req, res) => {
-  try {
-    const imported = await skillsManager.importSkill(req.body);
-    res.json({ success: true, skill: imported });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-app.delete('/api/skills/:id', (req, res) => {
-  try {
-    const result = skillsManager.deleteCustomSkill(req.params.id);
-    res.json(result);
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-// 8.9. Direct Tool Execution (Diagnostic, Testing, Linter & Security triggers)
-app.post('/api/tools/execute', async (req, res) => {
-  const toolName = req.body.tool || req.body.name;
-  const args = req.body.args || {};
-  if (!toolName) return res.status(400).json({ error: 'Tool name is required' });
-  const started = Date.now();
-  try {
-    const result = await toolRegistry.executeTool(toolName, args, {
-      fullAccess: configManager.getSettings().permissionMode === 'FULL_ACCESS',
-    });
-    activityTracker.record({
-      source: 'api',
-      tool: toolName,
-      argsSummary: Object.keys(args)
-        .slice(0, 5)
-        .join(', '),
-      durationMs: Date.now() - started,
-      ok: true,
-    });
-    res.json({ success: true, tool: toolName, result });
-  } catch (err) {
-    activityTracker.record({
-      source: 'api',
-      tool: toolName,
-      durationMs: Date.now() - started,
-      ok: false,
-      error: err.message,
-    });
-    res.status(500).json({ error: err.message });
-  }
-});
+// Token usage & cost ledger + Skills + Direct Tool Execution (extracted to routes/tools.routes.js)
+const { costRouter, skillsRouter, toolsRouter } = createToolsRouters({ toolRegistry });
+app.use('/api/cost', costRouter);
+app.use('/api/skills', skillsRouter);
+app.use('/api/tools', toolsRouter);
 
 // Favicon route
 app.get('/favicon.ico', (req, res) => {
