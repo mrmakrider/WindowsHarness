@@ -27,6 +27,7 @@ import { fileHistory } from './lib/fileHistory.js';
 // Backup / Restore routes are extracted to routes/backup.routes.js.
 import backupRouter from './routes/backup.routes.js';
 import { createGitRouter } from './routes/git.routes.js';
+import { createAutomationsRouter } from './routes/automations.routes.js';
 import { browserController } from './browser/browserController.js';
 import * as cookieImporter from './browser/cookieImport.js';
 import { generateRepoMap } from './repomap.js';
@@ -1486,23 +1487,8 @@ app.get('/api/diagnostics/activity', (req, res) => {
   res.json({ events: activityTracker.getActivity(limit), stats: activityTracker.getStats() });
 });
 
-// Automation scheduling (Manus "Automations" mirror)
-app.get('/api/automations', (req, res) => {
-  res.json(automationsScheduler.list());
-});
-
-app.post('/api/automations', (req, res) => {
-  try {
-    const item = automationsScheduler.add(req.body || {});
-    res.status(201).json(item);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.delete('/api/automations/:id', (req, res) => {
-  res.json({ deleted: automationsScheduler.remove(req.params.id) });
-});
+// Automation scheduling (Manus "Automations" mirror, extracted to routes/automations.routes.js)
+app.use('/api/automations', createAutomationsRouter({ automationsScheduler }));
 
 // 7c. File History (upstream file_history / file_restore parity)
 app.get('/api/file-history', async (req, res) => {
