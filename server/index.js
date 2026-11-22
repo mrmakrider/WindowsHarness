@@ -15,7 +15,6 @@ const execPromise = util.promisify(exec);
 import { configManager, REDACTED_SECRET } from './config.js';
 import { repoUpdater } from './updater.js';
 import { maskSecrets } from './lib/security.js';
-import { costLedger } from './lib/costLedger.js';
 import { activityTracker } from './lib/activity.js';
 // filterSessions/paginateSessions/bulkDeleteSessions are used by routes/sessions.routes.js.
 import { AutomationsScheduler } from './lib/automations.js';
@@ -23,7 +22,6 @@ import { ToolRegistry } from './tools/index.js';
 import { AgentEngine } from './agentEngine.js';
 import { TerminalSession } from './terminal.js';
 import { checkpointManager } from './checkpoint.js';
-import { fileHistory } from './lib/fileHistory.js';
 // Backup / Restore routes are extracted to routes/backup.routes.js.
 import backupRouter from './routes/backup.routes.js';
 import { createGitRouter } from './routes/git.routes.js';
@@ -32,16 +30,19 @@ import { createWorkspacesRouter } from './routes/workspaces.routes.js';
 import { createBrowserRouter } from './routes/browser.routes.js';
 import { createAuthRouter } from './routes/auth.routes.js';
 import { createUpstreamRouter } from './routes/upstream.routes.js';
+import { createSystemRouter } from './routes/system.routes.js';
+import { createDiagnosticsRouter } from './routes/diagnostics.routes.js';
 import { createSessionsRouter } from './routes/sessions.routes.js';
 import { createFsRouter } from './routes/fs.routes.js';
 import { createToolsRouters } from './routes/tools.routes.js';
 import { createSettingsRouter } from './routes/settings.routes.js';
+import { createFilesRouter } from './routes/files.routes.js';
 import mcpRouter from './routes/mcp.routes.js';
 import { browserController } from './browser/browserController.js';
 import { generateRepoMap } from './repomap.js';
 import { mcpManager } from './mcpManager.js';
 import { skillsManager } from './skills/index.js';
-import { getUserDataDir, getIdentity } from './lib/userIdentity.js';
+import { getUserDataDir } from './lib/userIdentity.js';
 import { getUserByToken, getCookie, AUTH_COOKIE } from './lib/auth.js';
 import { chatbridgeRouter } from '../chatbridge/src/harness-router.js';
 import { getProviderInstance, HarnessKeylessProvider } from './llm/providers.js';
@@ -195,42 +196,9 @@ if (settings.autoUpdateEnabled) {
 
 // REST API Endpoints
 
-// 1. Status & Overview
-app.get('/api/status', async (req, res) => {
-  try {
-    const upstream = repoUpdater.cachedStatus || (await repoUpdater.checkUpdates().catch(() => null));
-    res.json({
-      name: 'Windows Harness',
-      version: '1.1.0',
-      activeWorkspace: toolRegistry.workspaceRoot,
-      activeProvider: configManager.getSettings().activeProvider,
-      activeModel: configManager.getSettings().activeModel,
-      permissionMode: configManager.getSettings().permissionMode,
-      agentMode: configManager.getSettings().agentMode,
-      upstream,
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+// 1. Status & Overview (extracted to routes/system.routes.js)
+app.use('/api', createSystemRouter({ toolRegistry, rootDir: ROOT_DIR }));
 
-// 1.5. Identity — exposes the per-OS-user namespace. The frontend uses this to
-// scope its localStorage keys so two users on one machine can't collide.
-app.get('/api/identity', (req, res) => {
-  const base = getIdentity(ROOT_DIR);
-  const user = req.auth?.user
-    ? { id: req.auth.user.id, username: req.auth.user.username, dataDir: req.auth.user.dataDir }
-    : null;
-  res.json({
-    ...base,
-    user,
-    isAuthenticated: !!user,
-    userId: user ? user.username : 'guest',
-    dataDir: user ? user.dataDir : base.dataDir,
-  });
-});
-
-// ── Authentication ──────────────────────────────────────────────────────────
 app.use('/api/auth', createAuthRouter({ rootDir: ROOT_DIR }));
 
 // 2. Settings (extracted to routes/settings.routes.js)
@@ -967,257 +935,16 @@ app.use('/api/fs', createFsRouter({ toolRegistry }));
 // 3.2. GitHub Repository Integration Endpoints (extracted to routes/git.routes.js)
 app.use('/api/git', createGitRouter({ toolRegistry, terminalSession }));
 
-// 4. File Explorer & Editor
-app.get('/api/files', (req, res) => {
-  try {
-    const result = toolRegistry.executeTool('list_dir', {
-      path: req.query.path || '.',
-      recursive: req.query.recursive === 'true',
-      maxDepth: 3,
-    });
-    result.then(data => res.json(data)).catch(e => res.status(500).json({ error: e.message }));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Media Library — list all generated media on disk (images/videos/audio)
-app.get('/api/media/library', (req, res) => {
-  const MEDIA_EXT = {
-    image: ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'],
-    video: ['.mp4', '.webm', '.mov', '.mkv'],
-    audio: ['.mp3', '.wav', '.ogg', '.m4a', '.aac'],
-  };
-  const classifyProvider = (name) => {
-    const n = String(name).toLowerCase();
-    if (n.includes('mai') || n.includes('microsoft')) return 'MAI';
-    if (n.includes('flux')) return 'FLUX';
-    if (n.includes('dall') || n.includes('openai')) return 'OpenAI';
-    if (n.includes('agnes')) return 'Agnes';
-    if (n.includes('imagen') || n.includes('gemini')) return 'Gemini';
-    if (n.includes('sdxl')) return 'SDXL';
-    if (n.includes('veo')) return 'Veo';
-    if (n.includes('fal') || n.includes('ltx')) return 'fal.ai';
-    return 'Other';
-  };
-  const root = path.join(toolRegistry.workspaceRoot, 'generated-images');
-  const items = [];
-  const walk = (dir) => {
-    let entries = [];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      const full = path.join(dir, e.name);
-      if (e.isDirectory()) { walk(full); continue; }
-      const ext = path.extname(e.name).toLowerCase();
-      let type = null;
-      for (const [t, exts] of Object.entries(MEDIA_EXT)) {
-        if (exts.includes(ext)) { type = t; break; }
-      }
-      if (!type) continue;
-      let st;
-      try { st = fs.statSync(full); } catch { continue; }
-      const rel = path.relative(root, full).replace(/\\/g, '/');
-      items.push({
-        name: e.name,
-        path: rel,
-        url: '/generated-images/' + encodeURIComponent(rel),
-        type,
-        ext,
-        size: st.size,
-        mtime: st.mtimeMs,
-        provider: classifyProvider(e.name),
-      });
-    }
-  };
-  walk(root);
-  items.sort((a, b) => b.mtime - a.mtime);
-  res.json({ ok: true, root, count: items.length, items });
-});
-
-app.get('/api/file', async (req, res) => {
-  const filePath = req.query.path;
-  if (!filePath) return res.status(400).json({ error: 'Path is required' });
-  try {
-    const full = toolRegistry.resolvePath(filePath);
-    if (!fs.existsSync(full)) return res.status(404).json({ error: 'File not found' });
-    const content = fs.readFileSync(full, 'utf-8');
-    res.json({ path: filePath, content });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Binary file streaming for chat images, media, and artifacts
-app.get('/api/file/raw', async (req, res) => {
-  let filePath = req.query.path;
-  if (!filePath) return res.status(400).json({ error: 'Path is required' });
-  try {
-    // Strip file:// scheme if present
-    filePath = filePath.replace(/^file:\/\/\/?/i, '');
-    if (/^\/([a-zA-Z]:[\\\/])/.test(filePath)) {
-      filePath = filePath.substring(1);
-    }
-    try {
-      filePath = decodeURIComponent(filePath);
-    } catch {}
-
-    const full = toolRegistry.resolvePath(filePath);
-    if (!fs.existsSync(full)) return res.status(404).json({ error: 'File not found' });
-    const stat = fs.statSync(full);
-    if (stat.isDirectory()) return res.status(400).json({ error: 'Path is a directory' });
-
-    res.sendFile(path.resolve(full));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/file', async (req, res) => {
-  const { path: filePath, content } = req.body;
-  if (!filePath || content === undefined) {
-    return res.status(400).json({ error: 'Path and content are required' });
-  }
-  try {
-    const result = await toolRegistry.executeTool('write_file', { path: filePath, content });
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// 5. Git Diff
-app.get('/api/diff', async (req, res) => {
-  try {
-    const result = await toolRegistry.executeTool('git_diff', {});
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+// 4. File Explorer & Editor (extracted to routes/files.routes.js)
+app.use('/api', createFilesRouter({ toolRegistry }));
 
 // 6. Upstream GitHub Repository Sync & Auto-Update (extracted to routes/upstream.routes.js)
 app.use('/api/upstream', createUpstreamRouter());
 
-// 7. Doctor Self-Test
-app.get('/api/doctor', async (req, res) => {
-  try {
-    const result = await toolRegistry.executeTool('doctor', {});
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+// 7. Doctor Self-Test + diagnostics (extracted to routes/diagnostics.routes.js)
+app.use('/api', createDiagnosticsRouter({ toolRegistry, loadAllSessions }));
 
-// 7b. Capability / self-assessment overview (used by the UI and CLI report)
-app.get('/api/diagnostics/overview', async (req, res) => {
-  const safe = async (fn) => {
-    try {
-      return { ok: true, value: await fn() };
-    } catch (e) {
-      return { ok: false, value: null, error: e.message };
-    }
-  };
-
-  const [systemInfo, git, cost, activity] = await Promise.all([
-    safe(() => toolRegistry.executeTool('system_info', {})),
-    safe(() => toolRegistry.executeTool('git_status', {})),
-    safe(() => costLedger.status()),
-    safe(() => activityTracker.getStats()),
-  ]);
-
-  let skills = { ok: false, count: 0, names: [] };
-  try {
-    const list = skillsManager.listSkills ? skillsManager.listSkills() : [];
-    const arr = Array.isArray(list) ? list : Object.values(list || {});
-    skills = {
-      ok: true,
-      count: arr.length,
-      names: arr.map(s => (typeof s === 'string' ? s : s?.id || s?.name || '')).slice(0, 40),
-    };
-  } catch (e) {
-    skills.error = e.message;
-  }
-
-  let gitInfo = git.ok ? git.value : { error: git.error };
-  let gitBranch = '';
-  let gitClean = null;
-  try {
-    const b = await execPromise('git branch --show-current', {
-      cwd: toolRegistry.workspaceRoot,
-      timeout: 5000,
-    });
-    gitBranch = (b.stdout || '').trim();
-  } catch {}
-  try {
-    const s = await execPromise('git status --porcelain', {
-      cwd: toolRegistry.workspaceRoot,
-      timeout: 5000,
-    });
-    gitClean = (s.stdout || '').trim().length === 0;
-  } catch {}
-  if (gitInfo && typeof gitInfo === 'object') {
-    gitInfo.branch = gitBranch;
-    gitInfo.clean = gitClean;
-  }
-
-  const tools = toolRegistry
-    .getToolSchemas()
-    .map(t => ({ name: t.name, readOnly: !!t.readOnly }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  res.json({
-    generatedAt: new Date().toISOString(),
-    workspace: toolRegistry.workspaceRoot,
-    nodeVersion: process.version,
-    systemInfo: systemInfo.ok ? systemInfo.value : { error: systemInfo.error },
-    git: gitInfo,
-    tools: { count: tools.length, list: tools },
-    skills,
-    cost: cost.ok ? cost.value : { error: cost.error },
-    activity,
-    sessionsCount: (() => {
-      try {
-        return req.scope?.dataDir ? loadAllSessions(req.scope.dataDir).length : 0;
-      } catch {
-        return 0;
-      }
-    })(),
-  });
-});
-
-app.get('/api/diagnostics/activity', (req, res) => {
-  const limit = parseInt(req.query.limit, 10) || 50;
-  res.json({ events: activityTracker.getActivity(limit), stats: activityTracker.getStats() });
-});
-
-// Automation scheduling (Manus "Automations" mirror, extracted to routes/automations.routes.js)
 app.use('/api/automations', createAutomationsRouter({ automationsScheduler }));
-
-// 7c. File History (upstream file_history / file_restore parity)
-app.get('/api/file-history', async (req, res) => {
-  try {
-    const rel = req.query.path;
-    if (!rel) return res.status(400).json({ error: 'path query param is required' });
-    const abs = path.resolve(toolRegistry.workspaceRoot, rel);
-    const list = await fileHistory.list(abs);
-    res.json({ path: rel, snapshots: list });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/file-history/restore', async (req, res) => {
-  try {
-    const { path: rel, sha, ts } = req.body || {};
-    if (!rel) return res.status(400).json({ error: 'path is required' });
-    const abs = path.resolve(toolRegistry.workspaceRoot, rel);
-    const result = await fileHistory.restore(abs, { sha, ts });
-    if (!result.success) return res.status(409).json(result);
-    res.json(result);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
 
 // 7d. Backup / Restore (extracted to routes/backup.routes.js)
 app.use('/api/backup', backupRouter);
