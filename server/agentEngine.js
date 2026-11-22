@@ -6,9 +6,17 @@ import { checkpointManager } from './checkpoint.js';
 import { generateRepoMap } from './repomap.js';
 import { skillsManager } from './skills/index.js';
 import { agentMemory } from './memory.js';
-import { compactMessages, summarizeContext } from './lib/contextBudget.js';
+import { estimateContext } from './lib/contextBudget.js';
 import { getTieredMemory } from './lib/tieredMemory.js';
 import { getUserDataDir } from './lib/userIdentity.js';
+import { QuestionAutoContinue } from './lib/questionAutoContinue.js';
+import { toolOutputStore } from './lib/toolOutputStore.js';
+import { loadHarnessConfig } from './lib/harnessConfig.js';
+import { PluginHooks } from './lib/pluginHooks.js';
+import { maskSecretsInObject } from './lib/security.js';
+import { costLedger } from './lib/costLedger.js';
+import { getLiveModeSystemPrompt, getStartTaskSchema, LiveModeAccess } from './lib/liveMode.js';
+import { RunRecovery } from './lib/runRecovery.js';
 
 export class AgentEngine extends EventEmitter {
   constructor(toolRegistry, configManager) {
@@ -44,13 +52,22 @@ export class AgentEngine extends EventEmitter {
       try {
         const content = fs.readFileSync(agentsMdPath, 'utf-8');
         projectRules = `\n=== WORKSPACE RULES & INSTRUCTIONS (AGENTS.md) ===\n${content.slice(0, 10000)}\n`;
-      } catch (e) {}
+      } catch {}
     } else if (fs.existsSync(claudeMdPath)) {
       try {
         const content = fs.readFileSync(claudeMdPath, 'utf-8');
         projectRules = `\n=== WORKSPACE RULES & INSTRUCTIONS (CLAUDE.md) ===\n${content.slice(0, 10000)}\n`;
-      } catch (e) {}
+      } catch {}
     }
+
+    let referenceSection = '';
+    try {
+      const hConfig = loadHarnessConfig(workspaceRoot);
+      if (hConfig && hConfig.hasConfig && Array.isArray(hConfig.references) && hConfig.references.length > 0) {
+        const lines = hConfig.references.map((ref, idx) => `- ${idx + 1}: ${ref.title} (${ref.path})`);
+        referenceSection = `\n# Reference documents\nBackground knowledge; use reference_read(name) when relevant.\n${lines.join('\n')}\n`;
+      }
+    } catch {}
 
     // Aider-inspired AST and Symbol-level Repo Map injection
     let repoMapText = '';
@@ -59,13 +76,16 @@ export class AgentEngine extends EventEmitter {
       if (mapData && mapData.repomap) {
         repoMapText = `\n=== CODEBASE SYMBOL REPO MAP (Aider AST) ===\n${mapData.repomap}\n`;
       }
-    } catch (e) {}
+    } catch {}
 
     // Skills Library Summary
     let skillsSummary = '';
     try {
       skillsManager.setWorkspace(workspaceRoot);
-      const allSkills = skillsManager.getAllSkills();
+      if (this.configManager) {
+        skillsManager.bindConfig(this.configManager);
+      }
+      const allSkills = skillsManager.getEnabledSkills();
       if (allSkills.length > 0) {
         // Prioritize workspace skills first, then custom and builtin, then global
         const sorted = [...allSkills].sort((a, b) => {
@@ -81,11 +101,11 @@ export class AgentEngine extends EventEmitter {
 
         skillsSummary =
           `\n=== ACTIVE SKILLS LIBRARY ===\n` +
-          `You have access to the specialized skills and domain methodologies listed below. When the user's request relates to any of these domains, workflows, or tools, you MUST call tool 'skill_execute' with the corresponding skillId to retrieve its complete step-by-step procedure and rules before executing.\n\n` +
+          `You have access to the specialized skills and domain methodologies listed below. When the user's request relates to any of these domains, workflows, or tools, you can call tool 'skill_view' (with skill name) or 'skill_execute' (with skillId) to load its complete step-by-step procedure and rules before executing.\n\n` +
           lines.join('\n') +
-          `\n\nTo consult or execute any skill methodology, call tool 'skill_execute' with its skillId.\n`;
+          `\n\nTo view instructions or support files, call 'skill_view(name="...")' or execute with 'skill_execute(skillId="...")'.\n`;
       }
-    } catch (e) {}
+    } catch {}
 
     // Roo-Code / Antigravity Persona Instructions
     let modeSection = '';
@@ -145,7 +165,7 @@ Bug diagnosis is reasoning under ambiguity. Diagnosing requires distinguishing s
 
 === REVIEWER REASONING DISCIPLINE ===
 Code review is about detecting what developers won't think to look for. You reason defensively across four axes: correctness, security, quality, and maintainability. Never assume the author was right — verify your own reasoning independently.
-1. MINESTONES BEFORE MINOR: Always look at the bigger picture first: architecture decisions, dependency changes, permission model shifts, API surface changes. A small function change can introduce a global constraint violation if the overall contract isn't revisited.
+1. MILESTONES BEFORE MINOR: Always look at the bigger picture first: architecture decisions, dependency changes, permission model shifts, API surface changes. A small function change can introduce a global constraint violation if the overall contract isn't revisited.
 2. SECURITY LAYERS FIRST: Review for each potential vulnerability pattern in order of likelihood and impact: hardcoded secrets/keys, SQL/command injection through shell concatenation, path traversal, XSS via output, privilege escalation, insecure deserialization, broken auth flows. Rate severity 1-5 and always say which category.
 3. TEST COVERAGE GAPS: Check that tests cover happy paths AND critical edge cases. Missing coverage is a design smell — identify exactly what branch is uncovered and why, then recommend specific additional tests. If tests exist but fail, that's more alarming than no tests.
 4. DEPENDENCY SAFETY: Check whether new dependencies introduce known CVEs, license violations, or supply-chain risk. Flag any dependency that lacks version pinning or has outdated transitive deps. This reasoning applies regardless of language.
@@ -212,8 +232,8 @@ You are reasoning about Microsoft Windows software development. Prioritize knowl
 1. NATIVE WINDOWS API GAPS: When writing Node.js/PowerShell code that touches Win32 (windowing, desktop interaction), prefer FFI via node-ffi-napi, node-addon-api, or PowerShell Win32 interop rather than emulating web APIs. Know that Windows message pump, message loops, GetMessage/PostMessage patterns differ from browser event loops — design accordingly.
 2. WINDOWS SHELL LAYOUTS: File Explorer uses different shell virtualization than POSIX. MSYS2 paths like /usr/share vs C: drive integration matter. PowerShell cmdlet availability differs from Bash. If mixing POSIX and Windows toolchains, isolate the boundary.
 3. REGISTRY & SYSTEM INTERACTION: If your work involves persistence outside the filesystem, understand Registry keys (HKCU/HKLM), COM interop, Windows Installer tables, and AppCompat shims. Most third-party tools expect these conventions.
-4. WINDOWS NAVIGATION DIRECTIONS: Use Backward/Forward navigation as the primary mental model for multi-step UI flows; translate to backbutton equivalents (history API / WebStorage). Treat "tabs" as concurrent views with shared state, not simply backstack entries.
-5. ISOLATED CONTEXT PERFORMANCE: Windows apps must avoid data-passing through context objects — mutable shared state across Activity/View rebuilds corrupts during lifecycle transitions. Design ViewModels or state containers instead of holding references in Views.
+4. WINDOWS UI NAVIGATION: For desktop flows, prefer an explicit forward/back history model (Win32 message-driven dialogs, or the history API/WebStorage when hosting web UI). Treat multiple tabs/panes as concurrent views sharing state, not a single linear back-stack.
+5. STATE ISOLATION: Keep application state out of transient view/dialog objects; retain it in long-lived services or state containers so window focus-loss, repaint, or rebuild cycles never lose data. Avoid hiding mutable shared state inside UI components.
 6. RICH UI COMPONENTS: for desktop tooling, consider native controls (.NET WinForms/WPF, Cocoa equivalents) vs web-based dialogs. When using a browser host (Electron/CEF), respect GPU compositing constraints, wake locks, and native menu bar binding.
 7. WINDOWS AUTHENTICATION PATTERNS: Implement OAuth 2.0 flows using native cookie handling. Leverage Windows Identity Framework where possible. Do not use Basic Auth or static tokens in production.
 8. WINDOWS SERVER CONFIG: When deploying Node.js services on Windows Server, reason about required system packages (openssl, Visual Studio build tools, VC++ redistributables), Windows Firewall rules, and .NET CLR version compatibility.
@@ -273,10 +293,12 @@ General Rules:
 - Offline Concepts: When asked for interactive mockups, tools, or diagrams, use create_artifact with self-contained HTML/CSS/JS. The user can preview them instantly inside the Windows Harness Web Preview tab.
 - Decisions: If a critical requirement or design choice is ambiguous, use ask_user to present choices.
 ${fullAccess ? '- FULL ACCESS MODE: Workspace sandbox boundaries are lifted. You may access absolute Windows paths (e.g. C:\\, D:\\).' : '- SANDBOX MODE: Work strictly within the current workspace.'}
+${this.configManager?.getSettings?.()?.allowSubagents === false ? '- Subagents: Subagent execution is currently disabled by the user in Settings.' : ''}
 ${modeSection}
 ${skillsSummary}
 ${repoMapText}
 ${projectRules}
+${referenceSection}
 
 MANDATORY RESPONSE FORMAT INSTRUCTIONS:
 - You are speaking with a human user. Always respond in natural conversational text and GitHub-flavored Markdown.
@@ -286,7 +308,7 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
   * Tables: Use standard Markdown tables (| Col 1 | Col 2 |). The UI provides sorting, zebra styling, Copy Table, and Export CSV buttons!
   * Charts: Use \`\`\`chart (or \`\`\`chart:bar, \`\`\`chart:line, \`\`\`chart:pie, \`\`\`chart:doughnut) with JSON or key-values (Labels: ..., Values: ...). The UI renders interactive high-DPI SVG charts with hover tooltips and SVG download!
   * Diagrams: Use \`\`\`mermaid for flowcharts, architecture diagrams, sequence flows, or git graphs.
-  * Images: Use !\[Caption\](path/to/image.png) or web URLs. The UI displays interactive image cards with click-to-zoom Lightbox and download!
+  * Images & Video: You have autonomous tools 'generate_image' and 'generate_video'. When the user asks for pictures, drawings, visual artwork, designs, diagrams, or videos, proactively use 'generate_image' or 'generate_video' to produce them. The UI displays interactive media cards with click-to-zoom Lightbox, download, and video controls!
   * Alerts / Callouts: Use > [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], or > [!CAUTION] for highlighted info cards.
   * Task Lists: Use - [ ] and - [x] for checklists.
   * Math & Formulas: Use $$...$$ for display equations and $...$ for inline math.
@@ -304,6 +326,10 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
     activeModel,
     onApprovalNeeded,
     onQuestionNeeded,
+    resume = false,
+    resumePrompt = null,
+    conversationType = 'auto',
+    mediaOptions = null,
   }) {
     const existing = this.activeRuns.get(sessionId);
     if (existing && !existing.isDone && !existing.isCancelled) {
@@ -318,8 +344,10 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       pendingApproval: null,
       pendingQuestion: null,
       pendingInjections: [],
+      abortController: new AbortController(),
     };
     this.activeRuns.set(sessionId, runState);
+    const restoreCheckpointScope = checkpointManager.scopeTo(sessionId);
     checkpointManager.startTurn(`turn_${sessionId}_${Date.now()}`);
 
     this.toolRegistry.setWorkspace(workspaceRoot);
@@ -328,8 +356,14 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
     const pConfig = providerConfig || this.configManager.getActiveProviderConfig();
     const model = activeModel || this.configManager.getSettings().activeModel;
 
-    // Process Slash Commands
+    // Process Slash Commands or Resume Prompt
     let effectivePrompt = prompt || '';
+    if (!effectivePrompt && (resume || resumePrompt)) {
+      effectivePrompt = RunRecovery.resolvePrompt(
+        resumePrompt,
+        this.configManager?.get?.('resumePrompt') || this.configManager?.getSettings?.()?.resumePrompt,
+      );
+    }
     if (effectivePrompt.startsWith('/')) {
       const parts = effectivePrompt.trim().split(/\s+/);
       const cmd = parts[0].toLowerCase();
@@ -352,15 +386,49 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       } else if (cmd === '/research') {
         aMode = 'RESEARCHER';
         effectivePrompt = `Research technical documentation, official libraries, and best practices for: ${rest}. Synthesize findings with citations and code examples.`;
+      } else if (cmd === '/image' || cmd === '/img' || cmd === '/draw') {
+        effectivePrompt = `Use the 'generate_image' tool to generate an image for: "${rest || 'creative artwork'}". Return the generated file path and markdown preview.`;
+      } else if (cmd === '/video' || cmd === '/vid') {
+        effectivePrompt = `Use the 'generate_video' tool to generate a video for: "${rest || 'cinematic motion clip'}". Return the generated video file path and preview.`;
       } else if (cmd === '/help') {
-        effectivePrompt = `Provide a concise, helpful summary of Windows Harness capabilities, slash commands (/test, /review, /plan, /doctor, /skill, /research), personas, and the Skills Library.`;
+        effectivePrompt = `Provide a concise, helpful summary of Windows Harness capabilities, slash commands (/test, /review, /plan, /doctor, /skill, /research, /image, /video), personas, and the Skills Library.`;
+      }
+    }
+
+    // Adaptive Conversation Type Steering
+    if (!effectivePrompt.startsWith('/')) {
+      if (conversationType === 'image') {
+        effectivePrompt = `Use the 'generate_image' tool to create the image requested by the user: "${effectivePrompt}". Return the generated file path and preview.`;
+      } else if (conversationType === 'video') {
+        effectivePrompt = `Use the 'generate_video' tool to create the video clip requested by the user: "${effectivePrompt}". Return the generated video file path and preview.`;
+      } else if (conversationType === 'auto') {
+        const imgMatch =
+          effectivePrompt.match(
+            /^(?:please\s+)?(?:generate|create|draw|make|render)\s+(?:an?\s+)?(?:image|photo|picture|painting|illustration|logo|icon|drawing)\s+(?:of|showing|with|for)\s+(.+)$/i,
+          ) || effectivePrompt.match(/^(?:draw|paint)\s+(?:me\s+)?(?:an?\s+)?(.+)$/i);
+        const vidMatch = effectivePrompt.match(
+          /^(?:please\s+)?(?:generate|create|make|render)\s+(?:an?\s+)?(?:video|clip|animation|movie)\s+(?:of|showing|with|for)\s+(.+)$/i,
+        );
+        if (imgMatch) {
+          effectivePrompt = `Use the 'generate_image' tool to generate: "${imgMatch[1]}". Present the generated image file clearly.`;
+        } else if (vidMatch) {
+          effectivePrompt = `Use the 'generate_video' tool to generate video: "${vidMatch[1]}". Present the generated video file clearly.`;
+        }
       }
     }
 
     const provider = pConfig.id === 'harness' ? new HarnessKeylessProvider() : getProviderInstance(pConfig.type);
 
-    const systemPrompt = this.generateSystemPrompt(workspaceRoot, aMode, pMode);
-    const tools = this.toolRegistry.getToolSchemas(aMode);
+    let systemPrompt = this.generateSystemPrompt(workspaceRoot, aMode, pMode);
+    if (pConfig.systemPrompt && typeof pConfig.systemPrompt === 'string' && pConfig.systemPrompt.trim()) {
+      systemPrompt += `\n\n=== CUSTOM MODEL INSTRUCTIONS (${pConfig.name || pConfig.id}) ===\n${pConfig.systemPrompt.trim()}\n`;
+    }
+    const globalInstructions = this.configManager?.getSettings?.()?.globalModelDefaults?.customInstructions;
+    if (globalInstructions && typeof globalInstructions === 'string' && globalInstructions.trim()) {
+      systemPrompt += `\n\n=== GLOBAL CUSTOM INSTRUCTIONS ===\n${globalInstructions.trim()}\n`;
+    }
+    const allowSubagents = this.configManager?.getSettings?.()?.allowSubagents !== false;
+    const tools = this.toolRegistry.getToolSchemas(aMode, { allowSubagents });
 
     // Build a name -> parameters lookup so we can hint required fields when the
     // agent sends empty arguments (ported from upstream ToolFailurePolicy).
@@ -369,6 +437,7 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       if (t && t.name) toolSchemaMap.set(t.name, t.parameters || null);
     }
 
+    const activePlugins = PluginHooks.loadPlugins(workspaceRoot);
     const workingMessages = [...history];
     if (effectivePrompt) {
       const lastMsg = workingMessages[workingMessages.length - 1];
@@ -377,15 +446,62 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       }
     }
 
+    // Lifecycle hooks: session.start and message.received
+    try {
+      const sessionStart = await PluginHooks.invoke(activePlugins, 'session.start', { sessionId, workspaceRoot });
+      if (sessionStart.instructions) {
+        workingMessages.push({ role: 'user', content: `[Plugin Instructions: ${sessionStart.instructions}]` });
+      }
+      if (effectivePrompt) {
+        const msgHook = await PluginHooks.invoke(activePlugins, 'message.received', {
+          sessionId,
+          message: effectivePrompt,
+        });
+        if (msgHook.instructions) {
+          workingMessages.push({ role: 'user', content: `[Plugin Instructions: ${msgHook.instructions}]` });
+        }
+      }
+    } catch {}
+
+    // Auto-recall project memory so prior decisions/conventions/facts ground
+    // this run. Results are injected into the resident context; if none are
+    // relevant the run proceeds untouched.
+    try {
+      const recallQuery = effectivePrompt || (history?.length ? String(history[0]?.content || '') : '');
+      const recalled = agentMemory.recall(recallQuery, {
+        limit: 8,
+        scope: path.basename(workspaceRoot) || workspaceRoot,
+        minImportance: 1,
+      });
+      if (recalled.success && recalled.results.length > 0) {
+        const lines = recalled.results.map(
+          r => `- ${r.content}${r.tags?.length ? ` [tags: ${r.tags.join(', ')}]` : ''}`,
+        );
+        workingMessages.unshift({ role: 'system', content: '[Recalled project memory]\n' + lines.join('\n') });
+        this.emit('memory_recalled', { sessionId, count: recalled.results.length });
+      }
+    } catch {}
+
     // Tiered Sieve Memory: losslessly archive the conversation, then build a
     // bounded resident view, auto-compacting the oldest segments when the soft
     // token threshold is reached. Never loses the full conversation — the cold
     // archive persists it verbatim.
     let tieredMemory = null;
     try {
+      const maxContext =
+        pConfig?.contextWindow ||
+        this.configManager?.getSettings?.()?.globalModelDefaults?.contextWindow ||
+        this.configManager?.getSettings?.()?.contextLimit ||
+        128000;
+      const thresholdPct =
+        (this.configManager?.getSettings?.()?.globalModelDefaults?.autoCompactThreshold || 80) / 100;
+      const softLimit = Math.floor(maxContext * thresholdPct);
+
       tieredMemory = getTieredMemory({
         sessionId,
         dataDir: path.join(getUserDataDir(workspaceRoot || process.cwd()), 'tiered'),
+        softLimit,
+        contextLimit: maxContext,
       });
       tieredMemory.ingest(workingMessages);
       const residentStart = await tieredMemory.buildResident(workingMessages);
@@ -398,16 +514,22 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
           utilization: tieredMemory.utilization(workingMessages),
         });
       }
-    } catch (tieredErr) {
+    } catch {
       // Tiered memory must never break the agent loop; degrade gracefully.
       tieredMemory = null;
     }
 
     let iterations = 0;
-    const maxIterations = 25;
+    const maxIterations = Number(this.configManager?.getSettings?.()?.maxRunIterations) || 25;
     let totalOutputTokens = 0;
+    let totalInputTokens = 0;
     const startTime = Date.now();
     const errorHistory = [];
+
+    // Optional wall-clock budget: when exceeded, abort the current stream and
+    // stop the loop (soft limit) instead of hanging on a stalled provider.
+    const runBudgetMs = Number(this.configManager?.getSettings?.()?.runTimeoutMs) || 0;
+    const runTimeout = runBudgetMs > 0 ? setTimeout(() => runState.abortController?.abort(), runBudgetMs) : null;
 
     try {
       while (iterations < maxIterations && !runState.isCancelled) {
@@ -421,6 +543,15 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
 
         iterations++;
         this.emit('iteration_start', { sessionId, iteration: iterations });
+        try {
+          const maxLimit =
+            pConfig?.contextWindow ||
+            this.configManager?.getSettings?.()?.globalModelDefaults?.contextWindow ||
+            this.configManager?.getSettings?.()?.contextLimit ||
+            128000;
+          const est = estimateContext(workingMessages, systemPrompt, tools, maxLimit);
+          this.emit('context_usage', { sessionId, ...est });
+        } catch {}
 
         // Auto-compact on the fly if the growing resident view (tool results
         // accumulate turn-over-turn) re-crosses the soft threshold.
@@ -436,7 +567,7 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
                 utilization: tieredMemory.utilization(workingMessages),
               });
             }
-          } catch (tieredMidErr) {
+          } catch {
             // ignore — streaming must proceed regardless
           }
         }
@@ -445,31 +576,162 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
         let currentThinkingText = '';
         const currentToolCalls = [];
 
-        await provider.streamChat(
-          {
-            config: pConfig,
-            systemPrompt,
-            messages: workingMessages,
-            tools,
-            options: { model },
-          },
-          event => {
-            if (runState.isCancelled) return;
+        const turnStart = Date.now();
+        let turnInTokens = 0;
+        let turnOutTokens = 0;
+        let streamAborted = false;
+        const adaptive = this.configManager?.getSettings()?.adaptiveMediaRouting || {};
+        const adaptiveFallback = adaptive.adaptiveFallback !== false && adaptive.enabled !== false;
+        const fallbackProvId = adaptive.fallbackProvider || 'harness';
+        const reqTimeoutSec = parseInt(adaptive.requestTimeoutSeconds, 10) || 120;
+        const maxRetries = adaptive.maxRetries !== undefined ? Number(adaptive.maxRetries) : 2;
 
-            if (event.type === 'text') {
-              currentAssistantText += event.delta;
-              this.emit('text_delta', { sessionId, delta: event.delta });
-            } else if (event.type === 'thinking') {
-              currentThinkingText += event.delta;
-              this.emit('thinking_delta', { sessionId, delta: event.delta });
-            } else if (event.type === 'tool_call') {
-              currentToolCalls.push(event.call);
-              this.emit('tool_call_staged', { sessionId, call: event.call });
-            } else if (event.type === 'usage') {
-              if (event.outputTokens) totalOutputTokens += event.outputTokens;
+        let activeProvider = provider;
+        let activePConfig = pConfig;
+        let activeModel = model;
+        let streamSuccess = false;
+        let streamErr = null;
+
+        for (let attempt = 0; attempt <= maxRetries && !streamSuccess && !runState.isCancelled; attempt++) {
+          if (attempt > 0) {
+            this.emit('thinking_delta', {
+              sessionId,
+              delta: `\n⏳ [Auto-Retry] Transient error on attempt ${attempt}. Retrying with backoff...\n`,
+            });
+            await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt - 1)));
+          }
+
+          let combinedSignal = runState.abortController.signal;
+          try {
+            if (typeof AbortSignal.timeout === 'function' && typeof AbortSignal.any === 'function') {
+              combinedSignal = AbortSignal.any([runState.abortController.signal, AbortSignal.timeout(reqTimeoutSec * 1000)]);
             }
-          },
-        );
+          } catch {}
+
+          try {
+            await activeProvider.streamChat(
+              {
+                config: activePConfig,
+                systemPrompt,
+                messages: workingMessages,
+                tools,
+                options: { model: activeModel, ...(mediaOptions || {}) },
+                signal: combinedSignal,
+              },
+              event => {
+                if (runState.isCancelled) return;
+
+                if (event.type === 'text') {
+                  currentAssistantText += event.delta;
+                  this.emit('text_delta', { sessionId, delta: event.delta });
+                } else if (event.type === 'thinking') {
+                  currentThinkingText += event.delta;
+                  this.emit('thinking_delta', { sessionId, delta: event.delta });
+                } else if (event.type === 'tool_call') {
+                  currentToolCalls.push(event.call);
+                  this.emit('tool_call_staged', { sessionId, call: event.call });
+                } else if (event.type === 'usage') {
+                  if (event.outputTokens) {
+                    totalOutputTokens += event.outputTokens;
+                    turnOutTokens += event.outputTokens;
+                  }
+                  if (event.inputTokens) {
+                    totalInputTokens += event.inputTokens;
+                    turnInTokens += event.inputTokens;
+                  }
+                }
+              },
+            );
+            streamSuccess = true;
+          } catch (e) {
+            streamErr = e;
+            if (runState.isCancelled || e?.name === 'AbortError') {
+              if (runState.isCancelled) {
+                streamAborted = true;
+                break;
+              }
+            }
+            if (e.name === 'TimeoutError' || (combinedSignal && combinedSignal.aborted && !runState.isCancelled)) {
+              this.emit('thinking_delta', {
+                sessionId,
+                delta: `\n⚠️ [Timeout Guard] Request exceeded ${reqTimeoutSec}s timeout ceiling.\n`,
+              });
+            }
+            const isTransient = /429|500|502|503|504|timeout|network|econnrefused/i.test(e.message || '');
+            if (attempt < maxRetries && isTransient) {
+              continue;
+            }
+            break;
+          }
+        }
+
+        // Adaptive Fallback to backup provider if primary failed
+        if (!streamSuccess && !streamAborted && !runState.isCancelled && adaptiveFallback && fallbackProvId && fallbackProvId !== 'none' && fallbackProvId !== activePConfig?.id) {
+          try {
+            const allProviders = this.configManager?.getSettings()?.providers || {};
+            const fbConfig = allProviders[fallbackProvId] || allProviders.harness;
+            if (fbConfig) {
+              this.emit('thinking_delta', {
+                sessionId,
+                delta: `\n⚡ [Adaptive Fallback] Primary provider encountered issue (${streamErr?.message || 'failed'}). Automatically failing over to backup provider "${fbConfig.name || fallbackProvId}" to complete request...\n`,
+              });
+              const fbProvider = fbConfig.id === 'harness' ? new HarnessKeylessProvider() : getProviderInstance(fbConfig.type);
+              const fbModel = fbConfig.defaultModel || 'kilo-auto/free';
+
+              await fbProvider.streamChat(
+                {
+                  config: fbConfig,
+                  systemPrompt,
+                  messages: workingMessages,
+                  tools,
+                  options: { model: fbModel, ...(mediaOptions || {}) },
+                  signal: runState.abortController.signal,
+                },
+                event => {
+                  if (runState.isCancelled) return;
+                  if (event.type === 'text') {
+                    currentAssistantText += event.delta;
+                    this.emit('text_delta', { sessionId, delta: event.delta });
+                  } else if (event.type === 'thinking') {
+                    currentThinkingText += event.delta;
+                    this.emit('thinking_delta', { sessionId, delta: event.delta });
+                  } else if (event.type === 'tool_call') {
+                    currentToolCalls.push(event.call);
+                    this.emit('tool_call_staged', { sessionId, call: event.call });
+                  }
+                },
+              );
+              streamSuccess = true;
+              activePConfig = fbConfig;
+              activeModel = fbModel;
+            }
+          } catch (fbErr) {
+            console.warn('Adaptive fallback failed:', fbErr.message);
+          }
+        }
+
+        if (!streamSuccess && !streamAborted) {
+          throw streamErr;
+        }
+
+        // Record cost + per-turn token/latency stats for this stream.
+        try {
+          costLedger.record({
+            provider: pConfig.type || pConfig.id,
+            model,
+            inputTokens: turnInTokens,
+            outputTokens: turnOutTokens,
+          });
+        } catch {}
+        this.emit('turn_stats', {
+          sessionId,
+          iteration: iterations,
+          inputTokens: turnInTokens,
+          outputTokens: turnOutTokens,
+          latencyMs: Date.now() - turnStart,
+        });
+
+        if (streamAborted) break;
 
         if (runState.isCancelled) break;
 
@@ -483,6 +745,21 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
 
         // Unpack any JSON envelopes, AndroidHarness RichResponse blocks, or accidental raw JSON into clean text
         sanitizedContent = unwrapJsonToText(sanitizedContent);
+
+        // Ensure all parallel tool calls in this turn retain thoughtSignature (e.g. for Gemini thinking models)
+        const turnThoughtSig = currentToolCalls.find(
+          c => c && typeof (c.thoughtSignature || c.thought_signature) === 'string',
+        );
+        const resolvedTurnSig = turnThoughtSig
+          ? turnThoughtSig.thoughtSignature || turnThoughtSig.thought_signature
+          : undefined;
+        if (resolvedTurnSig) {
+          for (const c of currentToolCalls) {
+            if (c && !c.thoughtSignature && !c.thought_signature) {
+              c.thoughtSignature = resolvedTurnSig;
+            }
+          }
+        }
 
         // Commit assistant message
         const assistantMsg = {
@@ -504,7 +781,7 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
 
         // Execute tool calls
         for (const call of currentToolCalls) {
-          if (runState.isCancelled) break;
+          if (runState.isCancelled || runState.abortController?.signal?.aborted) break;
 
           this.emit('tool_started', { sessionId, call });
 
@@ -541,39 +818,130 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
             }
           }
 
-          // Handle ask_user tool pausing
+          // Handle ask_user tool pausing (upstream QuestionAutoContinue parity, commit 6744171a)
           if (call.name === 'ask_user' && onQuestionNeeded) {
+            const rawOptions = Array.isArray(call.arguments?.options) ? call.arguments.options : [];
+            const multiSelect = Boolean(call.arguments?.multiSelect);
+            const namedHints = Array.isArray(call.arguments?.recommended)
+              ? call.arguments.recommended
+              : call.arguments?.recommended
+                ? [String(call.arguments.recommended)]
+                : [];
+
+            const { labels, recommended } = QuestionAutoContinue.resolve(rawOptions, namedHints, multiSelect);
+            const autoContinueEnabled = this.configManager?.getSettings?.()?.autoContinueQuestions !== false;
+            const timeoutMs = this.configManager?.getSettings?.()?.questionTimeoutMs || QuestionAutoContinue.DELAY_MS;
+            const hasOptions = labels.length > 0;
+
+            let timer = null;
+            let deadline = null;
+
+            if (autoContinueEnabled && hasOptions) {
+              deadline = Date.now() + timeoutMs;
+            }
+
             this.emit('question_needed', {
               sessionId,
               callId: call.id,
-              question: call.arguments.question,
-              options: call.arguments.options,
-              multiSelect: call.arguments.multiSelect,
+              question: call.arguments?.question,
+              options: labels,
+              rawOptions,
+              multiSelect,
+              recommended,
+              autoContinue: autoContinueEnabled && hasOptions,
+              deadline,
             });
+
             const answer = await new Promise(resolve => {
               runState.pendingQuestion = { resolve };
+              if (autoContinueEnabled && hasOptions) {
+                timer = setTimeout(() => {
+                  const autoAnswer = QuestionAutoContinue.formatAutoAnswer(labels, recommended);
+                  const notice = QuestionAutoContinue.formatAutoContinueNotice(autoAnswer);
+                  this.emit('question_auto_continued', {
+                    sessionId,
+                    callId: call.id,
+                    chosen: autoAnswer,
+                    recommended,
+                  });
+                  resolve({ text: autoAnswer, autoContinued: true, notice });
+                }, timeoutMs);
+              }
             });
+
+            if (timer) clearTimeout(timer);
             runState.pendingQuestion = null;
 
-            const questionResult = { answer: answer || 'User provided no answer.' };
+            let questionResult;
+            if (answer && typeof answer === 'object' && answer.autoContinued) {
+              questionResult = {
+                answer: answer.text,
+                autoContinued: true,
+                note: answer.notice,
+              };
+            } else {
+              const ansText = typeof answer === 'string' ? answer : answer?.text || 'User provided no answer.';
+              questionResult = { answer: ansText };
+            }
+
             this.emit('tool_finished', { sessionId, callId: call.id, result: questionResult });
             workingMessages.push({
               role: 'tool',
               toolCallId: call.id,
               toolName: call.name,
-              content: JSON.stringify(questionResult),
+              content: questionResult.autoContinued ? questionResult.note : JSON.stringify(questionResult),
             });
             continue;
           }
 
+          // Check PluginHooks tool.before
+          try {
+            const beforeHook = await PluginHooks.invoke(activePlugins, 'tool.before', {
+              sessionId,
+              tool: call.name,
+              arguments: call.arguments,
+            });
+            if (beforeHook.denied) {
+              const hookDeniedResult = {
+                error: `Tool call '${call.name}' blocked by plugin hook: ${beforeHook.denied}`,
+              };
+              this.emit('tool_finished', { sessionId, callId: call.id, result: hookDeniedResult });
+              workingMessages.push({
+                role: 'tool',
+                toolCallId: call.id,
+                toolName: call.name,
+                content: JSON.stringify(hookDeniedResult),
+              });
+              continue;
+            }
+          } catch {}
+
           // Normal Tool execution
           let result;
           try {
-            result = await this.toolRegistry.executeTool(call.name, call.arguments, {
-              fullAccess: pMode === 'FULL_ACCESS',
-            });
+            if (runState.isCancelled || runState.abortController?.signal?.aborted) {
+              result = { error: 'Action cancelled: agent stopped by user.', cancelled: true };
+            } else {
+              result = await this.toolRegistry.executeTool(call.name, call.arguments, {
+                fullAccess: pMode === 'FULL_ACCESS',
+                allowSubagents,
+                sessionId,
+                toolCallId: call.id,
+                signal: runState.abortController?.signal,
+              });
+            }
           } catch (toolErr) {
-            result = { error: toolErr.message };
+            if (toolErr.name === 'AbortError' || runState.isCancelled || runState.abortController?.signal?.aborted) {
+              result = { error: 'Action cancelled: agent stopped by user.', cancelled: true };
+            } else {
+              result = { error: toolErr.message };
+            }
+          }
+
+          if (runState.isCancelled || runState.abortController?.signal?.aborted) {
+            result = result || { error: 'Action cancelled: agent stopped by user.', cancelled: true };
+            this.emit('tool_finished', { sessionId, callId: call.id, result });
+            break;
           }
 
           this.emit('tool_finished', { sessionId, callId: call.id, result });
@@ -581,21 +949,55 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
           // Ported hint (upstream ToolFailurePolicy): when the tool sends empty
           // arguments but its schema requires fields, prefix guidance to the
           // tool result so the model learns what to supply on the next attempt.
-          let toolContent = typeof result === 'string' ? result : JSON.stringify(result);
+          // Mask secret-like patterns (API keys, tokens) before the result enters
+          // the model context or the tool output store, so credentials never leak
+          // into the conversation or the persisted store.
+          const maskedResult = maskSecretsInObject(result);
+          let toolContent = typeof maskedResult === 'string' ? maskedResult : JSON.stringify(maskedResult);
           const hint = emptyArgumentsHint(call.name, call.arguments, toolSchemaMap.get(call.name));
           if (hint) {
-            toolContent = typeof result === 'string' ? `${toolContent}\n\n${hint}` : toolContent;
-            if (typeof result !== 'string') {
-              toolContent = JSON.stringify({ ...result, agentHint: hint });
+            toolContent = typeof maskedResult === 'string' ? `${toolContent}\n\n${hint}` : toolContent;
+            if (typeof maskedResult !== 'string') {
+              toolContent = JSON.stringify({ ...maskedResult, agentHint: hint });
             }
           }
+
+          // Persist full untruncated output in toolOutputStore
+          toolOutputStore.set(call.id, toolContent, sessionId);
+
+          // Truncate for model if exceeding budget (upstream ContextHygiene.kt)
+          const adaptiveSettings = this.configManager?.getSettings()?.adaptiveMediaRouting || {};
+          const autoTrunc = adaptiveSettings.autoTruncateLargeOutput !== false;
+          const maxCtx = pConfig?.contextWindow ||
+            this.configManager?.getSettings()?.globalModelDefaults?.contextWindow ||
+            128000;
+          const truncateLimit = autoTrunc
+            ? Math.max(3000, Math.min(16000, Math.floor(maxCtx * 0.2)))
+            : 32000;
+          const modelToolContent = toolOutputStore.truncateForModel(toolContent, truncateLimit, call.id);
 
           workingMessages.push({
             role: 'tool',
             toolCallId: call.id,
             toolName: call.name,
-            content: toolContent,
+            content: modelToolContent,
           });
+
+          // Check PluginHooks tool.after
+          try {
+            const afterHook = await PluginHooks.invoke(activePlugins, 'tool.after', {
+              sessionId,
+              tool: call.name,
+              arguments: call.arguments,
+              result,
+            });
+            if (afterHook.instructions) {
+              workingMessages.push({
+                role: 'user',
+                content: `[Plugin Notice: ${afterHook.instructions}]`,
+              });
+            }
+          } catch {}
 
           // Loop Detection & Self-Correction
           if (result && result.error) {
@@ -634,7 +1036,7 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       if (tieredMemory) {
         try {
           tieredMemory.ingest(workingMessages);
-        } catch (tieredPersistErr) {
+        } catch {
           // ignore
         }
       }
@@ -643,6 +1045,7 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
         sessionId,
         messages: workingMessages,
         durationMs,
+        totalInputTokens,
         totalOutputTokens,
         iterations,
       });
@@ -652,25 +1055,35 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
       this.emit('error', { sessionId, message: err.message });
       throw err;
     } finally {
+      if (runTimeout) clearTimeout(runTimeout);
       this.activeRuns.delete(sessionId);
+      if (restoreCheckpointScope) restoreCheckpointScope();
+      PluginHooks.invoke(activePlugins, 'session.end', { sessionId }).catch(() => {});
     }
   }
 
   cancel(sessionId = null) {
+    const requestAbort = run => {
+      run.isCancelled = true;
+      run.abortController?.abort();
+      if (run.pendingApproval) run.pendingApproval.resolve(false);
+      if (run.pendingQuestion) run.pendingQuestion.resolve('Cancelled');
+    };
     if (sessionId) {
       const run = this.activeRuns.get(sessionId);
       if (run) {
-        run.isCancelled = true;
-        if (run.pendingApproval) run.pendingApproval.resolve(false);
-        if (run.pendingQuestion) run.pendingQuestion.resolve('Cancelled');
+        requestAbort(run);
         this.activeRuns.delete(sessionId);
         this.emit('cancelled', { sessionId });
+      } else if (this.activeRuns.size === 1) {
+        const [soleId, soleRun] = this.activeRuns.entries().next().value;
+        requestAbort(soleRun);
+        this.activeRuns.delete(soleId);
+        this.emit('cancelled', { sessionId: soleId });
       }
     } else {
       for (const [sId, run] of this.activeRuns.entries()) {
-        run.isCancelled = true;
-        if (run.pendingApproval) run.pendingApproval.resolve(false);
-        if (run.pendingQuestion) run.pendingQuestion.resolve('Cancelled');
+        requestAbort(run);
         this.emit('cancelled', { sessionId: sId });
       }
       this.activeRuns.clear();
@@ -723,6 +1136,99 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
     this.emit('message_injected', { text, sessionId: run.sessionId });
     return true;
   }
+
+  async askLive({ message, conversation = [], accessLevel = LiveModeAccess.READ }) {
+    const wsRoot = this.toolRegistry.workspaceRoot;
+    const sysPrompt = getLiveModeSystemPrompt(accessLevel, wsRoot);
+
+    let tools = [];
+    if (accessLevel === LiveModeAccess.READ) {
+      tools = this.toolRegistry.getToolSchemas().filter(t => t.readOnly);
+    } else if (accessLevel === LiveModeAccess.START_TASKS) {
+      tools = [...this.toolRegistry.getToolSchemas().filter(t => t.readOnly), getStartTaskSchema()];
+    }
+
+    const pConfig = this.configManager.getActiveProvider();
+    const provider = pConfig.id === 'harness' ? new HarnessKeylessProvider() : getProviderInstance(pConfig.type);
+
+    const requestMessages = [];
+    for (const ex of conversation) {
+      if (ex.user) requestMessages.push({ role: 'user', content: ex.user });
+      if (ex.assistant) requestMessages.push({ role: 'assistant', content: ex.assistant });
+    }
+    requestMessages.push({ role: 'user', content: message });
+
+    let replyText = '';
+    let handoff = null;
+    let toolCallToRun = null;
+
+    await provider.streamChat(
+      {
+        config: pConfig,
+        systemPrompt: sysPrompt,
+        messages: requestMessages,
+        tools: tools.length > 0 ? tools : undefined,
+        options: { model: pConfig.model },
+      },
+      event => {
+        if (event.type === 'text') {
+          replyText += event.delta || '';
+        } else if (event.type === 'tool_call') {
+          const call = event.call || event.toolCall;
+          if (call && call.name === 'start_task') {
+            try {
+              const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments;
+              handoff = { brief: args.brief || '' };
+            } catch {
+              handoff = { brief: String(call.arguments || '') };
+            }
+          } else if (call) {
+            toolCallToRun = call;
+          }
+        }
+      },
+    );
+
+    // If a read tool was called during live voice turn, execute and stream follow-up
+    if (toolCallToRun && !handoff) {
+      try {
+        const args =
+          typeof toolCallToRun.arguments === 'string' ? JSON.parse(toolCallToRun.arguments) : toolCallToRun.arguments;
+        const toolRes = await this.toolRegistry.executeTool(toolCallToRun.name, args);
+        const resStr = typeof toolRes === 'string' ? toolRes : JSON.stringify(toolRes);
+
+        requestMessages.push({
+          role: 'assistant',
+          content: replyText || null,
+          toolCalls: [toolCallToRun],
+        });
+        requestMessages.push({
+          role: 'tool',
+          toolCallId: toolCallToRun.id || 'call_live',
+          name: toolCallToRun.name,
+          content: resStr.slice(0, 4000),
+        });
+
+        let followUp = '';
+        await provider.streamChat(
+          {
+            config: pConfig,
+            systemPrompt: sysPrompt,
+            messages: requestMessages,
+            options: { model: pConfig.model },
+          },
+          event => {
+            if (event.type === 'text') {
+              followUp += event.delta || '';
+            }
+          },
+        );
+        replyText = followUp || replyText;
+      } catch {}
+    }
+
+    return { reply: replyText.trim(), handoff };
+  }
 }
 
 /**
@@ -741,7 +1247,7 @@ export function unwrapJsonToText(text) {
       if (typeof parsed === 'object' && parsed !== null) {
         return formatJsonObjectToText(parsed);
       }
-    } catch (e) {}
+    } catch {}
     return match;
   });
 
@@ -763,7 +1269,7 @@ export function unwrapJsonToText(text) {
       if (typeof parsed === 'object' && parsed !== null) {
         return formatJsonObjectToText(parsed);
       }
-    } catch (e) {
+    } catch {
       // Not valid JSON, keep as text
     }
   }
@@ -781,8 +1287,9 @@ export function unwrapJsonToText(text) {
 export function emptyArgumentsHint(toolName, argumentsJson, schema) {
   let args;
   try {
-    args = typeof argumentsJson === 'object' && argumentsJson !== null ? argumentsJson : JSON.parse(argumentsJson || '{}');
-  } catch (e) {
+    args =
+      typeof argumentsJson === 'object' && argumentsJson !== null ? argumentsJson : JSON.parse(argumentsJson || '{}');
+  } catch {
     args = {};
   }
   const empty = !args || typeof args !== 'object' || Object.keys(args).length === 0;
@@ -836,7 +1343,7 @@ export function formatJsonObjectToText(obj) {
   // 3. Array of objects or strings
   if (Array.isArray(obj)) {
     return obj
-      .map((item, idx) => {
+      .map(item => {
         if (typeof item === 'string') return `- ${item}`;
         if (typeof item === 'object' && item !== null) return formatJsonObjectToText(item);
         return `- ${item}`;

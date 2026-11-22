@@ -48,8 +48,7 @@ function entryFromObject(name, el) {
   const command = stringValue(o.command);
   const url = stringValue(o.url);
   const rawType = stringValue(o.type);
-  const type =
-    rawType && ['http', 'sse', 'stdio'].includes(rawType.toLowerCase()) ? rawType.toLowerCase() : null;
+  const type = rawType && ['http', 'sse', 'stdio'].includes(rawType.toLowerCase()) ? rawType.toLowerCase() : null;
 
   if (command != null) {
     return {
@@ -210,7 +209,9 @@ export function parseClaudeCommand(text) {
   if (effectiveTransport === 'http' || effectiveTransport === 'sse') {
     return [{ name, type: effectiveTransport, url: target, headers, command: '', args: [], env: {}, enabled: true }];
   }
-  return [{ name, command: target, args: positional.slice(2), env, type: 'stdio', headers: {}, url: '', enabled: true }];
+  return [
+    { name, command: target, args: positional.slice(2), env, type: 'stdio', headers: {}, url: '', enabled: true },
+  ];
 }
 
 /** Strict JSON entry point (workspace file / API). */

@@ -89,6 +89,57 @@ test('persistent checkpoints survive a restart (loadFromDisk)', () => {
   assert.equal(cp2.canUndo(), false, 'rolled back checkpoint should be evicted');
 });
 
+test('rollbackLastTurn is scoped per session', () => {
+  const dir = makeTempDir();
+  const fileA = path.join(dir, 'a.txt');
+  const fileB = path.join(dir, 'b.txt');
+  fs.writeFileSync(fileA, 'A0');
+  fs.writeFileSync(fileB, 'B0');
+
+  const cp = new CheckpointManager();
+
+  // Session "sess-1" edits fileA.
+  const restore1 = cp.scopeTo('sess-1');
+  cp.startTurn('t-sess1');
+  cp.recordBeforeEdit(fileA);
+  fs.writeFileSync(fileA, 'A1');
+  cp.commitTurn();
+  restore1();
+
+  // Session "sess-2" edits fileB.
+  const restore2 = cp.scopeTo('sess-2');
+  cp.startTurn('t-sess2');
+  cp.recordBeforeEdit(fileB);
+  fs.writeFileSync(fileB, 'B1');
+  cp.commitTurn();
+  restore2();
+
+  // Undo scoped to sess-1 must only revert fileA.
+  const r1 = cp.rollbackLastTurn('sess-1');
+  assert.equal(r1.success, true);
+  assert.equal(fs.readFileSync(fileA, 'utf-8'), 'A0');
+  assert.equal(fs.readFileSync(fileB, 'utf-8'), 'B1');
+
+  // Undo scoped to sess-2 must now revert fileB.
+  const r2 = cp.rollbackLastTurn('sess-2');
+  assert.equal(r2.success, true);
+  assert.equal(fs.readFileSync(fileB, 'utf-8'), 'B0');
+
+  // No turns remain.
+  assert.equal(cp.canUndo(), false);
+});
+
+test('rollbackLastTurn(sessionId) returns no-op when no matching session turn', () => {
+  const cp = new CheckpointManager();
+  const restore = cp.scopeTo('sess-other');
+  cp.startTurn('t-other');
+  cp.commitTurn();
+  restore();
+
+  const r = cp.rollbackLastTurn('sess-never');
+  assert.equal(r.success, false);
+});
+
 test('without a persistence dir, no files are written', () => {
   const dir = makeTempDir();
   const file = path.join(dir, 'd.txt');

@@ -119,6 +119,7 @@ export function secureStore(plaintext) {
   if (plaintext.startsWith(ENCRYPTED_PREFIX)) return plaintext; // already encrypted
   const res = protectText(plaintext);
   if (res.ok) return ENCRYPTED_PREFIX + res.value;
+  console.warn('[dpapi] DPAPI unavailable; storing secret in plaintext (' + (res.error || 'reason unknown') + ').');
   return plaintext;
 }
 

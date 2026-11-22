@@ -1,22 +1,80 @@
 import fs from 'fs';
 import path from 'path';
 
-const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.harness', '.harness-data', 'temp_repo']);
-const SUPPORTED_EXTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.jsx', '.tsx', '.py', '.java', '.go', '.rs']);
+const IGNORED_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'out',
+  'coverage',
+  '.harness',
+  '.harness-data',
+  'temp_repo',
+]);
+const SUPPORTED_EXTS = new Set([
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.mts',
+  '.cts',
+  '.jsx',
+  '.tsx',
+  '.py',
+  '.java',
+  '.go',
+  '.rs',
+]);
 
 const SYMBOL_RES = {
-  '.js': [/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(?/, /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/],
-  '.mjs': [/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(?/, /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/],
-  '.cjs': [/^(?:module\.exports\s*=\s*)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, /^(?:const\s+)?([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/],
-  '.ts': [/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(?/],
-  '.mts': [/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(?/],
+  '.js': [
+    /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/,
+    /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(?/,
+    /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/,
+  ],
+  '.mjs': [
+    /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/,
+    /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(?/,
+    /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/,
+  ],
+  '.cjs': [
+    /^(?:module\.exports\s*=\s*)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/,
+    /^(?:const\s+)?([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/,
+  ],
+  '.ts': [
+    /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/,
+    /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/,
+    /^(?:export\s+)?(?:interface|type|enum)\s+([A-Za-z_$][\w$]*)/,
+    /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(?/,
+  ],
+  '.mts': [
+    /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/,
+    /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/,
+    /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(?/,
+  ],
   '.cts': [/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/],
-  '.jsx': [/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*\(/, /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/],
-  '.tsx': [/^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/, /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*\(/, /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/],
+  '.jsx': [
+    /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/,
+    /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*\(/,
+    /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/,
+  ],
+  '.tsx': [
+    /^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/,
+    /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*\(/,
+    /^(?:export\s+)?class\s+([A-Za-z_$][\w$]*)/,
+  ],
   '.py': [/^(?:async\s+)?def\s+([A-Za-z_][\w]*)/, /^class\s+([A-Za-z_][\w]*)/],
-  '.java': [/public\s+(?:static\s+)?(?:final\s+)?[\w<>,\s]+?\s+([A-Za-z_][\w]*)\s*\(/, /^(?:public\s+)?class\s+([A-Za-z_][\w]*)/],
+  '.java': [
+    /public\s+(?:static\s+)?(?:final\s+)?[\w<>,\s]+?\s+([A-Za-z_][\w]*)\s*\(/,
+    /^(?:public\s+)?class\s+([A-Za-z_][\w]*)/,
+  ],
   '.go': [/^func\s+(?:\([^)]*\)\s+)?([A-Za-z_][\w]*)/, /^type\s+([A-Za-z_][\w]*)\s+struct/],
-  '.rs': [/^(?:pub\s+)?fn\s+([A-Za-z_][\w]*)/, /^(?:pub\s+)?struct\s+([A-Za-z_][\w]*)/, /^(?:pub\s+)?enum\s+([A-Za-z_][\w]*)/],
+  '.rs': [
+    /^(?:pub\s+)?fn\s+([A-Za-z_][\w]*)/,
+    /^(?:pub\s+)?struct\s+([A-Za-z_][\w]*)/,
+    /^(?:pub\s+)?enum\s+([A-Za-z_][\w]*)/,
+  ],
 };
 
 function rel(root, p) {
@@ -50,7 +108,7 @@ function walkFiles(root, maxFiles) {
     } catch {
       return;
     }
-    entries = entries.filter((e) => !IGNORED_DIRS.has(e.name)).sort((a, b) => a.name.localeCompare(b.name));
+    entries = entries.filter(e => !IGNORED_DIRS.has(e.name)).sort((a, b) => a.name.localeCompare(b.name));
     for (const ent of entries) {
       if (count >= maxFiles) return;
       const full = path.join(dir, ent.name);
@@ -60,7 +118,9 @@ function walkFiles(root, maxFiles) {
         try {
           const st = fs.statSync(full);
           if (st.size < 200000) out.push(full);
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
         count++;
       }
     }
@@ -132,7 +192,7 @@ export function codeGraphQuery(root, query, opts = {}) {
 
   return {
     symbol: needle,
-    definitions: defs.map((f) => rel(root, f)),
+    definitions: defs.map(f => rel(root, f)),
     callees: [...callees].sort(),
     callers: callers.slice(0, 100),
     affectedTests,

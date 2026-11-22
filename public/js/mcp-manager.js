@@ -9,20 +9,28 @@
   let allTools = [];
 
   function escapeHtml(s) {
-    return String(s ?? '').replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;',
-    }[c]));
+    return String(s ?? '').replace(
+      /[&<>"']/g,
+      c =>
+        ({
+          '&': '&amp;',
+          '<': '&lt;',
+          '>': '&gt;',
+          '"': '&quot;',
+          "'": '&#39;',
+        })[c],
+    );
   }
 
   async function api(path, opts) {
     const r = await fetch(path, opts);
     let j = {};
-    try { j = await r.json(); } catch { /* non-JSON */ }
-    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    try {
+      j = await r.json();
+    } catch {
+      /* non-JSON */
+    }
+    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
     return j;
   }
 
@@ -52,7 +60,11 @@
     listEl.innerHTML = '<div class="mcp-empty">Loading MCP servers…</div>';
     try {
       servers = await api('/api/mcp/servers');
-      try { allTools = (await api('/api/mcp/tools')).tools || []; } catch { allTools = []; }
+      try {
+        allTools = (await api('/api/mcp/tools')).tools || [];
+      } catch {
+        allTools = [];
+      }
       await renderWorkspaceBanner();
       renderList();
     } catch (e) {
@@ -64,14 +76,20 @@
     const listEl = LIST_EL();
     if (!listEl) return;
     let ws;
-    try { ws = await api('/api/mcp/workspace'); } catch { return; }
+    try {
+      ws = await api('/api/mcp/workspace');
+    } catch {
+      return;
+    }
     if (!ws || !ws.hasConfig || ws.approved) return;
-    const names = (ws.servers || []).map((s) => s.name).join(', ');
+    const names = (ws.servers || []).map(s => s.name).join(', ');
     const banner =
       '<div class="mcp-workspace-banner" data-workspace-banner>' +
       '<div class="mcp-ws-text">' +
       '<strong>Project MCP servers need approval</strong><br>' +
-      '<span>This workspace defines MCP servers: ' + escapeHtml(names) + '. ' +
+      '<span>This workspace defines MCP servers: ' +
+      escapeHtml(names) +
+      '. ' +
       'Approve to let them run, or leave them blocked. Approving is remembered per file content.</span>' +
       '</div>' +
       '<button class="btn-primary btn-sm" data-action="approve-workspace">Approve</button>' +
@@ -80,7 +98,10 @@
   }
 
   function toolNames(serverId) {
-    return allTools.filter((t) => t.serverId === serverId).map((t) => (t.tool && t.tool.name) || '').filter(Boolean);
+    return allTools
+      .filter(t => t.serverId === serverId)
+      .map(t => (t.tool && t.tool.name) || '')
+      .filter(Boolean);
   }
 
   function renderList() {
@@ -90,44 +111,82 @@
       listEl.innerHTML = '<div class="mcp-empty">No MCP servers registered yet. Use “+ Add Server”.</div>';
       return;
     }
-    listEl.innerHTML = servers.map((s) => {
-      const meta = statusMeta(s);
-      const isBuiltin = s.type === 'builtin';
-      const isConnected = meta.st === 'connected';
-      const tools = toolNames(s.id);
-      const chips = tools.length
-        ? tools.map((t) => '<span class="mcp-tool-chip">' + escapeHtml(t) + '</span>').join('')
-        : '<span class="mcp-no-tools">no tools listed</span>';
+    listEl.innerHTML = servers
+      .map(s => {
+        const meta = statusMeta(s);
+        const isBuiltin = s.type === 'builtin';
+        const isConnected = meta.st === 'connected';
+        const tools = toolNames(s.id);
+        const chips = tools.length
+          ? tools.map(t => '<span class="mcp-tool-chip">' + escapeHtml(t) + '</span>').join('')
+          : '<span class="mcp-no-tools">no tools listed</span>';
 
-      const actions = [];
-      if (!isBuiltin) {
-        actions.push(
-          isConnected
-            ? '<button class="btn-secondary btn-sm" data-action="disconnect" data-id="' + escapeHtml(s.id) + '">Disconnect</button>'
-            : '<button class="btn-secondary btn-sm" data-action="connect" data-id="' + escapeHtml(s.id) + '">Connect</button>',
-        );
-        if (meta.st === 'auth') {
-          actions.push('<button class="btn-secondary btn-sm" data-action="authenticate" data-id="' + escapeHtml(s.id) + '">Authenticate</button>');
+        const actions = [];
+        if (!isBuiltin) {
+          actions.push(
+            isConnected
+              ? '<button class="btn-secondary btn-sm" data-action="disconnect" data-id="' +
+                  escapeHtml(s.id) +
+                  '">Disconnect</button>'
+              : '<button class="btn-secondary btn-sm" data-action="connect" data-id="' +
+                  escapeHtml(s.id) +
+                  '">Connect</button>',
+          );
+          if (meta.st === 'auth') {
+            actions.push(
+              '<button class="btn-secondary btn-sm" data-action="authenticate" data-id="' +
+                escapeHtml(s.id) +
+                '">Authenticate</button>',
+            );
+          }
+          actions.push(
+            '<button class="btn-secondary btn-sm" data-action="toggle" data-id="' +
+              escapeHtml(s.id) +
+              '">' +
+              (s.enabled ? 'Disable' : 'Enable') +
+              '</button>',
+          );
+          actions.push(
+            '<button class="btn-danger btn-sm" data-action="delete" data-id="' + escapeHtml(s.id) + '">Delete</button>',
+          );
         }
-        actions.push('<button class="btn-secondary btn-sm" data-action="toggle" data-id="' + escapeHtml(s.id) + '">' + (s.enabled ? 'Disable' : 'Enable') + '</button>');
-        actions.push('<button class="btn-danger btn-sm" data-action="delete" data-id="' + escapeHtml(s.id) + '">Delete</button>');
-      }
 
-      return (
-        '<div class="mcp-server-row">' +
-        '<div class="mcp-server-main">' +
-        '<span class="mcp-dot ' + meta.cl + '" title="' + meta.st + '"></span>' +
-        '<div class="mcp-server-info">' +
-        '<div class="mcp-server-name">' + escapeHtml(s.name) + ' <span class="mcp-type-badge">' + escapeHtml(s.type) + '</span></div>' +
-        '<div class="mcp-server-desc">' + escapeHtml(s.description || '') + '</div>' +
-        '<div class="mcp-server-meta">' + meta.dot + ' ' + meta.st + ' · ' + (s.toolsCount ?? tools.length) + ' tools</div>' +
-        '</div>' +
-        '<div class="mcp-server-actions">' + actions.join('') + '</div>' +
-        '</div>' +
-        '<div class="mcp-tools hidden">' + chips + '</div>' +
-        '</div>'
-      );
-    }).join('');
+        return (
+          '<div class="mcp-server-row">' +
+          '<div class="mcp-server-main">' +
+          '<span class="mcp-dot ' +
+          meta.cl +
+          '" title="' +
+          meta.st +
+          '"></span>' +
+          '<div class="mcp-server-info">' +
+          '<div class="mcp-server-name">' +
+          escapeHtml(s.name) +
+          ' <span class="mcp-type-badge">' +
+          escapeHtml(s.type) +
+          '</span></div>' +
+          '<div class="mcp-server-desc">' +
+          escapeHtml(s.description || '') +
+          '</div>' +
+          '<div class="mcp-server-meta">' +
+          meta.dot +
+          ' ' +
+          meta.st +
+          ' · ' +
+          (s.toolsCount ?? tools.length) +
+          ' tools</div>' +
+          '</div>' +
+          '<div class="mcp-server-actions">' +
+          actions.join('') +
+          '</div>' +
+          '</div>' +
+          '<div class="mcp-tools hidden">' +
+          chips +
+          '</div>' +
+          '</div>'
+        );
+      })
+      .join('');
   }
 
   async function act(action, id) {
@@ -157,14 +216,14 @@
         }
         showStatus('Authorization opened in browser. Complete it there, then re-check server status.', 'success');
       } else if (action === 'toggle') {
-        const s = servers.find((x) => x.id === id);
+        const s = servers.find(x => x.id === id);
         await api('/api/mcp/servers/' + encodeURIComponent(id) + '/toggle', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ enabled: !s.enabled }),
         });
       } else if (action === 'delete') {
-        const s = servers.find((x) => x.id === id);
+        const s = servers.find(x => x.id === id);
         if (!confirm('Delete MCP server "' + (s?.name || id) + '"? This cannot be undone.')) return;
         await api('/api/mcp/servers/' + encodeURIComponent(id), { method: 'DELETE' });
       } else if (action === 'approve-workspace') {
@@ -183,8 +242,8 @@
 
   function setFormMode() {
     const t = document.getElementById('mcpFType').value;
-    document.querySelectorAll('.mcp-stdio-field').forEach((el) => el.classList.toggle('hidden', t !== 'stdio'));
-    document.querySelectorAll('.mcp-url-field').forEach((el) => el.classList.toggle('hidden', t !== 'url'));
+    document.querySelectorAll('.mcp-stdio-field').forEach(el => el.classList.toggle('hidden', t !== 'stdio'));
+    document.querySelectorAll('.mcp-url-field').forEach(el => el.classList.toggle('hidden', t !== 'url'));
   }
 
   function resetAddForm() {
@@ -261,7 +320,10 @@
       const tokenFile = document.getElementById('mcpFTokenFile').value.trim();
       const auth = { kind: 'bearer' };
       if (token) auth.token = token;
-      if (tokenFile) { auth.tokenFile = tokenFile; auth.tokenPath = document.getElementById('mcpFTokenPath').value; }
+      if (tokenFile) {
+        auth.tokenFile = tokenFile;
+        auth.tokenPath = document.getElementById('mcpFTokenPath').value;
+      }
       payload.auth = auth;
     }
 
@@ -300,7 +362,10 @@
     if (parsePasteBtn) {
       parsePasteBtn.addEventListener('click', async () => {
         const paste = document.getElementById('mcpFPaste').value.trim();
-        if (!paste) { showStatus('Paste something first.', 'error'); return; }
+        if (!paste) {
+          showStatus('Paste something first.', 'error');
+          return;
+        }
         try {
           const r = await api('/api/mcp/parse-paste', {
             method: 'POST',
@@ -308,7 +373,10 @@
             body: JSON.stringify({ paste }),
           });
           const parsed = (r && r.servers) || [];
-          if (!parsed.length) { showStatus('Nothing parseable found.', 'error'); return; }
+          if (!parsed.length) {
+            showStatus('Nothing parseable found.', 'error');
+            return;
+          }
           const first = parsed[0];
           document.getElementById('mcpFName').value = first.name || '';
           document.getElementById('mcpFType').value = first.type === 'http' || first.type === 'sse' ? 'url' : 'stdio';
@@ -323,7 +391,7 @@
       });
     }
 
-    document.getElementById('mcpServerList').addEventListener('click', async (ev) => {
+    document.getElementById('mcpServerList').addEventListener('click', async ev => {
       const btn = ev.target.closest('button[data-action]');
       if (!btn) return;
       ev.preventDefault();

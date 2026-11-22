@@ -92,9 +92,7 @@ export function resolveScope(rootDir, req, res) {
     isOwner = true;
   }
 
-  const dataDir = isOwner
-    ? getUserDataDir(rootDir)
-    : path.join(rootDir, '.harness-data', 'visitors', visitorId);
+  const dataDir = isOwner ? getUserDataDir(rootDir) : path.join(rootDir, '.harness-data', 'visitors', visitorId);
 
   try {
     fs.mkdirSync(dataDir, { recursive: true });

@@ -45,9 +45,7 @@ class PersistentAgentMemory {
         const raw = fs.readFileSync(this.memoryFile, 'utf-8');
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          this.entries = parsed.filter(
-            e => e && typeof e === 'object' && typeof e.content === 'string',
-          );
+          this.entries = parsed.filter(e => e && typeof e === 'object' && typeof e.content === 'string');
         }
       }
     } catch (e) {

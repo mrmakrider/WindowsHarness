@@ -11,7 +11,11 @@ function makeRes(status, body) {
     ok: status >= 200 && status < 300,
     status,
     text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
-    body: { getReader: () => { throw new Error('should not be read on error'); } },
+    body: {
+      getReader: () => {
+        throw new Error('should not be read on error');
+      },
+    },
   };
 }
 
@@ -50,7 +54,7 @@ test('OpenRouter 403 agentic-harness gate produces an actionable error', async (
         },
         () => {},
       ),
-      (err) => {
+      err => {
         assert.match(err.message, /OpenRouter rejected "thinkingmachines\/inkling:free"/);
         assert.match(err.message, /agentic/);
         assert.match(err.message, /openrouter\.ai\/apps/);

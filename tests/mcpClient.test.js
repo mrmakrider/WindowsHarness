@@ -158,7 +158,7 @@ function makeFakeFetch({ sessionId = 'sess-42' } = {}) {
       ok: status < 300,
       status,
       statusText: 'OK',
-      headers: { get: (k) => headers.get(String(k).toLowerCase()) },
+      headers: { get: k => headers.get(String(k).toLowerCase()) },
       text: async () => body,
     };
   };
@@ -203,7 +203,12 @@ test('StreamableHttpMcpTransport: sends notifications without an id', async () =
     auth: { kind: 'bearer', token: 'tok' },
     fetchFn: fn,
   });
-  const client = new McpClient({ id: 'remote', url: 'https://example.test/mcp', auth: { kind: 'bearer', token: 'tok' }, transport });
+  const client = new McpClient({
+    id: 'remote',
+    url: 'https://example.test/mcp',
+    auth: { kind: 'bearer', token: 'tok' },
+    transport,
+  });
   await client.connect();
   const notif = calls.find(c => c.method === 'notifications/initialized');
   assert.ok(notif, 'notification should be sent');
@@ -221,7 +226,16 @@ test('StreamableHttpMcpTransport: surfaces HTTP errors via onError', async () =>
     // Second attempt (tools/list) succeeds; initialize already failed => won't be reached.
     return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' };
   };
-  const transport = new StreamableHttpMcpTransport({ url: 'https://example.test/mcp', auth: { kind: 'bearer', token: 'bad' }, fetchFn: fn });
-  const client = new McpClient({ id: 'remote', url: 'https://example.test/mcp', auth: { kind: 'bearer', token: 'bad' }, transport });
+  const transport = new StreamableHttpMcpTransport({
+    url: 'https://example.test/mcp',
+    auth: { kind: 'bearer', token: 'bad' },
+    fetchFn: fn,
+  });
+  const client = new McpClient({
+    id: 'remote',
+    url: 'https://example.test/mcp',
+    auth: { kind: 'bearer', token: 'bad' },
+    transport,
+  });
   await assert.rejects(() => client.connect(), /401/);
 });

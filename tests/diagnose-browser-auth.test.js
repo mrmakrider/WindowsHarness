@@ -50,7 +50,7 @@ async function waitForHealth(base, { timeoutMs = 20000, intervalMs = 300 } = {})
     } catch (err) {
       lastErr = err;
     }
-    await new Promise((r) => setTimeout(r, intervalMs));
+    await new Promise(r => setTimeout(r, intervalMs));
   }
   throw lastErr || new Error('server never became healthy');
 }
@@ -61,7 +61,10 @@ function parseCookies(setCookieHeader) {
     const eq = part.indexOf('=');
     if (eq === -1) continue;
     const name = part.slice(0, eq).trim();
-    const value = part.slice(eq + 1).split(';')[0].trim();
+    const value = part
+      .slice(eq + 1)
+      .split(';')[0]
+      .trim();
     out[name] = value;
   }
   return out;
@@ -93,7 +96,7 @@ before(async () => {
 after(async () => {
   if (child && !child.killed) child.kill('SIGTERM');
   // give the graceful shutdown a moment, then hard-kill if needed
-  await new Promise((r) => setTimeout(r, 500));
+  await new Promise(r => setTimeout(r, 500));
   if (child && !child.killed) child.kill('SIGKILL');
 });
 
@@ -231,7 +234,7 @@ test('DIAG 2.1 chunk-load signature detector recognizes the observed failure str
   assert.equal(isChunkLoadSignature(null), false);
 });
 
-test('DIAG 2.2 (live) deepseek.com reports the client-side error signature', async (t) => {
+test('DIAG 2.2 (live) deepseek.com reports the client-side error signature', async t => {
   // Live network test — skipped by default unless RUN_LIVE_BROWSER=1 to keep
   // the suite hermetic and offline-safe. Set the env var to probe reality.
   if (process.env.RUN_LIVE_BROWSER !== '1') {
@@ -241,9 +244,9 @@ test('DIAG 2.2 (live) deepseek.com reports the client-side error signature', asy
   const ctrl = new BrowserController();
   try {
     await ctrl.navigate('https://deepseek.com/en/');
-    await new Promise((r) => setTimeout(r, 4000));
+    await new Promise(r => setTimeout(r, 4000));
     const logs = await ctrl.getLogs({ level: 'ERROR' });
-    const issues = (logs.logs || []).filter((l) => isChunkLoadSignature(l.message));
+    const issues = (logs.logs || []).filter(l => isChunkLoadSignature(l.message));
     assert.ok(
       issues.length > 0,
       `expected to observe a chunk-load / application-error signature in errors, got: ${JSON.stringify(logs.logs)}`,

@@ -100,11 +100,23 @@ export class BrowserController extends EventEmitter {
     this.autoAcceptDialogs = process.env.BROWSER_AUTOACCEPT_DIALOGS === 'true';
     this.disableWebSecurity = process.env.BROWSER_DISABLE_WEB_SECURITY === 'true';
     this.isHeadless = process.env.EDGE_HEADLESS !== 'false';
+    this.isElevated = false; // elevated permissions (--no-sandbox, relaxed flags)
+    // A realistic, full Chrome/Edge user-agent. Playwright's default headless
+    // UA contains "HeadlessChrome" and Google's sign-in returns
+    // "This browser or app may not be secure" because it does not recognize the
+    // automation fingerprint. A normal full UA (no "Headless" token) avoids the
+    // block for plain browsing and sign-in flows.
+    const ua = process.env.EDGE_USER_AGENT || this._defaultUserAgent();
+    this.userAgent = ua;
     // Optional persistent profile directory. When set, the browser runs on a
     // fixed profile (launchPersistentContext) so cookies / login state survive
     // restarts and headless↔visible toggles. When null, an ephemeral in-memory
     // context is used (default, used by tests).
     this.profileDir = null;
+    // Optional proxy for all contexts. Shape: { server, username, password }.
+    // Applied at launch; cleared when null.
+    this.proxy = null;
+    this._proxyRotationCount = 0;
   }
 
   /**
@@ -120,6 +132,56 @@ export class BrowserController extends EventEmitter {
 
   setWorkspace(newWs) {
     this.workspaceRoot = newWs;
+  }
+
+  _defaultUserAgent() {
+    // Latest stable Chrome/Edge on Windows 10/11. Kept current for sign-in
+    // compatibility; overridable via EDGE_USER_AGENT.
+    return (
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ' +
+      'AppleWebKit/537.36 (KHTML, like Gecko) ' +
+      'Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0'
+    );
+  }
+
+  /**
+   * Configure an HTTP(S) proxy for browser traffic. Setting a proxy requires a
+   * browser relaunch to take effect (Playwright applies proxy at context
+   * creation). Pass null to clear.
+   * @param {{server?:string, username?:string, password?:string}|null} proxy
+   */
+  setProxy(proxy) {
+    const p = proxy && proxy.server ? { server: String(proxy.server) } : null;
+    if (p && (proxy.username != null || proxy.password != null)) {
+      p.username = proxy.username != null ? String(proxy.username) : '';
+      p.password = proxy.password != null ? String(proxy.password) : '';
+    }
+    this.proxy = p;
+    return { proxy: this.proxy };
+  }
+
+  /**
+   * Rotate the proxy: clear it, relaunch with the new proxy (if any) so the
+   * next context gets a fresh egress IP. If the browser is running it is
+   * closed and relaunched. Returns before proxy state.
+   */
+  async rotateProxy(proxy) {
+    this.setProxy(proxy);
+    if (this.browser && this.context) {
+      const wasScreencasting = this.isScreencasting;
+      await this.close();
+      await this.ensureBrowser();
+      if (wasScreencasting) {
+        // Re-establish the live screencast on the new context.
+        try {
+          await this.startScreencast();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    this._proxyRotationCount += 1;
+    return { proxy: this.proxy, rotationCount: this._proxyRotationCount };
   }
 
   setAutoAcceptDialogs(enabled) {
@@ -140,7 +202,7 @@ export class BrowserController extends EventEmitter {
   }
 
   _sleep(ms) {
-    return new Promise((r) => setTimeout(r, ms));
+    return new Promise(r => setTimeout(r, ms));
   }
 
   // --- Launch (single-flight) ---
@@ -166,31 +228,54 @@ export class BrowserController extends EventEmitter {
     const launchOpts = {
       headless: this.isHeadless,
       executablePath,
-      args: ['--disable-dev-shm-usage'],
+      args: [
+        '--disable-dev-shm-usage',
+        // Suppress Playwright's automation marker so the browser is not flagged
+        // as automated (navigator.webdriver=false), which Google sign-in
+        // otherwise rejects with "This browser or app may not be secure".
+        '--disable-blink-features=AutomationControlled',
+      ],
     };
     if (this.disableWebSecurity) {
       launchOpts.args.push('--disable-web-security', '--allow-running-insecure-content');
     }
+    // Elevated permissions parity with Linux browsers: disable the Chromium
+    // sandbox and relax additional restrictions. Only enable when the user
+    // explicitly opts in -- running without the sandbox weakens isolation.
+    if (this.isElevated) {
+      launchOpts.args.push(
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-gpu-sandbox',
+        '--disable-features=IsolateOrigins,site-per-process',
+        '--disable-site-isolation-trials',
+      );
+    }
+
+    const contextOpts = {
+      proxy: this.proxy || undefined,
+      viewport: { width: this.viewportWidth, height: this.viewportHeight },
+      acceptDownloads: true,
+      userAgent: this.userAgent,
+    };
 
     if (this.profileDir) {
       // Persistent profile: reuse a fixed profile directory so cookies and
       // login state persist across restarts and headless↔visible toggles.
       const ctx = await chromium.launchPersistentContext(this.profileDir, {
         ...launchOpts,
-        viewport: { width: this.viewportWidth, height: this.viewportHeight },
-        acceptDownloads: true,
+        ...contextOpts,
       });
       this.context = ctx;
       this.browser = ctx.browser() || null;
       this._persistentLaunch = true;
     } else {
       this.browser = await chromium.launch(launchOpts);
-      this.context = await this.browser.newContext({
-        viewport: { width: this.viewportWidth, height: this.viewportHeight },
-        acceptDownloads: true,
-      });
+      this.context = await this.browser.newContext(contextOpts);
       this._persistentLaunch = false;
     }
+
+    this._subscribeToNewPages();
 
     this.browser.on('disconnected', () => {
       const browser = this.browser;
@@ -202,7 +287,9 @@ export class BrowserController extends EventEmitter {
       if (!this._intentionalClose && browser && typeof browser.process === 'function') {
         try {
           browser.process()?.kill();
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
       this.emit('browser_closed');
     });
@@ -223,10 +310,39 @@ export class BrowserController extends EventEmitter {
     return this.page;
   }
 
+  /**
+   * Watch the context for newly created pages (a Ctrl+T in the real browser, a
+   * `target=_blank` link, an agent popup, or the harness's own new tab). When a
+   * genuinely new page appears, make it the active page so the onscreen live
+   * view follows it automatically.
+   */
+  _subscribeToNewPages() {
+    if (!this.context || this._newPagesSubscribed) return;
+    this._newPagesSubscribed = true;
+    this.context.on('page', newPage => {
+      // Ignore already-known pages (e.g. the initial about:blank at launch).
+      if (!newPage || newPage.isClosed()) return;
+      if (this.page === newPage) return;
+      // Débounce: if this page is already the target of an in-flight
+      // openNewTab/waitForNewTab, let that flow finish its capture.
+      const known = this.context.pages().some(p => p === newPage);
+      if (!known) return;
+      this._previousPage = this.page;
+      this.page = newPage;
+      this._configurePage(newPage).catch(() => {});
+      this._rebindScreencastIfActive();
+      // Small delay so title/URL settle before capture.
+      setTimeout(() => {
+        this.captureState(newPage).catch(() => {});
+        this.emit('tab_opened', { url: newPage.url(), title: '' });
+      }, 250);
+    });
+  }
+
   async _configurePage(page) {
     await page.setViewportSize({ width: this.viewportWidth, height: this.viewportHeight });
 
-    page.on('console', (msg) => {
+    page.on('console', msg => {
       const entry = {
         level: msg.type().toUpperCase(),
         message: msg.text(),
@@ -238,13 +354,13 @@ export class BrowserController extends EventEmitter {
       this.emit('console_log', entry);
     });
 
-    page.on('pageerror', (err) => {
+    page.on('pageerror', err => {
       const entry = { level: 'ERROR', message: err.message, stack: err.stack, timestamp: new Date().toISOString() };
       this.consoleLogs.push(entry);
       this.emit('page_error', entry);
     });
 
-    page.on('dialog', async (dialog) => {
+    page.on('dialog', async dialog => {
       const entry = {
         level: 'INFO',
         message: `[${this.autoAcceptDialogs ? 'Auto-accepted' : 'Dismissed'} ${dialog.type()}] ${dialog.message()}`,
@@ -260,7 +376,7 @@ export class BrowserController extends EventEmitter {
     });
 
     // Track popups so we can hand them to waitForNewTab / approveOAuth.
-    page.on('popup', (popupPage) => {
+    page.on('popup', popupPage => {
       this.emit('new_tab', popupPage);
     });
   }
@@ -272,7 +388,9 @@ export class BrowserController extends EventEmitter {
     if (this._cdp) {
       try {
         await this._cdp.detach();
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
       this._cdp = null;
       this._cdpPage = null;
     }
@@ -305,12 +423,23 @@ export class BrowserController extends EventEmitter {
     if (cdp) {
       if (wasCasting) await cdp.send('Page.stopScreencast').catch(() => {});
       await cdp
-        .send('Page.startScreencast', { format, quality, maxWidth: this.viewportWidth, maxHeight: this.viewportHeight, everyNthFrame })
-        .catch((e) => {
+        .send('Page.startScreencast', {
+          format,
+          quality,
+          maxWidth: this.viewportWidth,
+          maxHeight: this.viewportHeight,
+          everyNthFrame,
+        })
+        .catch(e => {
           if (!String(e.message).includes('already active')) console.warn('Start screencast error:', e.message);
         });
     }
-    return { success: true, isScreencasting: this.isScreencasting, width: this.viewportWidth, height: this.viewportHeight };
+    return {
+      success: true,
+      isScreencasting: this.isScreencasting,
+      width: this.viewportWidth,
+      height: this.viewportHeight,
+    };
   }
 
   async stopScreencast() {
@@ -326,8 +455,12 @@ export class BrowserController extends EventEmitter {
     try {
       const dir = path.join(this.workspaceRoot, '.harness', 'screenshots');
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      this._serializeWrite(() => fs.promises.writeFile(path.join(dir, 'latest.png'), Buffer.from(base64Data, 'base64')));
-    } catch { /* ignore */ }
+      this._serializeWrite(() =>
+        fs.promises.writeFile(path.join(dir, 'latest.png'), Buffer.from(base64Data, 'base64')),
+      );
+    } catch {
+      /* ignore */
+    }
   }
 
   _serializeWrite(fn) {
@@ -357,14 +490,18 @@ export class BrowserController extends EventEmitter {
   // --- State capture ---
 
   async captureState(page) {
-    page = page || await this.ensurePage();
+    page = page || (await this.ensurePage());
     try {
       const url = page.url();
       const title = await page.title().catch(() => '');
       const domData = await Promise.race([
         page.evaluate(DOM_CAPTURE_JS),
-        this._sleep(5000).then(() => ({ scrollY: 0, interactiveElements: [], textSummary: 'DOM extraction timed out' })),
-      ]).catch((e) => ({ scrollY: 0, interactiveElements: [], textSummary: `DOM extraction note: ${e.message}` }));
+        this._sleep(5000).then(() => ({
+          scrollY: 0,
+          interactiveElements: [],
+          textSummary: 'DOM extraction timed out',
+        })),
+      ]).catch(e => ({ scrollY: 0, interactiveElements: [], textSummary: `DOM extraction note: ${e.message}` }));
 
       let screenshotPath = null;
       try {
@@ -373,9 +510,19 @@ export class BrowserController extends EventEmitter {
         screenshotPath = path.join(dir, 'latest.png');
         const buf = await page.screenshot({ type: 'png' }).catch(() => null);
         if (buf) await this._serializeWrite(() => fs.promises.writeFile(screenshotPath, buf));
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
 
-      this.latestState = { url, title, scrollY: domData.scrollY, interactiveElements: domData.interactiveElements, textSummary: domData.textSummary, screenshotPath, error: null };
+      this.latestState = {
+        url,
+        title,
+        scrollY: domData.scrollY,
+        interactiveElements: domData.interactiveElements,
+        textSummary: domData.textSummary,
+        screenshotPath,
+        error: null,
+      };
       this.emit('state_changed', this.latestState);
       return this.latestState;
     } catch (err) {
@@ -437,7 +584,7 @@ export class BrowserController extends EventEmitter {
 
   async _elementCoordsById(page, id) {
     return page
-      .evaluate((tid) => {
+      .evaluate(tid => {
         const selector =
           'a[href], button, input, textarea, select, details, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="option"], [onclick], [tabindex]:not([tabindex="-1"])';
         // Fast path: the id attribute may still be attached.
@@ -451,7 +598,8 @@ export class BrowserController extends EventEmitter {
           for (const n of nodes) {
             const r = n.getBoundingClientRect();
             const s = window.getComputedStyle(n);
-            if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0' || r.width <= 0 || r.height <= 0) continue;
+            if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0' || r.width <= 0 || r.height <= 0)
+              continue;
             counter += 1;
             if (counter === Number(tid)) {
               node = n;
@@ -486,7 +634,10 @@ export class BrowserController extends EventEmitter {
     const page = await this.ensurePage();
     const cx = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(x) || 0)));
     const cy = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(y) || 0)));
-    const start = this._lastMouse || { x: Math.round((this.viewportWidth || 1280) / 2), y: Math.round((this.viewportHeight || 800) / 2) };
+    const start = this._lastMouse || {
+      x: Math.round((this.viewportWidth || 1280) / 2),
+      y: Math.round((this.viewportHeight || 800) / 2),
+    };
     const pts = this._humanMousePath(start.x, start.y, cx, cy, { steps });
     const stepDelay = Math.max(4, Math.round((durationMs || 260) / pts.length));
     for (const [px, py] of pts) {
@@ -499,8 +650,14 @@ export class BrowserController extends EventEmitter {
 
   async drag({ fromX, fromY, toX, toY, button = 'left', steps = 28, durationMs = 320 } = {}) {
     const page = await this.ensurePage();
-    const f = { x: Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(fromX) || 0))), y: Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(fromY) || 0))) };
-    const t = { x: Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(toX) || 0))), y: Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(toY) || 0))) };
+    const f = {
+      x: Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(fromX) || 0))),
+      y: Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(fromY) || 0))),
+    };
+    const t = {
+      x: Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(toX) || 0))),
+      y: Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(toY) || 0))),
+    };
     const btn = button === 'right' ? 'right' : button === 'middle' ? 'middle' : 'left';
     await this.humanMouseMove({ x: f.x, y: f.y });
     await page.mouse.down({ button: btn }).catch(() => {});
@@ -524,10 +681,7 @@ export class BrowserController extends EventEmitter {
     let navError = null;
     try {
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-      await Promise.race([
-        page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {}),
-        this._sleep(1200),
-      ]);
+      await Promise.race([page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {}), this._sleep(1200)]);
     } catch (err) {
       navError = err.message;
       console.warn(`Navigation to ${targetUrl} failed: ${err.message}`);
@@ -563,7 +717,9 @@ export class BrowserController extends EventEmitter {
           const coords = await this._elementCoordsById(page, id);
           if (coords) return await this.clickCoords(coords);
         }
-        throw new Error(`Element not found with identifier: ${targetSelector}. Run browser_get_dom to inspect available elements.`);
+        throw new Error(
+          `Element not found with identifier: ${targetSelector}. Run browser_get_dom to inspect available elements.`,
+        );
       }
       await loc.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
       await loc.click({ timeout: 5000 });
@@ -589,16 +745,28 @@ export class BrowserController extends EventEmitter {
     const page = await this.ensurePage();
     const clampedX = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(x) || 0)));
     const clampedY = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(y) || 0)));
-    await this._withRetry(async () => {
-      await this.humanMouseMove({ x: clampedX, y: clampedY });
-      await page.mouse.click(clampedX, clampedY, { button, clickCount: Number(clickCount) || 1 });
-    }, { attempts: 3, delayMs: 200 });
+    await this._withRetry(
+      async () => {
+        await this.humanMouseMove({ x: clampedX, y: clampedY });
+        await page.mouse.click(clampedX, clampedY, { button, clickCount: Number(clickCount) || 1 });
+      },
+      { attempts: 3, delayMs: 200 },
+    );
     await Promise.race([
       page.waitForLoadState('domcontentloaded', { timeout: 2000 }).catch(() => {}),
       this._sleep(400),
     ]);
     const state = await this.captureState(page);
-    return { success: true, x: clampedX, y: clampedY, button, clickCount, url: state.url, title: state.title, summary: this.formatBrowserState(state) };
+    return {
+      success: true,
+      x: clampedX,
+      y: clampedY,
+      button,
+      clickCount,
+      url: state.url,
+      title: state.title,
+      summary: this.formatBrowserState(state),
+    };
   }
 
   async type({ text, id, selector, clear_first = true, press_enter = false }) {
@@ -636,7 +804,13 @@ export class BrowserController extends EventEmitter {
     }
 
     const state = await this.captureState(page);
-    return { success: true, typed: text, pressedEnter: !!press_enter, target: targetSelector, summary: this.formatBrowserState(state) };
+    return {
+      success: true,
+      typed: text,
+      pressedEnter: !!press_enter,
+      target: targetSelector,
+      summary: this.formatBrowserState(state),
+    };
   }
 
   async typeText({ text, pressEnter = false }) {
@@ -665,9 +839,21 @@ export class BrowserController extends EventEmitter {
 
   async keyCombination({ keys }) {
     const page = await this.ensurePage();
-    const parts = Array.isArray(keys) ? keys : String(keys).split('+').map((s) => s.trim());
-    const keyMap = { control: 'Control', ctrl: 'Control', alt: 'Alt', shift: 'Shift', meta: 'Meta', win: 'Meta', command: 'Meta' };
-    const normalized = parts.map((p) => (p.length === 1 ? p : keyMap[p.toLowerCase()] || p));
+    const parts = Array.isArray(keys)
+      ? keys
+      : String(keys)
+          .split('+')
+          .map(s => s.trim());
+    const keyMap = {
+      control: 'Control',
+      ctrl: 'Control',
+      alt: 'Alt',
+      shift: 'Shift',
+      meta: 'Meta',
+      win: 'Meta',
+      command: 'Meta',
+    };
+    const normalized = parts.map(p => (p.length === 1 ? p : keyMap[p.toLowerCase()] || p));
     await page.keyboard.press(normalized.join('+'));
     await this._sleep(200);
     const state = await this.captureState(page);
@@ -702,8 +888,11 @@ export class BrowserController extends EventEmitter {
           const st = getComputedStyle(node);
           const oy = st.overflowY;
           const ox = st.overflowX;
-          if (((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && node.scrollHeight > node.clientHeight) ||
-              ((ox === 'auto' || ox === 'scroll' || ox === 'overlay') && node.scrollWidth > node.clientWidth)) break;
+          if (
+            ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && node.scrollHeight > node.clientHeight) ||
+            ((ox === 'auto' || ox === 'scroll' || ox === 'overlay') && node.scrollWidth > node.clientWidth)
+          )
+            break;
           node = node.parentElement;
         }
         const target = node || document.scrollingElement || document.documentElement;
@@ -719,7 +908,13 @@ export class BrowserController extends EventEmitter {
 
     await this._sleep(250);
     const state = await this.captureState(page);
-    return { success: true, direction: dir, amount: dist, scrollY: state.scrollY, summary: this.formatBrowserState(state) };
+    return {
+      success: true,
+      direction: dir,
+      amount: dist,
+      scrollY: state.scrollY,
+      summary: this.formatBrowserState(state),
+    };
   }
 
   async waitFor({ condition = 'selector', value, timeout_ms = 5000 }) {
@@ -767,35 +962,50 @@ export class BrowserController extends EventEmitter {
     const fullPath = path.join(dir, filename);
     await page.screenshot({ path: fullPath, type: 'png' });
     await this._serializeWrite(() => fs.promises.copyFile(fullPath, path.join(dir, 'latest.png')));
-    return { success: true, path: fullPath, relativePath: `.harness/screenshots/${filename}`, previewUrl: '/api/browser/preview', base64Length: fs.statSync(fullPath).size };
+    return {
+      success: true,
+      path: fullPath,
+      relativePath: `.harness/screenshots/${filename}`,
+      previewUrl: '/api/browser/preview',
+      base64Length: fs.statSync(fullPath).size,
+    };
   }
 
   async getLogs({ level, source, clear = false } = {}) {
     let logs = [...this.consoleLogs];
-    if (level) logs = logs.filter((l) => l.level === String(level).toUpperCase());
-    if (source) logs = logs.filter((l) => (l.location?.url || '').includes(source));
+    if (level) logs = logs.filter(l => l.level === String(level).toUpperCase());
+    if (source) logs = logs.filter(l => (l.location?.url || '').includes(source));
     if (clear) this.consoleLogs = [];
     return { success: true, count: logs.length, logs };
   }
 
   async listTabs() {
     const pages = this.context ? this.context.pages() : [];
-    const results = [];
-    for (let i = 0; i < pages.length; i++) {
-      const p = pages[i];
-      let title = '';
-      if (!p.isClosed()) {
-        try {
-          title = (await p.title()).trim();
-        } catch (e) {
-          title = '';
+    return Promise.all(
+      pages.map(async (p, i) => {
+        let title = '';
+        if (!p.isClosed()) {
+          try {
+            title = (await p.title()).trim();
+          } catch (e) {
+            title = '';
+          }
+        } else {
+          title = '(closed)';
         }
-      } else {
-        title = '(closed)';
-      }
-      results.push({ index: i, url: p.url(), title, active: p === this.page });
+        return { index: i, url: p.url(), title, active: p === this.page };
+      }),
+    );
+  }
+
+  async _rebindScreencastIfActive() {
+    // The live screencast attaches a CDP session to a single page. When the
+    // active page changes (tab switch / close / new tab), we must rebind it so
+    // the onscreen preview follows the active tab instead of staying pinned to
+    // the first page.
+    if (this.isScreencasting && this.page && !this.page.isClosed()) {
+      await this.startScreencast({ maxWidth: this.viewportWidth, maxHeight: this.viewportHeight }).catch(() => {});
     }
-    return results;
   }
 
   async switchTab(index) {
@@ -806,8 +1016,36 @@ export class BrowserController extends EventEmitter {
     this._previousPage = this.page;
     this.page = target;
     await this._configurePage(target).catch(() => {});
-    await this.captureState(target);
-    return { success: true, index: Number(index), url: target.url(), summary: this.formatBrowserState(this.latestState) };
+    await this._rebindScreencastIfActive();
+
+    // Fast state sync so tab switch is near-instantaneous
+    const targetUrl = target.url();
+    let targetTitle = '';
+    try {
+      targetTitle = (await target.title()).trim();
+    } catch {
+      targetTitle = '';
+    }
+    this.latestState = {
+      ...this.latestState,
+      url: targetUrl,
+      title: targetTitle || (targetUrl === 'about:blank' ? 'New Tab' : targetUrl),
+    };
+    this.emit('state_changed', this.latestState);
+    this.emit('tab_switched', { index: Number(index), url: targetUrl });
+
+    // Asynchronously capture deep DOM and screenshot without blocking the tab switch response
+    if (targetUrl !== 'about:blank') {
+      this.captureState(target).catch(() => {});
+    }
+
+    return {
+      success: true,
+      index: Number(index),
+      url: targetUrl,
+      title: this.latestState.title,
+      summary: this.formatBrowserState(this.latestState),
+    };
   }
 
   async closeTab(index) {
@@ -820,7 +1058,9 @@ export class BrowserController extends EventEmitter {
       this.page = remaining.length ? remaining[remaining.length - 1] : null;
       if (this.page) await this._configurePage(this.page).catch(() => {});
     }
+    await this._rebindScreencastIfActive();
     await this.captureState(this.page || (await this.ensurePage()));
+    this.emit('tab_closed', { index: Number(index), remaining: remaining.length });
     return { success: true, remaining: remaining.length, summary: this.formatBrowserState(this.latestState) };
   }
 
@@ -829,12 +1069,17 @@ export class BrowserController extends EventEmitter {
     if (!context) throw new Error('Browser not started');
     const started = Date.now();
     const existing = new Set(context.pages());
-    const candidate = (p) => p !== this.page && !p.isClosed() && (!urlContains || p.url().includes(urlContains));
+    // Note: `_subscribeToNewPages` may already have activated a newly created
+    // page, so we must NOT exclude the current page from being the candidate.
+    // The `existing` snapshot still guarantees we only consider genuinely new
+    // pages. (The old `p !== this.page` guard is what caused a timeout when the
+    // auto-subscribe had already switched to the new tab.)
+    const candidate = p => !p.isClosed() && (!urlContains || p.url().includes(urlContains));
     let found = null;
-    if (includeExisting) found = context.pages().find((p) => candidate(p) && !existing.has(p));
+    if (includeExisting) found = context.pages().find(p => candidate(p) && !existing.has(p));
     if (!found) {
       found = await context
-        .waitForEvent('page', { predicate: (p) => candidate(p), timeout: Math.max(0, timeout - (Date.now() - started)) })
+        .waitForEvent('page', { predicate: p => candidate(p), timeout: Math.max(0, timeout - (Date.now() - started)) })
         .catch(() => null);
     }
     if (!found) {
@@ -843,14 +1088,23 @@ export class BrowserController extends EventEmitter {
     this._previousPage = this.page;
     this.page = found;
     await this._configurePage(found).catch(() => {});
+    await this._rebindScreencastIfActive();
     const state = await this.captureState(found);
     const pages = context.pages();
-    return { success: true, index: pages.indexOf(found), url: state.url, title: state.title, summary: this.formatBrowserState(state) };
+    return {
+      success: true,
+      index: pages.indexOf(found),
+      url: state.url,
+      title: state.title,
+      summary: this.formatBrowserState(state),
+    };
   }
 
   async approveOAuth({ timeout = 20000, allowTextPattern } = {}) {
     const start = Date.now();
-    const pattern = allowTextPattern ? new RegExp(allowTextPattern, 'i') : /(allow|authorize|continue|approve|sign in)\b/i;
+    const pattern = allowTextPattern
+      ? new RegExp(allowTextPattern, 'i')
+      : /(allow|authorize|continue|approve|sign in)\b/i;
     let page = this.page;
     while (Date.now() - start < timeout) {
       if (page && !page.isClosed()) {
@@ -862,7 +1116,9 @@ export class BrowserController extends EventEmitter {
             await this._sleep(500);
             return { success: true, clicked: 'allow', url: page.url() };
           }
-        } catch { /* retry */ }
+        } catch {
+          /* retry */
+        }
       }
       await this._sleep(400);
     }
@@ -903,7 +1159,8 @@ export class BrowserController extends EventEmitter {
     this.viewportHeight = Math.max(240, Math.min(2160, Math.round(Number(height) || 800)));
     const page = await this.ensurePage();
     await page.setViewportSize({ width: this.viewportWidth, height: this.viewportHeight }).catch(() => {});
-    if (this.isScreencasting) await this.startScreencast({ maxWidth: this.viewportWidth, maxHeight: this.viewportHeight });
+    if (this.isScreencasting)
+      await this.startScreencast({ maxWidth: this.viewportWidth, maxHeight: this.viewportHeight });
     return { success: true, width: this.viewportWidth, height: this.viewportHeight };
   }
 
@@ -927,9 +1184,31 @@ export class BrowserController extends EventEmitter {
     return { headless: this.isHeadless };
   }
 
+  async setElevatedMode(elevated = true) {
+    if (this.isElevated === elevated && this.browser) return { elevated: this.isElevated };
+    this.isElevated = !!elevated;
+    if (this.browser) {
+      // Elevated flags require a browser relaunch to take effect.
+      this._intentionalClose = true;
+      if (this._persistentLaunch && this.context) {
+        await this.context.close().catch(() => {});
+      } else {
+        await this.browser.close().catch(() => {});
+      }
+      this.browser = null;
+      this.context = null;
+      this.page = null;
+      this._cdp = null;
+      this._cdpPage = null;
+    }
+    await this.ensurePage();
+    return { elevated: this.isElevated };
+  }
+
   // --- Back-compat / server-side helpers (parity with prior API) ---
 
   async openNewTab(url) {
+    await this.ensureBrowser();
     const context = this.context;
     if (!context) throw new Error('Browser not started');
     const page = await context.newPage();
@@ -939,7 +1218,27 @@ export class BrowserController extends EventEmitter {
     }
     this._previousPage = this.page;
     this.page = page;
-    const state = await this.captureState(page);
+    await this._rebindScreencastIfActive();
+
+    let state;
+    if (!url || url === 'about:blank') {
+      // Fast path for new empty tabs: bypass heavy DOM tree extraction & PNG screenshot
+      state = {
+        url: 'about:blank',
+        title: 'New Tab',
+        scrollY: 0,
+        interactiveElements: [],
+        textSummary: '',
+        screenshotPath: null,
+        error: null,
+      };
+      this.latestState = state;
+      this.emit('state_changed', state);
+    } else {
+      state = await this.captureState(page);
+    }
+
+    this.emit('tab_opened', { url: state.url, title: state.title });
     return { success: true, url: state.url, title: state.title, summary: this.formatBrowserState(state) };
   }
 
@@ -951,7 +1250,16 @@ export class BrowserController extends EventEmitter {
     return this.reload();
   }
 
-  async dispatchMouseEvent({ type = 'click', x = 0, y = 0, button = 'left', clickCount = 1, deltaX = 0, deltaY = 0, modifiers = 0 } = {}) {
+  async dispatchMouseEvent({
+    type = 'click',
+    x = 0,
+    y = 0,
+    button = 'left',
+    clickCount = 1,
+    deltaX = 0,
+    deltaY = 0,
+    modifiers = 0,
+  } = {}) {
     const page = await this.ensurePage();
     const midX = Math.round((this.viewportWidth || 1280) / 2);
     const midY = Math.round((this.viewportHeight || 800) / 2);
@@ -971,7 +1279,10 @@ export class BrowserController extends EventEmitter {
       await page.mouse.move(clampedX, clampedY);
     } else if (type === 'wheel') {
       await page.mouse.wheel({ deltaX: Number(deltaX) || 0, deltaY: Number(deltaY) || 0 }).catch(async () => {
-        await page.evaluate(({ dx, dy }) => window.scrollBy(dx, dy), { dx: Number(deltaX) || 0, dy: Number(deltaY) || 0 });
+        await page.evaluate(({ dx, dy }) => window.scrollBy(dx, dy), {
+          dx: Number(deltaX) || 0,
+          dy: Number(deltaY) || 0,
+        });
       });
     }
     return { success: true, x: clampedX, y: clampedY, type, button: btn };
@@ -994,7 +1305,9 @@ export class BrowserController extends EventEmitter {
 
   async getSelection() {
     const page = await this.ensurePage();
-    const selection = await page.evaluate(() => (window.getSelection ? window.getSelection().toString() : '')).catch(() => '');
+    const selection = await page
+      .evaluate(() => (window.getSelection ? window.getSelection().toString() : ''))
+      .catch(() => '');
     return { success: true, selection };
   }
 
@@ -1015,11 +1328,175 @@ export class BrowserController extends EventEmitter {
     return { ...state, summary: this.formatBrowserState(state) };
   }
 
+  /**
+   * Extract a clean "reader mode" view of the current page: title plus the
+   * most substantial text content. Uses semantic landmarks (<article>,
+   * <main>, [role=main]) when present, falling back to the largest text
+   * block on the page. Returns { title, url, content, length }.
+   */
+  async getReadability({ maxLength = 12000 } = {}) {
+    const page = await this.ensurePage();
+    let url = '';
+    try {
+      url = page.url();
+    } catch {
+      /* ignore */
+    }
+    const result = await Promise.race([
+      page.evaluate(
+        cap => {
+          const title = document.title || '';
+          const pick = el => (el ? el.innerText || el.textContent || '' : '');
+          const root =
+            document.querySelector('article') ||
+            document.querySelector('main') ||
+            document.querySelector('[role="main"]') ||
+            document.querySelector('[itemprop="articleBody"]');
+          let content = '';
+          if (root) {
+            // A semantic content root is authoritative regardless of length.
+            content = pick(root);
+          } else {
+            // No semantic root: choose the element with the most text.
+            let best = null;
+            let bestLen = 0;
+            for (const el of Array.from(
+              document.body ? document.body.querySelectorAll('p, pre, td, li, h1, h2, h3, blockquote') : [],
+            )) {
+              const t = (el.innerText || el.textContent || '').trim();
+              if (t.length > bestLen) {
+                bestLen = t.length;
+                best = el;
+              }
+            }
+            if (best) {
+              const parent =
+                best.parentElement && (best.parentElement.tagName === 'DIV' || best.parentElement.tagName === 'SECTION')
+                  ? best.parentElement
+                  : null;
+              content = parent ? pick(parent) : pick(best);
+            } else {
+              content = pick(document.body);
+            }
+          }
+          content = content
+            .replace(/\s*\n\s*/g, '\n')
+            .replace(/[ \t]{2,}/g, ' ')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+          if (content.length > cap) content = content.slice(0, cap);
+          return { title, content };
+        },
+        Number(maxLength) || 12000,
+      ),
+      this._sleep(5000).then(() => ({ title: '', content: 'Readability extraction timed out.' })),
+    ]).catch(e => ({ title: '', content: `Readability extraction error: ${e.message}` }));
+    return { success: true, url, title: result.title, content: result.content, length: result.content.length };
+  }
+
+  /**
+   * Detect visible captcha widgets on the current page (hCaptcha,
+   * reCAPTCHA v2 checkbox, or cloudflare/generic challenge frames).
+   * @returns {{present:boolean, kind?:string, frames?:object[]}}
+   */
+  async detectCaptcha() {
+    const page = await this.ensurePage();
+    const result = await Promise.race([
+      page.evaluate(() => {
+        const out = { present: false, kind: null, frames: [] };
+        const check = (name, sel) => {
+          const el = document.querySelector(sel);
+          if (el) {
+            const r = el.getBoundingClientRect();
+            const visible = r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+            if (visible) {
+              out.present = true;
+              if (!out.kind) out.kind = name;
+              out.frames.push({
+                kind: name,
+                x: Math.round(r.left + r.width / 2),
+                y: Math.round(r.top + r.height / 2),
+                width: Math.round(r.width),
+                height: Math.round(r.height),
+              });
+            }
+          }
+        };
+        // hCaptcha checkbox / widget
+        check(
+          'hcaptcha',
+          '.h-captcha, iframe[title*="captcha" i], iframe[src*="hcaptcha" i], .hcaptcha, [data-sitekey]',
+        );
+        // reCAPTCHA checkbox
+        check('recaptcha', '.g-recaptcha, iframe[src*="recaptcha" i], [data-sitekey]');
+        // Cloudflare / generic
+        check('cloudflare', 'iframe[src*="challenges.cloudflare.com" i], #challenge-stage, .cf-turnstile');
+        return out;
+      }),
+      this._sleep(4000).then(() => ({ present: false, kind: null, frames: [] })),
+    ]).catch(e => ({ present: false, kind: null, frames: [], error: e.message }));
+    return {
+      success: true,
+      present: !!result.present,
+      kind: result.kind || null,
+      frames: result.frames || [],
+      error: result.error || null,
+    };
+  }
+
+  /**
+   * Attempt to solve a visible captcha by clicking its checkbox (the common
+   * "I am not a robot" box). Does NOT solve audio/image challenges — those
+   * require human or interactive solving. Returns the outcome.
+   * @param {{kind?:string}} opts
+   */
+  async solveCaptcha(opts = {}) {
+    const page = await this.ensurePage();
+    const det = await this.detectCaptcha();
+    if (!det.present) return { success: true, solved: false, reason: 'no_captcha' };
+
+    // Try clicking the checkable widget by kind.
+    const selectors = [];
+    if (opts.kind === 'hcaptcha' || det.kind === 'hcaptcha') {
+      selectors.push('.h-captcha, iframe[title*="captcha" i], iframe[src*="hcaptcha" i]');
+    }
+    if (opts.kind === 'recaptcha' || det.kind === 'recaptcha') {
+      selectors.push('.g-recaptcha, iframe[src*="recaptcha" i]');
+    }
+    selectors.push('iframe[src*="recaptcha" i]', '.h-captcha', '.g-recaptcha');
+
+    for (const sel of selectors) {
+      const loc = page.locator(sel).first();
+      try {
+        if (await loc.count()) {
+          await loc.click({ timeout: 2500 }).catch(() => {});
+          // Give the solver a moment, then re-check.
+          await this._sleep(1800);
+          const after = await this.detectCaptcha();
+          if (!after.present) {
+            return { success: true, solved: true, method: 'click-checkbox', kind: det.kind };
+          }
+        }
+      } catch {
+        /* try next */
+      }
+    }
+    return {
+      success: true,
+      solved: false,
+      kind: det.kind,
+      reason: 'checkbox_click_no_dismiss',
+      hint: 'Captcha requires interactive solving (audio/image). Rotate proxy or solve manually.',
+    };
+  }
+
   async close() {
     if (this._cdp) {
       try {
         await this._cdp.detach();
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
       this._cdp = null;
       this._cdpPage = null;
     }

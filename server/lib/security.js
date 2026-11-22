@@ -129,3 +129,31 @@ export function maskSecretsInObject(obj) {
   }
   return obj;
 }
+
+/**
+ * Return true when `hostname` is in a private/reserved range that should be
+ * blocked as an SSRF target, EXCEPT loopback, which is allowed (e.g. for the
+ * browser proxy that previews local dev servers). Use `isPrivateHost` when
+ * loopback must also be blocked.
+ */
+export function isBlockedProxyHost(hostname) {
+  if (!hostname) return true;
+  const h = hostname.toLowerCase().replace(/\[|\]/g, '');
+  if (h === 'localhost' || h === '::1' || h === '127.0.0.1') return false; // loopback allowed
+  if (h.startsWith('fe80:')) return true; // link-local
+  if (/^f[cd][0-9a-f]{2}:/i.test(h)) return true; // IPv6 ULA
+  const v4 = h.split('.');
+  if (v4.length === 4 && v4.every(p => /^\d{1,3}$/.test(p))) {
+    const n = v4.map(Number);
+    if (n.some(x => x > 255)) return false;
+    const [a, b] = n;
+    if (a === 10) return true; // 10/8
+    if (a === 127) return true; // 127/8
+    if (a === 169 && b === 254) return true; // 169.254/16 (incl. cloud metadata)
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
+    if (a === 192 && b === 168) return true; // 192.168/16
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    return false;
+  }
+  return false;
+}

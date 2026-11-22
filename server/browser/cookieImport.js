@@ -44,11 +44,15 @@ export function findEdgeExecutable() {
 /** True if a given process name is currently running. */
 export function isProcessRunning(name) {
   try {
-    const out = execFileSync('powershell.exe', [
-      '-NoProfile',
-      '-Command',
-      `Get-Process ${name} -ErrorAction SilentlyContinue | Measure-Object | Select-Object -ExpandProperty Count`,
-    ], { encoding: 'utf-8' }).trim();
+    const out = execFileSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        `Get-Process ${name} -ErrorAction SilentlyContinue | Measure-Object | Select-Object -ExpandProperty Count`,
+      ],
+      { encoding: 'utf-8' },
+    ).trim();
     return Number(out) > 0;
   } catch {
     return false;
@@ -107,13 +111,17 @@ function stageProfileCopy(store) {
       fs.copyFileSync(j, path.join(netDir, 'Cookies-journal'));
       copied.push('Cookies-journal');
     }
-  } catch { /* optional */ }
+  } catch {
+    /* optional */
+  }
   // Local State (provides the encryption key material under ABE)
   if (store.localStatePath) {
     try {
       fs.copyFileSync(store.localStatePath, path.join(scratch, 'Local State'));
       copied.push('Local State');
-    } catch { /* optional */ }
+    } catch {
+      /* optional */
+    }
   }
   return { scratch, copied };
 }
@@ -135,13 +143,13 @@ export async function harvestCookiesFromProfile({ domains, store } = {}) {
   // NOT running (a running browser locks its cookie DB and blocks the copy).
   let target = store || null;
   if (!target) {
-    const unlocked = stores.filter((s) => !storeOwnerRunning(s));
+    const unlocked = stores.filter(s => !storeOwnerRunning(s));
     target = unlocked[0] || null;
     if (!target) {
-      const names = stores.map((s) => `${s.vendor} (${s.profile})`).join(', ');
+      const names = stores.map(s => `${s.vendor} (${s.profile})`).join(', ');
       throw new Error(
         `Your browser (${names}) is currently running and its cookie database is locked. ` +
-        'Close Edge/Chrome, then press "Import cookies" again.',
+          'Close Edge/Chrome, then press "Import cookies" again.',
       );
     }
   }
@@ -150,8 +158,8 @@ export async function harvestCookiesFromProfile({ domains, store } = {}) {
   let attemptTarget = target;
   if (!store) {
     // Try unlocked stores first; fall back to others if a copy is locked.
-    const candidates = stores.filter((s) => !storeOwnerRunning(s));
-    candidates.push(...stores.filter((s) => storeOwnerRunning(s)));
+    const candidates = stores.filter(s => !storeOwnerRunning(s));
+    candidates.push(...stores.filter(s => storeOwnerRunning(s)));
     for (const cand of candidates) {
       try {
         scratch = stageProfileCopy(cand).scratch;
@@ -162,7 +170,10 @@ export async function harvestCookiesFromProfile({ domains, store } = {}) {
         continue;
       }
     }
-    if (!scratch) throw new Error('Could not read any browser cookie database (all browsers appear to be running). Close Edge/Chrome and retry.');
+    if (!scratch)
+      throw new Error(
+        'Could not read any browser cookie database (all browsers appear to be running). Close Edge/Chrome and retry.',
+      );
   } else {
     scratch = stageProfileCopy(target).scratch;
   }
@@ -179,7 +190,7 @@ export async function harvestCookiesFromProfile({ domains, store } = {}) {
     let cookies = [];
     if (domains && domains.length) {
       // Playwright accepts full URLs or origins; map bare hostnames to origins.
-      const targets = domains.map((d) => {
+      const targets = domains.map(d => {
         const s = String(d).trim().replace(/\/+$/, '');
         if (/^https?:\/\//i.test(s)) return s;
         return `https://${s}`;
@@ -192,7 +203,11 @@ export async function harvestCookiesFromProfile({ domains, store } = {}) {
     return { cookies: jar, store: selected };
   } finally {
     if (ctx) await ctx.close().catch(() => {});
-    try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* ignore */ }
+    try {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
   }
 }
 

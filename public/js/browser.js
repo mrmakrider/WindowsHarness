@@ -10,14 +10,20 @@ let isMouseDownOnViewport = false;
 let dragStartX = 0;
 let dragStartY = 0;
 let lastMouseMoveThrottled = 0;
+let cachedBrowserTabs = [];
 
 function handleBrowserFrame(payload) {
   if (!payload || !payload.data) return;
   const imgEl = document.getElementById('browserLiveScreenshot');
-  if (imgEl) {
+  const emptyOverlay = document.getElementById('browserEmptyOverlay');
+  const urlInput = document.getElementById('browserUrlInput');
+  const isBlank = !urlInput || !urlInput.value || urlInput.value === 'about:blank';
+
+  if (imgEl && !isBlank) {
     imgEl.src = `data:image/jpeg;base64,${payload.data}`;
-    const emptyOverlay = document.getElementById('browserEmptyOverlay');
     if (emptyOverlay) emptyOverlay.classList.add('hidden');
+  } else if (emptyOverlay && isBlank) {
+    emptyOverlay.classList.remove('hidden');
   }
 }
 
@@ -153,14 +159,17 @@ function setupDedicatedBrowser() {
       try {
         const storesRes = await fetch('/api/browser/cookies/stores');
         const storesData = await storesRes.json();
-        const stores = (storesData.stores || []).map((s) => `${s.vendor} · ${s.profile}`);
+        const stores = (storesData.stores || []).map(s => `${s.vendor} · ${s.profile}`);
         const promptText =
           'Optionally enter domains to import (comma-separated, e.g. deepseek.com, chatgpt.com). ' +
           `Leave empty to import all cookies from your real browser.\n\nAvailable profiles:\n${stores.join('\n') || '(none found)'}`;
         const typed = await showPrompt(promptText, { title: 'Import cookies from my browser' });
         if (typed === null) return;
         if (typed.trim()) {
-          domains = typed.split(',').map((d) => d.trim()).filter(Boolean);
+          domains = typed
+            .split(',')
+            .map(d => d.trim())
+            .filter(Boolean);
         }
       } catch (e) {
         showToast('Could not read browser profiles.', 'warning');
@@ -184,6 +193,59 @@ function setupDedicatedBrowser() {
       }
     });
   }
+  const readerBtn = document.getElementById('browserReaderBtn');
+  if (readerBtn) {
+    readerBtn.addEventListener('click', async () => {
+      const drawer = document.getElementById('browserDrawer');
+      const readerView = document.getElementById('browserReaderView');
+      if (!readerView) return;
+      if (drawer) drawer.classList.remove('hidden');
+      // Activate the reader tab
+      document.querySelectorAll('.drawer-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.drawer-tab-content').forEach(c => c.classList.add('hidden'));
+      const readerTab = document.querySelector('.drawer-tab[data-drawertab="reader"]');
+      if (readerTab) readerTab.classList.add('active');
+      if (readerView) readerView.classList.remove('hidden');
+      readerView.innerHTML = '<p class="empty-hint">Extracting reader-mode view…</p>';
+      try {
+        const res = await fetch('/api/browser/readability');
+        const data = await res.json();
+        if (data.error) {
+          readerView.innerHTML = `<p class="empty-hint" style="color:var(--err)">${escapeHtml(data.error)}</p>`;
+          return;
+        }
+        const title = data.title || '(Untitled page)';
+        const content = data.content || '(No readable content found.)';
+        readerView.innerHTML = `
+          <div class="reader-article">
+            <h3 class="reader-title">${escapeHtml(title)}</h3>
+            <p class="reader-url font-mono">${escapeHtml(data.url || '')}</p>
+            <div class="reader-content">${escapeHtml(content).replace(/\n/g, '<br>')}</div>
+          </div>`;
+      } catch (e) {
+        readerView.innerHTML = `<p class="empty-hint" style="color:var(--err)">Reader extraction failed: ${escapeHtml(e.message)}</p>`;
+      }
+    });
+  }
+
+  const copyUrlBtn = document.getElementById('browserCopyUrlBtn');
+  if (copyUrlBtn) {
+    copyUrlBtn.addEventListener('click', async () => {
+      const urlInput = document.getElementById('browserUrlInput');
+      const url = urlInput ? urlInput.value.trim() || '' : '';
+      if (!url) {
+        showToast('No page URL available to copy.', 'warning');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast('URL copied to clipboard.', 'success');
+      } catch (e) {
+        showToast('Could not copy URL.', 'error');
+      }
+    });
+  }
+
   const sessionView = document.getElementById('browserSessionView');
   const iframeView = document.getElementById('previewFrame');
   const btnSession = document.getElementById('btnViewSession');
@@ -285,11 +347,67 @@ function setupDedicatedBrowser() {
   if (floatScrollDown) floatScrollDown.onclick = () => scrollBrowserViewport('down', 400);
   if (floatScrollBottom) floatScrollBottom.onclick = () => scrollBrowserViewport('bottom');
 
-  // Address bar navigation
+  // Address bar navigation with smart resolution
   if (navBtn && urlInput) {
     navBtn.onclick = () => navigateBrowser(urlInput.value);
     urlInput.onkeydown = e => {
       if (e.key === 'Enter') navigateBrowser(urlInput.value);
+    };
+    urlInput.addEventListener('focus', () => {
+      urlInput.select();
+    });
+  }
+
+  // Toggle Page & Keyboard Controls HUD
+  const btnToggleHud = document.getElementById('btnToggleControlsHud');
+  const controlsHud = document.getElementById('browserControlsHud');
+  if (btnToggleHud && controlsHud) {
+    const savedOpen = localStorage.getItem('harness_browser_controls_open') === 'true';
+    if (savedOpen) {
+      controlsHud.classList.remove('hidden');
+      btnToggleHud.classList.add('active');
+      const chev = btnToggleHud.querySelector('.hud-chevron');
+      if (chev) chev.textContent = '▴';
+    }
+    btnToggleHud.onclick = () => {
+      const isOpen = !controlsHud.classList.contains('hidden');
+      if (isOpen) {
+        controlsHud.classList.add('hidden');
+        btnToggleHud.classList.remove('active');
+        const chev = btnToggleHud.querySelector('.hud-chevron');
+        if (chev) chev.textContent = '▾';
+        localStorage.setItem('harness_browser_controls_open', 'false');
+      } else {
+        controlsHud.classList.remove('hidden');
+        btnToggleHud.classList.add('active');
+        const chev = btnToggleHud.querySelector('.hud-chevron');
+        if (chev) chev.textContent = '▴';
+        localStorage.setItem('harness_browser_controls_open', 'true');
+      }
+    };
+  }
+
+  // Type arbitrary text prompt modal
+  const btnTypeText = document.getElementById('btnQuickTypeText');
+  if (btnTypeText) {
+    btnTypeText.onclick = async () => {
+      activateKeyboard();
+      const text = await showPrompt('Enter text to type into the focused page element:', {
+        title: 'Type text into page',
+      });
+      if (text !== null && text !== undefined) {
+        sendBrowserPaste(text);
+      }
+    };
+  }
+
+  // Copy selection from page
+  const btnCopySel = document.getElementById('btnQuickCopySelection');
+  if (btnCopySel) {
+    btnCopySel.onclick = () => {
+      activateKeyboard();
+      sendBrowserKeyEvent({ key: 'c', ctrlKey: true });
+      showToast('Sent copy shortcut (Ctrl+C) to page.', 'info');
     };
   }
 
@@ -309,8 +427,38 @@ function setupDedicatedBrowser() {
 
   // Multi-tab support: new-tab button + tab strip
   const newTabBtn = document.getElementById('browserNewTabBtn');
-  if (newTabBtn) newTabBtn.onclick = () => openNewTab();
+  if (newTabBtn) newTabBtn.onclick = () => openNewTab('about:blank');
   refreshTabs();
+
+  // Global keyboard shortcuts when in browser mode
+  document.addEventListener('keydown', e => {
+    const previewPanel = document.getElementById('panel-preview');
+    const isBrowserVisible = previewPanel && previewPanel.classList.contains('active');
+    if (!isBrowserVisible) return;
+
+    // Ctrl+T: New Tab
+    if ((e.ctrlKey || e.metaKey) && (e.key === 't' || e.key === 'T') && !e.shiftKey) {
+      if (e.target.id !== 'composerInput') {
+        e.preventDefault();
+        openNewTab('about:blank');
+        if (urlInput) {
+          urlInput.focus();
+          urlInput.select();
+        }
+      }
+    }
+    // Ctrl+L or Alt+D: Focus Omnibox
+    else if (
+      ((e.ctrlKey || e.metaKey) && (e.key === 'l' || e.key === 'L')) ||
+      (e.altKey && (e.key === 'd' || e.key === 'D'))
+    ) {
+      e.preventDefault();
+      if (urlInput) {
+        urlInput.focus();
+        urlInput.select();
+      }
+    }
+  });
 
   // Focus & Keyboard Capture on Viewport
   const activateKeyboard = () => {
@@ -793,10 +941,67 @@ function createClickRipple(x, y) {
   setTimeout(() => ripple.remove(), 650);
 }
 
-async function navigateBrowser(targetUrl) {
-  if (!targetUrl) return;
+function resolveBrowserUrl(raw) {
+  if (!raw) return 'about:blank';
+  let target = raw.trim();
+  // Port number only (e.g. 3000, 5173, 8080)
+  if (/^:?\d{2,5}$/.test(target)) {
+    const port = target.replace(/^:/, '');
+    return `http://localhost:${port}`;
+  }
+  // Localhost without protocol
+  if (/^localhost(:\d+)?(\/.*)?$/i.test(target)) {
+    return `http://${target}`;
+  }
+  // Already protocol
+  if (/^[a-zA-Z]+:\/\//.test(target)) {
+    return target;
+  }
+  if (target === 'about:blank' || target.startsWith('edge://') || target.startsWith('chrome://')) {
+    return target;
+  }
+  // Standard domain name
+  if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/i.test(target)) {
+    return `https://${target}`;
+  }
+  // Search
+  return `https://www.google.com/search?q=${encodeURIComponent(target)}`;
+}
+
+function updateProtocolBadge(url) {
+  const badge = document.getElementById('browserProtocolBadge');
+  if (!badge) return;
+  if (!url || url === 'about:blank' || url.startsWith('edge://') || url.startsWith('chrome://')) {
+    badge.className = 'browser-protocol-badge internal';
+    badge.textContent = '⚡ Edge';
+  } else if (url.startsWith('https://')) {
+    badge.className = 'browser-protocol-badge secure';
+    badge.textContent = '🔒 HTTPS';
+  } else if (url.includes('localhost') || url.includes('127.0.0.1')) {
+    badge.className = 'browser-protocol-badge local';
+    badge.textContent = '💻 Local';
+  } else if (url.startsWith('http://')) {
+    badge.className = 'browser-protocol-badge insecure';
+    badge.textContent = '🌐 HTTP';
+  } else {
+    badge.className = 'browser-protocol-badge internal';
+    badge.textContent = '🌐 Web';
+  }
+}
+
+async function navigateBrowser(rawUrl) {
+  if (!rawUrl) return;
+  const targetUrl = resolveBrowserUrl(rawUrl);
   const statusEl = document.getElementById('browserLiveStatus');
-  if (statusEl) statusEl.textContent = 'Navigating...';
+  const spinner = document.getElementById('browserSpinner');
+  const progressBar = document.getElementById('browserNavProgress');
+  const urlInput = document.getElementById('browserUrlInput');
+
+  if (urlInput) urlInput.value = targetUrl;
+  updateProtocolBadge(targetUrl);
+  if (statusEl) statusEl.textContent = 'Navigating…';
+  if (spinner) spinner.classList.remove('hidden');
+  if (progressBar) progressBar.classList.add('active');
 
   try {
     const res = await fetch('/api/browser/navigate', {
@@ -812,7 +1017,10 @@ async function navigateBrowser(targetUrl) {
   } catch (err) {
     console.error('Browser navigation failed:', err);
   } finally {
-    if (statusEl) statusEl.textContent = 'Interactive • 1280×800';
+    if (spinner) spinner.classList.add('hidden');
+    if (progressBar) progressBar.classList.remove('active');
+    if (statusEl)
+      statusEl.textContent = `Interactive • ${currentViewportWidth || 1280}×${currentViewportHeight || 800}`;
   }
 }
 
@@ -830,83 +1038,288 @@ async function triggerBrowserAction(endpoint) {
 }
 
 // ── Multi-tab support ─────────────────────────────────────────────────
+function renderBrowserTabs(tabs) {
+  const strip = document.getElementById('browserTabStrip');
+  if (!strip) return;
+
+  if (!Array.isArray(tabs) || !tabs.length) {
+    const urlInput = document.getElementById('browserUrlInput');
+    const titleEl = document.getElementById('browserPageTitle');
+    const currentUrl = (urlInput && urlInput.value) || 'about:blank';
+    const currentTitle =
+      titleEl && titleEl.textContent && titleEl.textContent !== 'Microsoft Edge Viewport'
+        ? titleEl.textContent
+        : currentUrl === 'about:blank'
+          ? 'New Tab'
+          : currentUrl;
+    tabs = [{ index: 0, url: currentUrl, title: currentTitle, active: true }];
+  }
+
+  cachedBrowserTabs = tabs;
+
+  strip.classList.remove('hidden');
+  strip.innerHTML = '';
+  strip.setAttribute('role', 'tablist');
+  strip.setAttribute('aria-label', 'Browser tabs');
+
+  tabs.forEach((t, i) => {
+    const tabEl = document.createElement('div');
+    tabEl.className = 'browser-tab' + (t.active ? ' active' : '');
+    tabEl.setAttribute('role', 'tab');
+    tabEl.setAttribute('aria-selected', t.active ? 'true' : 'false');
+    tabEl.setAttribute('tabindex', t.active ? '0' : '-1');
+    tabEl.setAttribute('data-tab-index', t.index);
+
+    // Clean title & favicon detection
+    let title = t.title || t.url || 'New Tab';
+    if (title.length > 28) title = title.slice(0, 26) + '…';
+
+    let favIcon = '🌐';
+    const u = (t.url || '').toLowerCase();
+    if (u.startsWith('https://')) favIcon = '🔒';
+    else if (u.includes('localhost') || u.includes('127.0.0.1')) favIcon = '💻';
+    else if (u.startsWith('edge://') || u.startsWith('chrome://') || u === 'about:blank') favIcon = '⚡';
+
+    tabEl.title = `${t.title || t.url || 'Tab'} (${t.url || 'about:blank'})\n• Click to switch\n• Middle-click or × to close\n• Double-click to reload`;
+
+    tabEl.innerHTML = `
+      <span class="browser-tab-favicon">${favIcon}</span>
+      <span class="browser-tab-title">${escapeHtml(title)}</span>
+      <button type="button" class="browser-tab-close" data-tab-close="${t.index}" aria-label="Close tab: ${escapeHtml(title)}" title="Close tab (Middle-click)">&times;</button>
+    `;
+
+    // Click to switch
+    tabEl.addEventListener('click', e => {
+      if (e.target.closest('.browser-tab-close')) {
+        e.stopPropagation();
+        closeTab(t.index);
+        return;
+      }
+      if (!t.active) {
+        switchTab(t.index);
+      }
+    });
+
+    // Middle-click to close
+    tabEl.addEventListener('auxclick', e => {
+      if (e.button === 1) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeTab(t.index);
+      }
+    });
+
+    // Double-click to reload
+    tabEl.addEventListener('dblclick', () => {
+      triggerBrowserAction('/api/browser/refresh');
+    });
+
+    // Keyboard navigation
+    tabEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (!t.active) switchTab(t.index);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const nextIdx = (i + 1) % tabs.length;
+        switchTab(tabs[nextIdx].index);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const prevIdx = (i - 1 + tabs.length) % tabs.length;
+        switchTab(tabs[prevIdx].index);
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        closeTab(t.index);
+      }
+    });
+
+    strip.appendChild(tabEl);
+  });
+
+  // Add Tab Button (+)
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'browser-tab-add';
+  addBtn.id = 'browserAddTabBtn';
+  addBtn.textContent = '+';
+  addBtn.setAttribute('aria-label', 'Open new browser tab');
+  addBtn.title = 'Open new tab (Ctrl+T)';
+  addBtn.addEventListener('click', () => openNewTab('about:blank'));
+  strip.appendChild(addBtn);
+}
+
 async function refreshTabs() {
   const strip = document.getElementById('browserTabStrip');
   if (!strip) return;
   try {
     const res = await fetch('/api/browser/tabs');
     const data = await res.json();
-    const tabs = Array.isArray(data.tabs) ? data.tabs : [];
-    if (!tabs.length) {
-      strip.classList.add('hidden');
-      strip.innerHTML = '';
-      return;
-    }
-    strip.classList.remove('hidden');
-    strip.innerHTML = '';
-    tabs.forEach(t => {
-      const tab = document.createElement('button');
-      tab.className = 'browser-tab' + (t.active ? ' active' : '');
-      tab.title = t.url || 'blank';
-      const title = (t.title || t.url || '(blank)').slice(0, 40);
-      tab.innerHTML = `<span class="tab-idx">${t.index + 1}</span><span class="tab-title"></span>`;
-      tab.querySelector('.tab-title').textContent = title;
-      tab.addEventListener('click', () => { if (!t.active) switchTab(t.index); });
-      const closeBtn = document.createElement('span');
-      closeBtn.className = 'tab-close';
-      closeBtn.textContent = '×';
-      closeBtn.title = 'Close tab';
-      closeBtn.addEventListener('click', e => { e.stopPropagation(); closeTab(t.index); });
-      tab.appendChild(closeBtn);
-      strip.appendChild(tab);
-    });
-    const addBtn = document.createElement('button');
-    addBtn.className = 'browser-tab-add';
-    addBtn.textContent = '+';
-    addBtn.title = 'Open new tab';
-    addBtn.addEventListener('click', () => openNewTab());
-    strip.appendChild(addBtn);
+    const tabs = Array.isArray(data) ? data : Array.isArray(data?.tabs) ? data.tabs : [];
+    renderBrowserTabs(tabs);
   } catch (err) {
-    strip.classList.add('hidden');
+    console.warn('refreshTabs error:', err);
   }
 }
 
 async function openNewTab(url) {
   const urlInput = document.getElementById('browserUrlInput');
-  const target = url || (urlInput && urlInput.value.trim()) || undefined;
+  const target = url || (urlInput && urlInput.value.trim()) || 'about:blank';
+
+  // 1. INSTANT OPTIMISTIC UI (0ms visual latency):
+  const newIndex = cachedBrowserTabs.length > 0 ? Math.max(...cachedBrowserTabs.map(t => t.index)) + 1 : 0;
+  cachedBrowserTabs.forEach(t => (t.active = false));
+  cachedBrowserTabs.push({
+    index: newIndex,
+    url: target,
+    title: target === 'about:blank' ? 'New Tab' : target,
+    active: true,
+  });
+  renderBrowserTabs(cachedBrowserTabs);
+
+  // Instantly clear/set omnibox, badge, title, status
+  if (urlInput) {
+    urlInput.value = target === 'about:blank' ? '' : target;
+    urlInput.focus();
+    urlInput.select();
+  }
+  updateProtocolBadge(target);
+
+  const titleEl = document.getElementById('browserPageTitle');
+  if (titleEl) titleEl.textContent = target === 'about:blank' ? 'New Tab' : target;
+
+  const statusEl = document.getElementById('browserLiveStatus');
+  if (statusEl) statusEl.textContent = 'Ready';
+
+  // Instantly reset the viewport for the new tab so old page does NOT linger!
+  const imgEl = document.getElementById('browserLiveScreenshot');
+  const emptyOverlay = document.getElementById('browserEmptyOverlay');
+  if (target === 'about:blank') {
+    if (emptyOverlay) emptyOverlay.classList.remove('hidden');
+    if (imgEl) {
+      imgEl.src =
+        'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800"><rect width="100%" height="100%" fill="%230b0f19"/></svg>';
+    }
+  }
+
+  // 2. ASYNC BACKGROUND SYNC:
   try {
     await fetch('/api/browser/new-tab', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: target }),
     });
-  } catch (e) { /* ignore */ }
-  await refreshTabs();
-  await refreshBrowserState();
+  } catch (e) {
+    /* ignore */
+  }
+
+  // Re-sync tabs and browser state in background
+  refreshTabs();
+  refreshBrowserState();
 }
 
 async function switchTab(index) {
+  const idx = Number(index);
+
+  // 1. INSTANT OPTIMISTIC UI (0ms latency):
+  const targetTab = cachedBrowserTabs.find(t => t.index === idx);
+  if (targetTab) {
+    cachedBrowserTabs.forEach(t => (t.active = t.index === idx));
+    renderBrowserTabs(cachedBrowserTabs);
+
+    const urlInput = document.getElementById('browserUrlInput');
+    if (urlInput) urlInput.value = targetTab.url === 'about:blank' ? '' : targetTab.url;
+    updateProtocolBadge(targetTab.url);
+
+    const titleEl = document.getElementById('browserPageTitle');
+    if (titleEl) titleEl.textContent = targetTab.title || 'Tab';
+
+    const statusEl = document.getElementById('browserLiveStatus');
+    if (statusEl) statusEl.textContent = 'Active';
+
+    const emptyOverlay = document.getElementById('browserEmptyOverlay');
+    const imgEl = document.getElementById('browserLiveScreenshot');
+    if (targetTab.url === 'about:blank') {
+      if (emptyOverlay) emptyOverlay.classList.remove('hidden');
+      if (imgEl) {
+        imgEl.src =
+          'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800"><rect width="100%" height="100%" fill="%230b0f19"/></svg>';
+      }
+    } else {
+      if (emptyOverlay) emptyOverlay.classList.add('hidden');
+      const prog = document.getElementById('browserNavProgress');
+      if (prog) {
+        prog.style.width = '60%';
+        prog.classList.remove('hidden');
+      }
+    }
+  }
+
+  // 2. ASYNC BACKGROUND SYNC:
   try {
-    await fetch('/api/browser/switch-tab', {
+    const res = await fetch('/api/browser/switch-tab', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ index }),
+      body: JSON.stringify({ index: idx }),
     });
-  } catch (e) { /* ignore */ }
-  await refreshTabs();
-  await refreshBrowserState();
+    const data = await res.json();
+    if (data && data.url) {
+      updateProtocolBadge(data.url);
+    }
+  } catch (e) {
+    /* ignore */
+  }
+
+  // Trigger preview image refresh for the newly selected tab
+  const imgEl = document.getElementById('browserLiveScreenshot');
+  if (imgEl && targetTab && targetTab.url !== 'about:blank') {
+    imgEl.src = `/api/browser/preview?t=${Date.now()}`;
+  }
+  const prog = document.getElementById('browserNavProgress');
+  if (prog) {
+    prog.style.width = '100%';
+    setTimeout(() => prog.classList.add('hidden'), 200);
+  }
+
+  refreshTabs();
+  refreshBrowserState();
 }
 
 async function closeTab(index) {
+  const idx = Number(index);
+
+  // 1. INSTANT OPTIMISTIC REMOVAL (0ms latency):
+  const closingTab = cachedBrowserTabs.find(t => t.index === idx);
+  const wasActive = closingTab?.active;
+  cachedBrowserTabs = cachedBrowserTabs.filter(t => t.index !== idx);
+
+  if (cachedBrowserTabs.length === 0) {
+    cachedBrowserTabs = [{ index: 0, url: 'about:blank', title: 'New Tab', active: true }];
+  } else if (wasActive) {
+    const nextActive = cachedBrowserTabs[Math.min(idx, cachedBrowserTabs.length - 1)];
+    if (nextActive) {
+      nextActive.active = true;
+      const urlInput = document.getElementById('browserUrlInput');
+      if (urlInput) urlInput.value = nextActive.url === 'about:blank' ? '' : nextActive.url;
+      updateProtocolBadge(nextActive.url);
+      const titleEl = document.getElementById('browserPageTitle');
+      if (titleEl) titleEl.textContent = nextActive.title || 'Tab';
+    }
+  }
+  renderBrowserTabs(cachedBrowserTabs);
+
+  // 2. ASYNC BACKGROUND SYNC:
   try {
     await fetch('/api/browser/close-tab', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ index }),
+      body: JSON.stringify({ index: idx }),
     });
-  } catch (e) { /* ignore */ }
-  await refreshTabs();
-  await refreshBrowserState();
+  } catch (e) {
+    /* ignore */
+  }
+
+  refreshTabs();
+  refreshBrowserState();
 }
 
 async function refreshBrowserState() {
@@ -921,17 +1334,19 @@ function updateBrowserUI(state) {
   if (!state) return;
 
   const urlInput = document.getElementById('browserUrlInput');
+  const isBlank = !state.url || state.url === 'about:blank';
+  if (urlInput && !isBlank) {
+    urlInput.value = state.url;
+  }
+  updateProtocolBadge(state.url);
   const titleEl = document.getElementById('browserPageTitle');
   const statusEl = document.getElementById('browserLiveStatus');
   const imgEl = document.getElementById('browserLiveScreenshot');
   const emptyOverlay = document.getElementById('browserEmptyOverlay');
   const countEl = document.getElementById('domElementsCount');
 
-  if (urlInput && state.url && state.url !== 'about:blank') {
-    urlInput.value = state.url;
-  }
   if (titleEl) {
-    titleEl.textContent = state.title || state.url || 'Microsoft Edge Viewport';
+    titleEl.textContent = state.title || (isBlank ? 'New Tab' : state.url || 'Microsoft Edge Viewport');
   }
   if (statusEl) {
     const w = state.viewportWidth || currentViewportWidth || 1280;
@@ -940,9 +1355,19 @@ function updateBrowserUI(state) {
       state.scrollY !== undefined && state.scrollY !== null && state.scrollY > 0 ? ` • Scroll: ${state.scrollY}px` : '';
     statusEl.textContent = `Interactive • ${w}×${h}${scrollInfo}`;
   }
-  if (imgEl && !isBrowserScreencastActive) {
-    imgEl.src = `/api/browser/preview?t=${Date.now()}`;
-    if (emptyOverlay) emptyOverlay.classList.add('hidden');
+
+  if (emptyOverlay) {
+    if (isBlank) emptyOverlay.classList.remove('hidden');
+    else emptyOverlay.classList.add('hidden');
+  }
+
+  if (imgEl) {
+    if (isBlank) {
+      imgEl.src =
+        'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800"><rect width="100%" height="100%" fill="%230b0f19"/></svg>';
+    } else if (!isBrowserScreencastActive || state.hasScreenshot) {
+      imgEl.src = `/api/browser/preview?t=${Date.now()}`;
+    }
   }
 
   // Update elements list in drawer & interactive overlay
@@ -1162,4 +1587,3 @@ async function toggleNativeEdgeWindow() {
     console.error('Failed to toggle native Edge window:', err);
   }
 }
-

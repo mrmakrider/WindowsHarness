@@ -94,7 +94,10 @@ function setMarkdownView(showPreview) {
   } else {
     editor.hidden = false;
     previewPane.hidden = true;
-    if (cmWrap) { cmWrap.style.display = ''; cmEditor.refresh(); }
+    if (cmWrap) {
+      cmWrap.style.display = '';
+      cmEditor.refresh();
+    }
     previewBtn.textContent = 'Preview MD';
     mdPreviewActive = false;
   }
@@ -147,7 +150,7 @@ function createFileRow(item) {
   let childrenBox = null;
 
   // Handle rename/delete actions without triggering open/navigate (same element).
-  el.addEventListener('click', (e) => {
+  el.addEventListener('click', e => {
     const actBtn = e.target.closest('[data-act]');
     if (!actBtn) return;
     e.stopImmediatePropagation();
@@ -201,8 +204,11 @@ let cmEditor = null;
 let _cmReady = null;
 function ensureCodeMirrorLoaded() {
   if (!_cmReady) {
-    _cmReady = new Promise((resolve) => {
-      if (window.CodeMirror) { resolve(true); return; }
+    _cmReady = new Promise(resolve => {
+      if (window.CodeMirror) {
+        resolve(true);
+        return;
+      }
       const link = document.createElement('link');
       link.rel = 'stylesheet';
       link.href = 'https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.css';
@@ -221,8 +227,14 @@ function ensureCodeMirrorLoaded() {
           return s;
         });
         let remaining = modes.length;
-        const done = () => { if (--remaining <= 0) resolve(true); };
-        modes.forEach(s => { s.onload = done; s.onerror = done; document.body.appendChild(s); });
+        const done = () => {
+          if (--remaining <= 0) resolve(true);
+        };
+        modes.forEach(s => {
+          s.onload = done;
+          s.onerror = done;
+          document.body.appendChild(s);
+        });
       };
       core.onerror = () => resolve(false);
       document.body.appendChild(core);
@@ -252,7 +264,11 @@ function getEditorContent() {
 async function applyCodeMirrorToEditor(relPath, content, isMd) {
   const editor = document.getElementById('fileEditorContent');
   let ready = false;
-  try { ready = await ensureCodeMirrorLoaded(); } catch (e) { ready = false; }
+  try {
+    ready = await ensureCodeMirrorLoaded();
+  } catch (e) {
+    ready = false;
+  }
   if (ready && window.CodeMirror) {
     const previewPane = document.getElementById('markdownPreviewPane');
     if (previewPane) previewPane.hidden = true;
@@ -318,4 +334,3 @@ async function saveActiveFile() {
     showToast(`Save error: ${err.message}`, 'error');
   }
 }
-

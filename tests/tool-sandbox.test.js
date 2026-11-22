@@ -48,4 +48,13 @@ test('getToolSchemas returns the expected tools', () => {
   for (const required of ['read_file', 'write_file', 'shell', 'git_status', 'browser_navigate', 'run_tests']) {
     assert.ok(names.includes(required), `expected tool '${required}' to be registered`);
   }
+  for (const b of [
+    'browser_readability',
+    'browser_set_proxy',
+    'browser_rotate_proxy',
+    'browser_detect_captcha',
+    'browser_solve_captcha',
+  ]) {
+    assert.ok(names.includes(b), `expected browser tool '${b}' to be registered`);
+  }
 });

@@ -140,10 +140,11 @@ async function syncUpstreamNow() {
 
     if (pv.workingTreeDirty || pv.diverged) {
       const reason = pv.workingTreeDirty ? 'uncommitted changes' : 'divergent history';
-      const ok = await showConfirm(
-        `Sync is blocked by ${reason}. Force it anyway? (Not recommended.)`,
-        { title: 'Sync Blocked', danger: true, okText: 'Force Sync' },
-      );
+      const ok = await showConfirm(`Sync is blocked by ${reason}. Force it anyway? (Not recommended.)`, {
+        title: 'Sync Blocked',
+        danger: true,
+        okText: 'Force Sync',
+      });
       if (!ok) return;
       await doSync(true);
     } else {
@@ -193,6 +194,8 @@ function setupDoctor() {
   document.getElementById('runDoctorBtn').onclick = runDoctorDiagnostics;
   const overviewBtn = document.getElementById('overviewBtn');
   if (overviewBtn) overviewBtn.onclick = loadCapabilityOverview;
+  const scanStorageBtn = document.getElementById('scanStorageBtn');
+  if (scanStorageBtn) scanStorageBtn.onclick = () => runStorageInventory(true);
   const addBtn = document.getElementById('autoAddBtn');
   if (addBtn) addBtn.onclick = addAutomation;
   renderAutomations();
@@ -365,6 +368,265 @@ async function runDoctorDiagnostics() {
     out.innerHTML = html;
   } catch (err) {
     out.innerHTML = `<div style="color:var(--danger)">Doctor execution failed: ${err.message}</div>`;
+  }
+}
+
+function formatStorageBytes(bytes) {
+  if (bytes == null || isNaN(bytes) || bytes < 0) return '0 B';
+  if (bytes === 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  const val = bytes / Math.pow(1024, i);
+  return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+async function runStorageInventory(forceRefresh = false) {
+  const out = document.getElementById('storageResults');
+  const btn = document.getElementById('scanStorageBtn');
+  if (!out) return;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Scanning Disk…';
+  }
+  out.innerHTML = '<div class="loading-spinner">Scanning storage categories and computing file deduplication...</div>';
+
+  try {
+    const res = await fetch(`/api/storage/inventory${forceRefresh ? '?refresh=true' : ''}`);
+    const data = await res.json();
+
+    if (data.error) {
+      out.innerHTML = `<div style="color:var(--danger)">Storage scan failed: ${escapeHtml(data.error)}</div>`;
+      return;
+    }
+
+    const cats = data.categories || {};
+    const totalBytes = data.totalBytes || 0;
+    const totalFiles = data.totalFiles || 0;
+
+    // Build category bar segments
+    const catKeys = [
+      { key: 'APP_DATA', cls: 'app_data', label: 'App Data', color: '#3b82f6' },
+      { key: 'WORKSPACES', cls: 'workspaces', label: 'Workspaces', color: '#8b5cf6' },
+      { key: 'PLUGINS', cls: 'plugins', label: 'Plugins', color: '#10b981' },
+      { key: 'SKILLS', cls: 'skills', label: 'Skills', color: '#f59e0b' },
+      { key: 'LOCAL_MODELS', cls: 'local_models', label: 'Models', color: '#ec4899' },
+      { key: 'CACHES', cls: 'caches', label: 'Caches', color: '#06b6d4' },
+    ];
+
+    let barHtml = '';
+    for (const c of catKeys) {
+      const b = cats[c.key]?.bytes || 0;
+      if (b > 0 && totalBytes > 0) {
+        const pct = Math.max(1, (b / totalBytes) * 100);
+        barHtml += `<div class="storage-bar-seg ${c.cls}" style="width:${pct.toFixed(1)}%;" title="${c.label}: ${formatStorageBytes(b)}"></div>`;
+      }
+    }
+
+    let cardsHtml = '';
+    for (const c of catKeys) {
+      const catData = cats[c.key] || { bytes: 0, files: 0 };
+      cardsHtml += `
+        <div class="storage-cat-card">
+          <div class="storage-cat-header">
+            <span class="storage-cat-dot" style="background:${c.color};"></span>
+            <span>${c.label}</span>
+          </div>
+          <div class="storage-cat-bytes">${formatStorageBytes(catData.bytes)}</div>
+          <div class="storage-cat-files">${(catData.files || 0).toLocaleString()} files</div>
+        </div>
+      `;
+    }
+
+    // Largest Consumers
+    const largest = data.largest || [];
+    let largestHtml = '';
+    if (largest.length > 0) {
+      largestHtml = `
+        <div class="storage-section-title">
+          <span>📦 Top Storage Consumers</span>
+          <span style="font-size:12px; font-weight:normal; color:var(--text-3);">${largest.length} items</span>
+        </div>
+        <table class="storage-table">
+          <thead>
+            <tr>
+              <th>Item / Path</th>
+              <th>Category</th>
+              <th>Files</th>
+              <th style="text-align:right;">Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${largest
+              .slice(0, 15)
+              .map(
+                it => `
+              <tr>
+                <td>
+                  <div style="font-weight:600; color:var(--text-1);">${escapeHtml(it.title || it.name)}</div>
+                  <div style="font-size:11px; color:var(--text-3); font-family:var(--font-mono);">${escapeHtml(it.path || it.key)}</div>
+                </td>
+                <td><span class="chip-btn" style="font-size:11px;">${escapeHtml(it.category)}</span></td>
+                <td>${(it.files || 0).toLocaleString()}</td>
+                <td style="text-align:right; font-weight:600; font-family:var(--font-mono); color:var(--text-1);">${formatStorageBytes(it.bytes)}</td>
+              </tr>`,
+              )
+              .join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    // Cleanup Candidates
+    const candidates = data.candidates || [];
+    let cleanupHtml = '';
+    if (candidates.length > 0) {
+      cleanupHtml = `
+        <div class="storage-section-title">
+          <span>🧹 Safe Cleanup Candidates</span>
+          <span style="font-size:12px; font-weight:normal; color:var(--warning);">${candidates.length} candidate(s) ready</span>
+        </div>
+        <div class="storage-cleanup-list">
+          ${candidates
+            .map(
+              cand => `
+            <div class="storage-candidate-item">
+              <div class="storage-candidate-left">
+                <input type="checkbox" class="storage-candidate-check" value="${escapeHtml(cand.id)}" checked />
+                <div>
+                  <div class="storage-candidate-title">${escapeHtml(cand.title)}</div>
+                  <div class="storage-candidate-detail">${escapeHtml(cand.detail)}</div>
+                  <div style="font-size:11px; font-family:var(--font-mono); color:var(--text-3); margin-top:2px;">Target: ${escapeHtml(cand.target)}</div>
+                </div>
+              </div>
+              <div class="storage-candidate-right">
+                <span class="storage-candidate-size">${formatStorageBytes(cand.bytes)}</span>
+                <span style="font-size:11px; color:var(--text-3);">${(cand.files || 0).toLocaleString()} files</span>
+              </div>
+            </div>`,
+            )
+            .join('')}
+        </div>
+        <div class="storage-cleanup-actions">
+          <button class="btn-text-action" id="btnSelectAllCandidates">Toggle All</button>
+          <button class="btn-primary danger" id="btnRunStorageCleanup">Clean Selected Storage</button>
+        </div>
+      `;
+    } else {
+      cleanupHtml = `
+        <div class="storage-section-title">
+          <span>🧹 Storage Cleanup</span>
+        </div>
+        <div style="padding:14px; background:var(--bg-panel); border:1px solid var(--border-color); border-radius:10px; color:var(--success); font-size:13px;">
+          ✓ No reclaimable scratch, test repos, or stale caches found.
+        </div>
+      `;
+    }
+
+    out.innerHTML = `
+      <div class="storage-summary-banner">
+        <div>
+          <div class="storage-stat-title">Total Storage Tracked</div>
+          <div class="storage-stat-value">${formatStorageBytes(totalBytes)}</div>
+        </div>
+        <div>
+          <div class="storage-stat-title">Total Files</div>
+          <div class="storage-stat-value">${totalFiles.toLocaleString()}</div>
+        </div>
+        <div>
+          <div class="storage-stat-title">Status</div>
+          <div class="storage-stat-value" style="font-size:14px; color:${data.timedOut ? 'var(--warning)' : 'var(--success)'};">
+            ${data.timedOut ? '⚠️ Scan Timed Out (Partial)' : '✓ Verified Complete'}
+          </div>
+        </div>
+      </div>
+
+      <div class="storage-bar-container">
+        <div class="storage-bar">${barHtml || '<div class="storage-bar-seg" style="width:100%; background:var(--border-color)"></div>'}</div>
+      </div>
+
+      <div class="storage-categories-grid">
+        ${cardsHtml}
+      </div>
+
+      ${cleanupHtml}
+      ${largestHtml}
+    `;
+
+    // Wire candidate cleanup action
+    const runCleanBtn = document.getElementById('btnRunStorageCleanup');
+    if (runCleanBtn) {
+      runCleanBtn.onclick = executeStorageCleanup;
+    }
+    const toggleAllBtn = document.getElementById('btnSelectAllCandidates');
+    if (toggleAllBtn) {
+      toggleAllBtn.onclick = () => {
+        const checks = document.querySelectorAll('.storage-candidate-check');
+        const anyUnchecked = Array.from(checks).some(c => !c.checked);
+        checks.forEach(c => {
+          c.checked = anyUnchecked;
+        });
+      };
+    }
+  } catch (err) {
+    out.innerHTML = `<div style="color:var(--danger)">Storage scan failed: ${escapeHtml(err.message)}</div>`;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Re-scan Storage';
+    }
+  }
+}
+
+async function executeStorageCleanup() {
+  const checks = document.querySelectorAll('.storage-candidate-check:checked');
+  const ids = Array.from(checks).map(c => c.value);
+
+  if (ids.length === 0) {
+    if (typeof showToast === 'function') showToast('Please select at least one cleanup candidate', 'warning');
+    return;
+  }
+
+  if (
+    !confirm(
+      `Are you sure you want to clean ${ids.length} selected storage candidate(s)? This will permanently delete the specified cache or scratch files.`,
+    )
+  ) {
+    return;
+  }
+
+  const btn = document.getElementById('btnRunStorageCleanup');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Cleaning…';
+  }
+
+  try {
+    const res = await fetch('/api/storage/clean', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candidateIds: ids }),
+    });
+    const data = await res.json();
+
+    if (data.error) {
+      if (typeof showToast === 'function') showToast(`Cleanup failed: ${data.error}`, 'error');
+    } else {
+      if (typeof showToast === 'function') {
+        showToast(
+          `Reclaimed ${formatStorageBytes(data.reclaimedBytes)} (${data.deletedFiles} files removed)`,
+          'success',
+        );
+      }
+      // Re-scan with force refresh
+      runStorageInventory(true);
+    }
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`Cleanup failed: ${err.message}`, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Clean Selected Storage';
+    }
   }
 }
 

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Cairo WOFF2 Tester — Bukra-style Preview</title>
+<style>
+/* Loads the free Cairo WOFF2 files from ./fonts/ into browser memory,
+   exactly like 29LT loads its preview webfonts */
+@font-face {
+  font-family: 'Cairo';
+  font-weight: 400;
+  font-display: swap;
+  src: url('fonts/Cairo-Regular-latin.woff2') format('woff2'),
+       url('fonts/Cairo-Regular-arabic.woff2') format('woff2'),
+       url('fonts/Cairo-Regular-latin-ext.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Cairo';
+  font-weight: 700;
+  font-display: swap;
+  src: url('fonts/Cairo-700-SLXVc1nY6HkvangtZmpQdkhzfH5lkSscRiyS.woff2') format('woff2'),
+       url('fonts/Cairo-700-SLXVc1nY6HkvangtZmpQdkhzfH5lkSscQyyS4J0.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Cairo';
+  font-weight: 900;
+  font-display: swap;
+  src: url('fonts/Cairo-900-SLXVc1nY6HkvangtZmpQdkhzfH5lkSscRiyS.woff2') format('woff2'),
+       url('fonts/Cairo-900-SLXVc1nY6HkvangtZmpQdkhzfH5lkSscQyyS4J0.woff2') format('woff2');
+}
+body { font-family: 'Cairo', Arial, sans-serif; margin: 2rem; background:#f7f7f8; color:#111; }
+h1 { font-size: 1.6rem; }
+.note { background:#fff; border:1px solid #ddd; padding:1rem; border-radius:8px; }
+.tester { width:100%; font-family:'Cairo'; font-size:64px; line-height:1.2; padding:1rem; margin:1rem 0; border:2px solid #111; border-radius:6px; background:#fff; }
+.ar { direction: rtl; text-align: right; }
+.meta { font-size: 14px; color:#444; }
+</style>
+</head>
+<body>
+<h1>Cairo (free OFL) — WOFF2 Tester</h1>
+<p class="note">This page is <b>not</b> 29LT Bukra. It's the free, geo­metric Arabic + Latin font <b>Cairo</b> loaded as WOFF2 from <code>./fonts/</code> — same <code>@font-face</code> technique 29LT uses for its preview, so you can type and see it instantly in the browser. Cairo is SIL Open Font License: you can install, embed, and use it freely. (Bukra itself is commercial — see Fontstand / 29LT for a licence.)</p>
+
+<label>Cairo Regular — Arabic + Latin</label>
+<input class="tester ar" value="أبجد هوز حطي كلمن AaBbCcDdEeFfGgHhIiJjKkLlMm 1234567890">
+
+<label>Cairo Bold (700)</label>
+<input class="tester ar" style="font-weight:700" value="الخط من الصنائع الحضرية — The pen is the greatest enigma">
+
+<label>Cairo Black (900)</label>
+<input class="tester" style="font-weight:900" value="Headlines & corporate type — Bukra style test">
+
+<p class="meta">Tip: Click a box, delete the text, and type your own Arabic or English. Check browser DevTools → Network → filter <code>woff2</code> to see the files load into memory. Files live in <code>fonts/</code> (<span id="count"></span> files).</p>
+
+<script>
+document.getElementById('count').textContent = document.fonts.size + ' FontFaces loaded';
+document.fonts.ready.then(() => {
+  console.log('Cairo loaded in memory:', [...document.fonts].map(f => f.family + ' ' + f.weight + ' ' + f.status));
+});
+</script>
+</body>
+</html>

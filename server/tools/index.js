@@ -10,14 +10,75 @@ import { skillsManager } from '../skills/index.js';
 import { assessCommandSafety } from '../lib/security.js';
 import { mcpManager } from '../mcpManager.js';
 import { agentMemory } from '../memory.js';
-import { summarizeContext } from '../lib/contextBudget.js';
 import * as githubLib from '../lib/github.js';
 import { bookmarkStore } from '../lib/bookmarks.js';
 import { autoVerify as verifyWorkspaceChecks } from '../lib/verify.js';
 import { codeGraphQuery } from '../lib/codegraph.js';
 import { loadHarnessConfig } from '../lib/harnessConfig.js';
+import { readVisualGuide } from '../lib/visualGuide.js';
+import { toolOutputStore } from '../lib/toolOutputStore.js';
+import { executeWebSearch } from '../lib/searchPool.js';
+import { configManager } from '../config.js';
 
 const execPromise = util.promisify(exec);
+
+/**
+ * Run a command with an argument array (never shell string interpolation), so
+ * user-controlled values cannot break out into the shell. Returns
+ * { code, stdout, stderr } or { error } on spawn failure.
+ */
+function runCommand(cmd, args, { cwd, timeout, signal } = {}) {
+  return new Promise(resolve => {
+    let child;
+    try {
+      child = spawn(cmd, args, { cwd, windowsHide: true, shell: false, signal });
+    } catch (e) {
+      return resolve({ error: e.message });
+    }
+    let stdout = '';
+    let stderr = '';
+    let killer = null;
+    if (timeout) {
+      killer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+      }, timeout);
+    }
+    child.stdout?.on('data', d => {
+      stdout += d.toString();
+      if (stdout.length > 200000) stdout = stdout.slice(-200000);
+    });
+    child.stderr?.on('data', d => {
+      stderr += d.toString();
+      if (stderr.length > 200000) stderr = stderr.slice(-200000);
+    });
+    child.on('error', err => {
+      if (killer) clearTimeout(killer);
+      resolve({ error: err.message, cancelled: signal?.aborted });
+    });
+    child.on('close', code => {
+      if (killer) clearTimeout(killer);
+      resolve({ code: code ?? 0, stdout, stderr, cancelled: signal?.aborted });
+    });
+  });
+}
+
+/**
+ * Run `git` with an argument array. Resolves to { success, output } on exit
+ * code 0, otherwise { error }. Never interpolates arguments into a shell.
+ */
+async function runGit(args, opts = {}) {
+  const r = await runCommand('git', args, {
+    cwd: opts.cwd || process.cwd(),
+    timeout: opts.timeout,
+    signal: opts.signal,
+  });
+  if (r.error) return { error: r.error, cancelled: r.cancelled };
+  const output = (r.stdout + '\n' + r.stderr).trim();
+  if (r.code !== 0) return { error: output || `git exited with code ${r.code}`, cancelled: r.cancelled };
+  return { success: true, output };
+}
 
 /**
  * Resolve the underlying opencode.exe binary. opencode is installed via npm but
@@ -37,7 +98,10 @@ async function resolveOpencodeExe() {
   }
   try {
     const { stdout } = await execPromise('where.exe opencode', { timeout: 8000 });
-    const shim = stdout.split(/\r?\n/).map(s => s.trim()).find(Boolean);
+    const shim = stdout
+      .split(/\r?\n/)
+      .map(s => s.trim())
+      .find(Boolean);
     if (shim && shim.toLowerCase().endsWith('.ps1')) {
       const maybe = path.join(path.dirname(path.dirname(shim)), 'node_modules', 'opencode-ai', 'bin', 'opencode.exe');
       if (fs.existsSync(maybe)) return maybe;
@@ -53,11 +117,11 @@ async function resolveOpencodeExe() {
  * process tree is force-killed (taskkill /T /F) so runaway agent loops or escaped
  * child processes cannot linger after the tool returns.
  */
-function runOpencodeBounded(exe, args, { cwd, timeoutMs }) {
+function runOpencodeBounded(exe, args, { cwd, timeoutMs, signal }) {
   return new Promise(resolve => {
     let child;
     try {
-      child = spawn(exe, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(exe, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal });
     } catch (e) {
       return resolve({ success: false, error: e.message });
     }
@@ -73,42 +137,145 @@ function runOpencodeBounded(exe, args, { cwd, timeoutMs }) {
     });
     let timedOut = false;
     let killedPid = null;
-    const killer = setTimeout(() => {
-      timedOut = true;
+    let abortListener = null;
+
+    const forceKill = () => {
       killedPid = child.pid;
       try {
         exec(`taskkill /PID ${child.pid} /T /F`, () => {});
-      } catch {
-        /* ignore */
-      }
+      } catch {}
       try {
         child.kill('SIGKILL');
-      } catch {
-        /* ignore */
+      } catch {}
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        forceKill();
+        return resolve({ success: false, error: 'Subagent cancelled by user (stop requested)', cancelled: true });
       }
+      abortListener = () => {
+        forceKill();
+      };
+      signal.addEventListener('abort', abortListener, { once: true });
+    }
+
+    const killer = setTimeout(() => {
+      timedOut = true;
+      forceKill();
     }, timeoutMs);
     child.on('close', code => {
       clearTimeout(killer);
+      if (abortListener && signal) signal.removeEventListener('abort', abortListener);
       const output = (stdout + '\n' + stderr).trim();
       resolve({
-        success: !timedOut && code === 0,
+        success: !timedOut && !signal?.aborted && code === 0,
         exitCode: code,
         timedOut,
+        cancelled: Boolean(signal?.aborted),
         output: output.slice(-30000),
-        note: timedOut
+        note: signal?.aborted
+          ? 'Subagent process terminated by user (stop requested)'
+          : timedOut
           ? `Terminated after ${Math.round(timeoutMs / 1000)}s (process tree killed, pid ${killedPid})`
           : undefined,
       });
     });
     child.on('error', err => {
       clearTimeout(killer);
-      resolve({ success: false, error: err.message });
+      if (abortListener && signal) signal.removeEventListener('abort', abortListener);
+      resolve({ success: false, error: err.message, cancelled: Boolean(signal?.aborted) });
     });
   });
 }
 
 // In-memory background processes registry
 const backgroundProcesses = new Map();
+const BACKGROUND_TTL_MS = 60 * 60 * 1000; // hard cap: 60 min, prevents runaway jobs
+
+function killBgProcess(pid, cb = () => {}) {
+  if (!pid || pid <= 4) return cb();
+  try {
+    if (process.platform === 'win32') {
+      exec(`taskkill /pid ${pid} /T /F`, cb);
+    } else {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        /* already gone */
+      }
+      cb();
+    }
+  } catch {
+    cb();
+  }
+}
+
+function reapBgProcess(id, { silent = false } = {}) {
+  const item = backgroundProcesses.get(id);
+  if (!item) return;
+  if (item.ttlTimer) clearTimeout(item.ttlTimer);
+  if (item.process && !item.reaped) {
+    item.reaped = true;
+    try {
+      item.process.removeAllListeners('close');
+    } catch {
+      /* ignore */
+    }
+  }
+  backgroundProcesses.delete(id);
+  if (!silent && item.cleanup) item.cleanup();
+}
+
+/**
+ * Return true when `hostname` is in a private/reserved range (including
+ * loopback and link-local). Used to block SSRF-style access to internal
+ * services from agent tools that fetch remote URLs.
+ */
+export function isPrivateHost(hostname) {
+  if (!hostname) return true;
+  const h = hostname.toLowerCase().replace(/\[|\]/g, '');
+  if (h === 'localhost' || h === '::1' || h === '0.0.0.0') return true;
+  if (h.startsWith('fe80:')) return true; // link-local
+  if (/^f[cd][0-9a-f]{2}:/i.test(h)) return true; // IPv6 ULA
+  const v4 = h.split('.');
+  if (v4.length === 4 && v4.every(p => /^\d{1,3}$/.test(p))) {
+    const n = v4.map(Number);
+    if (n.some(x => x > 255)) return false;
+    const [a, b] = n;
+    if (a === 10) return true; // 10/8
+    if (a === 127) return true; // 127/8 (loopback)
+    if (a === 169 && b === 254) return true; // 169.254/16 (incl. cloud metadata)
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16/12
+    if (a === 192 && b === 168) return true; // 192.168/16
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Validate a candidate clone URL for the sandboxed git_clone tool.
+ * Returns true when the URL is safe to clone in sandbox mode: it must not be a
+ * file:// URL, and if it carries a scheme it must be http/https pointing at a
+ * non-private, non-loopback host. scp-style (git@host:org/repo.git) URLs have
+ * no scheme and are allowed.
+ */
+export function isAllowedCloneUrl(url) {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return false;
+  if (/^file:/i.test(trimmed)) return false;
+  if (/^[a-z0-9+.]+:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      return !isPrivateHost(u.hostname);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
 
 export class ToolRegistry {
   constructor(workspaceRoot) {
@@ -130,17 +297,30 @@ export class ToolRegistry {
 
   assertInsideWorkspace(targetPath, fullAccess = false) {
     if (fullAccess) return;
-    const resolved = path.resolve(targetPath);
     const root = path.resolve(this.workspaceRoot);
-    if (!resolved.startsWith(root)) {
+    const resolved = this.resolvePath(targetPath);
+    // Resolve symlinks/junctions when the target exists so an in-workspace
+    // link pointing outside cannot escape the sandbox. New files (not yet
+    // present) keep their lexical path.
+    let effective = resolved;
+    try {
+      if (fs.existsSync(resolved)) effective = fs.realpathSync(resolved);
+    } catch {
+      /* keep lexical path */
+    }
+    // Boundary-safe containment: compare canonical relative paths so a sibling
+    // like `C:\proj-other` can never pass for `C:\proj`.
+    const rel = path.relative(root, effective);
+    const outside = rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel);
+    if (outside) {
       throw new Error(
         `Access denied: path '${targetPath}' is outside workspace '${this.workspaceRoot}' (enable Full Access in settings if desired).`,
       );
     }
   }
 
-  getToolSchemas(mode = 'ACT') {
-    const isPlan = mode === 'PLAN';
+  getToolSchemas(mode = 'ACT', options = {}) {
+    const allowSubagents = options.allowSubagents !== false;
     const allTools = [
       {
         name: 'read_file',
@@ -292,6 +472,11 @@ export class ToolRegistry {
               description: 'Working directory relative to workspace root (defaults to workspace)',
             },
             timeoutMs: { type: 'integer', description: 'Timeout in milliseconds (defaults to 30000)' },
+            confirmRisky: {
+              type: 'boolean',
+              description:
+                'Set to true to run a command flagged operationally risky (e.g. git push) without Full Access.',
+            },
           },
           required: ['command'],
         },
@@ -299,7 +484,7 @@ export class ToolRegistry {
       {
         name: 'shell_background',
         description:
-          'Start, list, or stop long-running background processes (e.g. dev servers, watcher scripts) on Windows.',
+          'Start, list, or stop long-running background processes (e.g. dev servers, watcher scripts) on Windows. Background jobs are hard-terminated automatically after a 60-minute TTL.',
         readOnly: false,
         isRisky: true,
         parameters: {
@@ -308,6 +493,11 @@ export class ToolRegistry {
             action: { type: 'string', enum: ['start', 'list', 'stop', 'logs'], description: 'Action to perform' },
             command: { type: 'string', description: 'Command to run (for start)' },
             id: { type: 'string', description: 'Background job ID (for stop or logs)' },
+            confirmRisky: {
+              type: 'boolean',
+              description:
+                'Set to true to start a command flagged operationally risky (e.g. git push) without Full Access.',
+            },
           },
           required: ['action'],
         },
@@ -336,7 +526,8 @@ export class ToolRegistry {
       },
       {
         name: 'llm_ask',
-        description: 'Ask a free LLM a question through a resilient fallback chain (OpenRouter Nemotron -> Gemini Flash -> Cloudflare) with retry/backoff, so rate limits degrade gracefully.',
+        description:
+          'Ask a free LLM a question through a resilient fallback chain (OpenRouter Nemotron -> Gemini Flash -> Cloudflare) with retry/backoff, so rate limits degrade gracefully.',
         readOnly: true,
         parameters: {
           type: 'object',
@@ -488,12 +679,18 @@ export class ToolRegistry {
       },
       {
         name: 'web_search',
-        description: 'Search the web using DuckDuckGo to find documentation, libraries, or solutions.',
+        description:
+          'Search the web using configured search API (Brave, Tavily) or concurrent keyless engines (DuckDuckGo, Bing, Brave, Google). Supports recency filters, languages, and automatic key pool failover.',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
             query: { type: 'string', description: 'Search keywords or query' },
+            count: { type: 'integer', description: 'Maximum number of results to return (default 8, max 25)' },
+            engine: { type: 'string', description: 'duckduckgo | bing | brave | google | auto (keyless mode only)' },
+            freshness: { type: 'string', description: 'Optional recency filter: day, week, month, year' },
+            language: { type: 'string', description: 'Optional result language code, e.g. en or de' },
+            country: { type: 'string', description: 'Optional country code, e.g. US or DE' },
           },
           required: ['query'],
         },
@@ -600,6 +797,74 @@ export class ToolRegistry {
             },
           },
           required: ['skillId'],
+        },
+      },
+      {
+        name: 'skill_view',
+        description:
+          "Load a skill's full instructions, or one of its supporting files. Call this BEFORE acting whenever a catalog skill matches the task. name is the skill name from the catalog. file_path is optional (e.g. references/catalog.md).",
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              description: 'Skill name from the catalog, e.g. tdd-workflow or systematic-debugging.',
+            },
+            file_path: {
+              type: 'string',
+              description: 'Optional supporting file inside the skill, as listed under its supporting files.',
+            },
+          },
+          required: ['name'],
+        },
+      },
+      {
+        name: 'skills_list',
+        description:
+          'List installed skills (name, description, category, source, enabled). Use when the catalog is not enough or you need to find a skill by theme.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            category: {
+              type: 'string',
+              description: 'Optional category filter, e.g. testing, security, windows, or general.',
+            },
+          },
+        },
+      },
+      {
+        name: 'skill_manage',
+        description:
+          'Create, patch, or delete a user skill so a proven workflow can be reused. create needs content (full SKILL.md with frontmatter). patch needs name + old_string + new_string (unique match). delete needs name. Bundled skills are copied into your skills on patch/edit.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['create', 'patch', 'delete'],
+              description: 'create | patch | delete',
+            },
+            name: {
+              type: 'string',
+              description: 'Skill name (required for patch and delete; optional for create if frontmatter has it).',
+            },
+            content: {
+              type: 'string',
+              description: 'Full SKILL.md for create, including --- frontmatter ---.',
+            },
+            old_string: {
+              type: 'string',
+              description: 'Exact text to replace when action is patch.',
+            },
+            new_string: {
+              type: 'string',
+              description: 'Replacement text when action is patch.',
+            },
+          },
+          required: ['action'],
         },
       },
       {
@@ -714,7 +979,11 @@ export class ToolRegistry {
               description: 'Optional search tags (e.g. ["convention", "windows"])',
             },
             importance: { type: 'integer', description: 'Importance 1 (low) to 5 (critical). Default 3.' },
-            section: { type: 'string', enum: ['chat', 'code', 'shared'], description: 'Memory section (default shared)' },
+            section: {
+              type: 'string',
+              enum: ['chat', 'code', 'shared'],
+              description: 'Memory section (default shared)',
+            },
           },
           required: ['content'],
         },
@@ -730,7 +999,11 @@ export class ToolRegistry {
             query: { type: 'string', description: 'Keyword / topic to search for' },
             limit: { type: 'integer', description: 'Maximum results to return (default 5)' },
             minImportance: { type: 'integer', description: 'Only return memories at or above this importance (1-5)' },
-            section: { type: 'string', enum: ['chat', 'code', 'shared'], description: 'Restrict recall to one section' },
+            section: {
+              type: 'string',
+              enum: ['chat', 'code', 'shared'],
+              description: 'Restrict recall to one section',
+            },
           },
           required: ['query'],
         },
@@ -774,7 +1047,11 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            section: { type: 'string', enum: ['chat', 'code', 'shared'], description: 'Consolidate only this section (default all)' },
+            section: {
+              type: 'string',
+              enum: ['chat', 'code', 'shared'],
+              description: 'Consolidate only this section (default all)',
+            },
             minSimilarity: { type: 'number', description: 'Similarity threshold 0..1 (default 0.3)' },
           },
         },
@@ -825,7 +1102,11 @@ export class ToolRegistry {
         parameters: {
           type: 'object',
           properties: {
-            kind: { type: 'string', enum: ['all', 'test', 'lint', 'build'], description: 'Which checks to run (default: all)' },
+            kind: {
+              type: 'string',
+              enum: ['all', 'test', 'lint', 'build'],
+              description: 'Which checks to run (default: all)',
+            },
           },
         },
       },
@@ -920,7 +1201,8 @@ export class ToolRegistry {
       },
       {
         name: 'browser_list_tabs',
-        description: 'List all open tabs in the dedicated browser with their index, URL, title, and which one is active.',
+        description:
+          'List all open tabs in the dedicated browser with their index, URL, title, and which one is active.',
         readOnly: true,
         parameters: { type: 'object', properties: {} },
       },
@@ -1034,6 +1316,75 @@ export class ToolRegistry {
             max_length: {
               type: 'number',
               description: 'Maximum characters of text to return (default 8000).',
+            },
+          },
+        },
+      },
+      {
+        name: 'browser_readability',
+        description:
+          'Extract a clean "reader mode" view of the current page: the page title plus the most substantial text content, with boilerplate/navigation stripped. Ideal for summarizing articles or long pages.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            max_length: {
+              type: 'number',
+              description: 'Maximum characters of content to return (default 12000).',
+            },
+          },
+        },
+      },
+      {
+        name: 'browser_set_proxy',
+        description:
+          'Configure an HTTP(S) proxy for all browser traffic (applied on the next launch). Useful to reach region-locked sites or to mask the egress IP. Pass an empty object to clear the proxy.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            server: {
+              type: 'string',
+              description: 'Proxy server, e.g. "gateway.example.com:3128" or "http://host:port".',
+            },
+            username: { type: 'string', description: 'Optional proxy username.' },
+            password: { type: 'string', description: 'Optional proxy password.' },
+          },
+        },
+      },
+      {
+        name: 'browser_rotate_proxy',
+        description:
+          'Rotate the browser egress IP by relaunching with a new proxy (or clearing it). Useful when a site blocks repeated automated access (e.g. Cloudflare challenges). Pass server/username/password to set a new proxy, or leave empty to clear.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            server: { type: 'string', description: 'Proxy server to rotate to (optional; empty clears).' },
+            username: { type: 'string', description: 'Optional proxy username.' },
+            password: { type: 'string', description: 'Optional proxy password.' },
+          },
+        },
+      },
+      {
+        name: 'browser_detect_captcha',
+        description:
+          'Detect whether a captcha (hCaptcha / reCAPTCHA / Cloudflare challenge) is currently present on the page and describe it.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'browser_solve_captcha',
+        description:
+          'Attempt to solve a visible captcha by clicking its "I am not a robot" checkbox. Does not solve audio/image challenges (those need interactive solving or a proxy rotation).',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            kind: {
+              type: 'string',
+              enum: ['hcaptcha', 'recaptcha'],
+              description: 'Optional captcha kind to target; auto-detected when omitted.',
             },
           },
         },
@@ -1231,6 +1582,150 @@ export class ToolRegistry {
           },
         },
       },
+      {
+        name: 'visual_guide',
+        description:
+          'Load detailed design rules before drawing a custom visual in a reply (harness-html or harness-svg fence). ' +
+          'Call it once per conversation before your first custom visual of a kind; it is not needed for native UI components ' +
+          'or plain Markdown. Modules: diagram (flows, architecture, timelines), chart (custom data visualisation), ' +
+          'interactive (explorable widgets, calculators, simulations, quizzes), mockup (UI screens), art (illustration, generative). ' +
+          'The basics (fences, theme tokens, hx-* design kit, harness JS helper) are always included.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            modules: {
+              type: 'array',
+              items: { type: 'string' },
+              description:
+                'The modules that fit the visual you are about to make (diagram, chart, interactive, mockup, art). Pick all that apply.',
+            },
+          },
+          required: ['modules'],
+        },
+      },
+      {
+        name: 'read_tool_output',
+        description:
+          'Read an earlier tool result from this chat, including text omitted from model context due to truncation. Page by character offset/limit.',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            tool_call_id: {
+              type: 'string',
+              description: 'Tool call ID shown in the truncated-output notice.',
+            },
+            offset: {
+              type: 'integer',
+              description: '1-based character offset. Default 1.',
+            },
+            limit: {
+              type: 'integer',
+              description: 'Characters per page (1..12000). Default 4000.',
+            },
+          },
+          required: ['tool_call_id'],
+        },
+      },
+      {
+        name: 'reference_read',
+        description:
+          "Read a background document listed in this project's reference catalog (harness.json references). name is its 1-based catalog number or reference path.",
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            name: {
+              type: 'string',
+              description: 'Reference number from the project catalog (1 to N) or file path.',
+            },
+          },
+          required: ['name'],
+        },
+      },
+      {
+        name: 'generate_image',
+        description:
+          'Generate high-quality photos, illustrations, concept art, logos, or UI mockups from a text prompt. Automatically routes to the optimal image generator (OpenAI-compatible / Agnes / Cloudflare FLUX / Gemini / Pollinations).',
+        parameters: {
+          type: 'object',
+          properties: {
+            prompt: {
+              type: 'string',
+              description: 'Detailed visual description of the image to generate.',
+            },
+            model: {
+              type: 'string',
+              description: 'Optional image model ID (e.g. agnes-image-2.5-flash, flux-2-dev, dall-e-3).',
+            },
+            provider: {
+              type: 'string',
+              description: 'Optional provider: auto, cloudflare, pollinations, gemini, openai-compat, huggingface.',
+            },
+            width: {
+              type: 'number',
+              description: 'Image width in pixels (e.g. 1024).',
+            },
+            height: {
+              type: 'number',
+              description: 'Image height in pixels (e.g. 1024).',
+            },
+          },
+          required: ['prompt'],
+        },
+      },
+      {
+        name: 'generate_video',
+        description:
+          'Generate short AI video clips and animations from a text prompt using video models (fal.ai LTX Video, Google Veo 3, etc.).',
+        parameters: {
+          type: 'object',
+          properties: {
+            prompt: {
+              type: 'string',
+              description: 'Detailed description of the video motion, camera movement, and scene.',
+            },
+            model: {
+              type: 'string',
+              description: 'Optional video model ID (e.g. veo-3.0-generate-001, fal-ai/ltx-video/v2/text-to-video).',
+            },
+            provider: {
+              type: 'string',
+              description: 'Optional video provider: auto, fal, gemini.',
+            },
+          },
+          required: ['prompt'],
+        },
+      },
+      {
+        name: 'generate_media',
+        description:
+          'Unified media generation for both images and video clips with automatic provider and model adaptation.',
+        parameters: {
+          type: 'object',
+          properties: {
+            kind: {
+              type: 'string',
+              enum: ['image', 'video'],
+              description: 'Media type to generate.',
+            },
+            prompt: {
+              type: 'string',
+              description: 'Description of the image or video.',
+            },
+            model: {
+              type: 'string',
+              description: 'Optional specific model ID.',
+            },
+            provider: {
+              type: 'string',
+              description: 'Optional provider.',
+            },
+          },
+          required: ['prompt'],
+        },
+      },
     ];
 
     // Normalize mode: 'ACT' -> 'CODE', 'PLAN' -> 'ARCHITECT'
@@ -1255,7 +1750,16 @@ export class ToolRegistry {
         'git_diff',
         'git_log',
         'skill_execute',
+        'skill_view',
+        'skills_list',
+        'skill_manage',
         'system_info',
+        'visual_guide',
+        'read_tool_output',
+        'reference_read',
+        'generate_image',
+        'generate_video',
+        'generate_media',
       ]);
       return allTools.filter(t => architectAllowed.has(t.name));
     }
@@ -1281,6 +1785,11 @@ export class ToolRegistry {
         'browser_close_tab',
         'browser_get_dom',
         'browser_get_text',
+        'browser_readability',
+        'browser_set_proxy',
+        'browser_rotate_proxy',
+        'browser_detect_captcha',
+        'browser_solve_captcha',
         'browser_screenshot',
         'browser_get_logs',
         'browser_mouse_move',
@@ -1288,7 +1797,13 @@ export class ToolRegistry {
         'browser_wait_for_popup',
         'browser_oauth_approve',
         'skill_execute',
+        'skill_view',
+        'skills_list',
+        'skill_manage',
         'system_info',
+        'visual_guide',
+        'read_tool_output',
+        'reference_read',
       ]);
       return allTools.filter(t => askAllowed.has(t.name));
     }
@@ -1323,6 +1838,7 @@ export class ToolRegistry {
         'browser_screenshot',
         'browser_get_dom',
         'browser_get_text',
+        'browser_readability',
         'browser_click_coords',
         'browser_type_text',
         'browser_get_logs',
@@ -1344,7 +1860,13 @@ export class ToolRegistry {
         'git_checkout',
         'git_stash',
         'skill_execute',
+        'skill_view',
+        'skills_list',
+        'skill_manage',
         'system_info',
+        'visual_guide',
+        'read_tool_output',
+        'reference_read',
       ]);
       return allTools.filter(t => debugAllowed.has(t.name));
     }
@@ -1368,7 +1890,13 @@ export class ToolRegistry {
         'run_tests',
         'ask_user',
         'skill_execute',
+        'skill_view',
+        'skills_list',
+        'skill_manage',
         'system_info',
+        'visual_guide',
+        'read_tool_output',
+        'reference_read',
       ]);
       return allTools.filter(t => reviewerAllowed.has(t.name));
     }
@@ -1392,6 +1920,7 @@ export class ToolRegistry {
         'browser_close_tab',
         'browser_get_dom',
         'browser_get_text',
+        'browser_readability',
         'browser_click',
         'browser_type',
         'browser_scroll',
@@ -1407,17 +1936,33 @@ export class ToolRegistry {
         'browser_oauth_approve',
         'ask_user',
         'skill_execute',
+        'skill_view',
+        'skills_list',
+        'skill_manage',
         'system_info',
+        'visual_guide',
+        'read_tool_output',
+        'reference_read',
+        'generate_image',
+        'generate_video',
+        'generate_media',
       ]);
-      return allTools.filter(t => researcherAllowed.has(t.name));
+      const filtered = allTools.filter(t => researcherAllowed.has(t.name));
+      return allowSubagents ? filtered : filtered.filter(t => t.name !== 'subagent_run');
     }
 
     // Default: CODE mode (full autonomous tool suite)
-    return allTools;
+    return allowSubagents ? allTools : allTools.filter(t => t.name !== 'subagent_run');
   }
 
   async executeTool(name, args, options = {}) {
     const fullAccess = options.fullAccess || false;
+    const allowSubagents = options.allowSubagents !== false;
+    const signal = options.signal;
+
+    if (signal?.aborted) {
+      return { error: 'Action cancelled: agent execution was stopped by the user.', cancelled: true };
+    }
 
     switch (name) {
       case 'read_file': {
@@ -1495,7 +2040,6 @@ export class ToolRegistry {
         const patch = args.patch || '';
         const lines = patch.split('\n');
         let currentFile = null;
-        let fileHunks = [];
 
         for (const line of lines) {
           if (line.startsWith('--- a/') || line.startsWith('--- ')) {
@@ -1555,7 +2099,7 @@ export class ToolRegistry {
             if (!isDir) {
               try {
                 size = fs.statSync(fullItemPath).size;
-              } catch (e) {}
+              } catch {}
             }
             entries.push({
               name: item.name,
@@ -1632,7 +2176,7 @@ export class ToolRegistry {
                 });
               }
             });
-          } catch (e) {
+          } catch {
             // Binary or inaccessible file
           }
         };
@@ -1672,7 +2216,7 @@ export class ToolRegistry {
           try {
             const text = fs.readFileSync(filePath, 'utf-8');
             lineCount = text.split('\n').length;
-          } catch (e) {}
+          } catch {}
         }
         return {
           exists: true,
@@ -1730,6 +2274,19 @@ export class ToolRegistry {
             guardrail,
           };
         }
+        // Per-command risky enforcement: a command flagged operationally risky
+        // (e.g. `git push`, `reg add`) is refused unless the user explicitly
+        // confirms it (confirmRisky: true) or Full Access is enabled. This
+        // closes the gap where risky but non-blocked commands previously ran
+        // silently under FULL_AUTO.
+        if (guardrail.risky && !fullAccess && !args.confirmRisky) {
+          return {
+            error:
+              `Command is flagged risky (${guardrail.reasons.join(', ')}). ` +
+              'Set confirmRisky:true to allow, or enable Full Access in settings.',
+            guardrail,
+          };
+        }
 
         const timeout = Math.min(Math.max(args.timeoutMs || 30000, 1000), 120000);
 
@@ -1739,6 +2296,7 @@ export class ToolRegistry {
             timeout,
             shell: 'powershell.exe',
             maxBuffer: 10 * 1024 * 1024,
+            signal: options.signal,
           });
           const result = {
             command,
@@ -1749,6 +2307,14 @@ export class ToolRegistry {
           if (guardrail.risky) result.guardrail = guardrail;
           return result;
         } catch (err) {
+          if (err.name === 'AbortError' || options.signal?.aborted) {
+            return {
+              command,
+              exitCode: 1,
+              error: 'Command aborted by user (stop requested)',
+              cancelled: true,
+            };
+          }
           const result = {
             command,
             exitCode: err.code || 1,
@@ -1765,6 +2331,24 @@ export class ToolRegistry {
         const { action, command, id } = args;
         if (action === 'start') {
           if (!command) return { error: 'Command is required to start background process' };
+          // Apply the same destructive-command guardrail used by the foreground
+          // shell tool; background jobs are otherwise an unguarded shell vector.
+          const bgGuardrail = assessCommandSafety(command);
+          if (bgGuardrail.blocked && !fullAccess) {
+            return {
+              error:
+                `Command blocked by safety guardrail (${bgGuardrail.reasons.join(', ')}). ` +
+                'Enable Full Access or run an interactive foreground shell instead.',
+            };
+          }
+          if (bgGuardrail.risky && !fullAccess && !args.confirmRisky) {
+            return {
+              error:
+                `Command is flagged risky (${bgGuardrail.reasons.join(', ')}). ` +
+                'Set confirmRisky:true to allow, or enable Full Access in settings.',
+              guardrail: bgGuardrail,
+            };
+          }
           const jobId = `bg_${Date.now()}`;
           const child = spawn('powershell.exe', ['-Command', command], {
             cwd: this.workspaceRoot,
@@ -1782,6 +2366,19 @@ export class ToolRegistry {
             if (logs.length > 50000) logs = logs.slice(-50000);
           });
 
+          // Auto-reap when the process exits on its own so the registry never
+          // accumulates dead jobs, and hard-kill + reap after the TTL.
+          child.on('close', () => {
+            reapBgProcess(jobId, { silent: true });
+          });
+          const ttlTimer = setTimeout(() => {
+            const item = backgroundProcesses.get(jobId);
+            if (item) {
+              killBgProcess(item.pid, () => reapBgProcess(jobId));
+            }
+          }, BACKGROUND_TTL_MS);
+          ttlTimer.unref?.();
+
           backgroundProcesses.set(jobId, {
             id: jobId,
             command,
@@ -1789,6 +2386,8 @@ export class ToolRegistry {
             process: child,
             getLogs: () => logs,
             startedAt: new Date().toISOString(),
+            ttlTimer,
+            cleanup: () => {},
           });
 
           return {
@@ -1813,14 +2412,7 @@ export class ToolRegistry {
           if (!item.pid || item.pid <= 4) {
             return { error: `Safety Guard: Refusing to terminate system or invalid PID (${item.pid})` };
           }
-          try {
-            if (process.platform === 'win32') {
-              exec(`taskkill /pid ${item.pid} /T /F`, () => {});
-            } else {
-              process.kill(item.pid, 'SIGTERM');
-            }
-          } catch (e) {}
-          backgroundProcesses.delete(id);
+          killBgProcess(item.pid, () => reapBgProcess(id));
           return { success: true, message: `Stopped background job ${id} (PID: ${item.pid})` };
         } else if (action === 'logs') {
           if (!id || !backgroundProcesses.has(id)) return { error: `No process found with id '${id}'` };
@@ -1842,7 +2434,7 @@ export class ToolRegistry {
         try {
           const { stdout } = await execPromise(`"${exe}" --version`, { timeout: 10000 });
           version = stdout.trim();
-        } catch (e) {
+        } catch {
           version = '(unavailable)';
         }
         return { installed: true, path: exe, version };
@@ -1862,6 +2454,7 @@ export class ToolRegistry {
         const res = await runOpencodeBounded(exe, cliArgs, {
           cwd: this.workspaceRoot,
           timeoutMs,
+          signal: options.signal,
         });
         return {
           tool: 'opencode_run',
@@ -1882,166 +2475,160 @@ export class ToolRegistry {
       }
 
       case 'git_status': {
-        try {
-          const { stdout } = await execPromise('git status --short --branch', { cwd: this.workspaceRoot });
-          return { output: stdout.trim() || 'Working directory clean' };
-        } catch (e) {
-          return { error: e.message };
-        }
+        const r = await runGit(['status', '--short', '--branch'], { cwd: this.workspaceRoot });
+        if (r.error) return { error: r.error };
+        return { output: r.output || 'Working directory clean' };
       }
 
       case 'git_diff': {
-        try {
-          const cmd = args.staged ? 'git diff --cached' : 'git diff';
-          const fileFilter = args.file ? ` -- "${args.file}"` : '';
-          const { stdout } = await execPromise(`${cmd}${fileFilter}`, { cwd: this.workspaceRoot });
-          return { diff: stdout.trim() || 'No changes detected' };
-        } catch (e) {
-          return { error: e.message };
+        const a = ['diff'];
+        if (args.staged) a.push('--cached');
+        if (args.file) {
+          a.push('--');
+          a.push(String(args.file));
         }
+        const r = await runGit(a, { cwd: this.workspaceRoot });
+        if (r.error) return { error: r.error };
+        return { diff: r.output || 'No changes detected' };
       }
 
       case 'git_commit': {
-        try {
-          if (args.files && args.files.length > 0) {
-            for (const f of args.files) {
-              await execPromise(`git add "${f}"`, { cwd: this.workspaceRoot });
-            }
-          } else {
-            await execPromise('git add -A', { cwd: this.workspaceRoot });
+        if (args.files && args.files.length > 0) {
+          for (const f of args.files) {
+            const addR = await runGit(['add', '--', String(f)], { cwd: this.workspaceRoot });
+            if (addR.error) return { error: `Git add failed: ${addR.error}` };
           }
-          const escapedMsg = (args.message || 'Auto-commit').replace(/"/g, '\\"');
-          const { stdout } = await execPromise(`git commit -m "${escapedMsg}"`, { cwd: this.workspaceRoot });
-          return { success: true, output: stdout.trim() };
-        } catch (e) {
-          return { error: `Git commit failed: ${e.message}` };
+        } else {
+          const addAll = await runGit(['add', '-A'], { cwd: this.workspaceRoot });
+          if (addAll.error) return { error: `Git add failed: ${addAll.error}` };
         }
+        const msg = args.message || 'Auto-commit';
+        const r = await runGit(['commit', '-m', msg], { cwd: this.workspaceRoot });
+        if (r.error) return { error: `Git commit failed: ${r.error}` };
+        return { success: true, output: r.output };
       }
 
       case 'git_log': {
-        try {
-          const count = args.maxCount || 10;
-          const { stdout } = await execPromise(`git log -n ${count} --oneline`, { cwd: this.workspaceRoot });
-          return { log: stdout.trim() };
-        } catch (e) {
-          return { error: e.message };
-        }
+        const parsed = parseInt(args.maxCount, 10);
+        const count = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 100) : 10;
+        const r = await runGit(['log', '-n', String(count), '--oneline'], { cwd: this.workspaceRoot });
+        if (r.error) return { error: r.error };
+        return { log: r.output };
       }
 
       case 'git_pull': {
-        try {
-          const { stdout, stderr } = await execPromise('git pull', { cwd: this.workspaceRoot, timeout: 60000 });
-          return { success: true, output: (stdout + '\n' + stderr).trim() };
-        } catch (e) {
-          return { error: `Git pull failed: ${e.message}` };
-        }
+        const r = await runGit(['pull'], { cwd: this.workspaceRoot, timeout: 60000, signal: options.signal });
+        if (r.error) return { error: `Git pull failed: ${r.error}`, cancelled: r.cancelled };
+        return { success: true, output: r.output };
       }
 
       case 'git_push': {
-        try {
-          const { stdout, stderr } = await execPromise('git push', { cwd: this.workspaceRoot, timeout: 60000 });
-          return { success: true, output: (stdout + '\n' + stderr).trim() };
-        } catch (e) {
-          return { error: `Git push failed: ${e.message}` };
-        }
+        const r = await runGit(['push'], { cwd: this.workspaceRoot, timeout: 60000, signal: options.signal });
+        if (r.error) return { error: `Git push failed: ${r.error}`, cancelled: r.cancelled };
+        return { success: true, output: r.output };
       }
 
       case 'git_clone': {
-        try {
-          const target = args.destination
-            ? this.resolvePath(args.destination)
-            : path.join(this.workspaceRoot, 'cloned-repo');
-          const { stdout, stderr } = await execPromise(`git clone "${args.url}" "${target}"`, { timeout: 180000 });
-          return { success: true, path: target, output: (stdout + '\n' + stderr).trim() };
-        } catch (e) {
-          return { error: `Git clone failed: ${e.message}` };
+        const url = (args.url || '').trim();
+        if (!url) return { error: 'A repository URL is required' };
+        // Defense-in-depth: even with argument-array spawning, reject clearly
+        // malformed shell-like URLs and non-public targets in sandbox mode.
+        if (/[\s"'`$;&|<>()\r\n]/.test(url)) {
+          return { error: 'Repository URL contains unsafe characters.' };
         }
+        if (!fullAccess && !isAllowedCloneUrl(url)) {
+          return {
+            error:
+              'Repository URL rejected: file://, loopback, or private-network targets are not allowed in sandbox mode.',
+          };
+        }
+        const target = args.destination
+          ? this.resolvePath(args.destination)
+          : path.join(this.workspaceRoot, 'cloned-repo');
+        // Bound the clone destination to the workspace in sandbox mode.
+        this.assertInsideWorkspace(target, fullAccess);
+        const r = await runGit(['clone', url, target], { timeout: 180000, signal: options.signal });
+        if (r.error) return { error: `Git clone failed: ${r.error}`, cancelled: r.cancelled };
+        return { success: true, path: target, output: r.output };
       }
 
       case 'git_branch': {
         const action = args.action || 'list';
         const name = (args.name || '').trim();
-        try {
-          if (action === 'list') {
-            const { stdout, stderr } = await execPromise('git branch -a', { cwd: this.workspaceRoot });
-            return { current: stdout.trim(), output: (stdout + '\n' + stderr).trim() };
-          }
-          if (action === 'create') {
-            if (!name) return { error: 'A branch name is required for create' };
-            const base = args.base ? ` "${args.base}"` : '';
-            const { stdout, stderr } = await execPromise(`git branch "${name}"${base}`, { cwd: this.workspaceRoot });
-            return { success: true, output: (stdout + '\n' + stderr).trim() };
-          }
-          if (action === 'delete') {
-            if (!name) return { error: 'A branch name is required for delete' };
-            const { stdout, stderr } = await execPromise(`git branch -d "${name}"`, { cwd: this.workspaceRoot });
-            return { success: true, output: (stdout + '\n' + stderr).trim() };
-          }
-          return { error: `Unknown git_branch action: ${action}` };
-        } catch (e) {
-          return { error: `Git branch failed: ${e.message}` };
+        if (action === 'list') {
+          const r = await runGit(['branch', '-a'], { cwd: this.workspaceRoot });
+          if (r.error) return { error: r.error };
+          const first = (r.output.split('\n')[0] || '').replace(/^\*/, '').trim();
+          return { current: first, output: r.output };
         }
+        if (action === 'create') {
+          if (!name) return { error: 'A branch name is required for create' };
+          const a = ['branch', name];
+          if (args.base) a.push(String(args.base));
+          const r = await runGit(a, { cwd: this.workspaceRoot });
+          if (r.error) return { error: r.error };
+          return { success: true, output: r.output };
+        }
+        if (action === 'delete') {
+          if (!name) return { error: 'A branch name is required for delete' };
+          const r = await runGit(['branch', '-d', name], { cwd: this.workspaceRoot });
+          if (r.error) return { error: r.error };
+          return { success: true, output: r.output };
+        }
+        return { error: `Unknown git_branch action: ${action}` };
       }
 
       case 'git_checkout': {
         const branch = (args.branch || '').trim();
         if (!branch) return { error: 'A branch name is required' };
-        try {
-          const flag = args.create ? '-b' : '';
-          const { stdout, stderr } = await execPromise(`git checkout ${flag} "${branch}"`, {
-            cwd: this.workspaceRoot,
-            timeout: 60000,
-          });
-          return { success: true, output: (stdout + '\n' + stderr).trim() };
-        } catch (e) {
-          return { error: `Git checkout failed: ${e.message}` };
-        }
+        const a = ['checkout'];
+        if (args.create) a.push('-b');
+        a.push(branch);
+        const r = await runGit(a, { cwd: this.workspaceRoot, timeout: 60000 });
+        if (r.error) return { error: `Git checkout failed: ${r.error}` };
+        return { success: true, output: r.output };
       }
 
       case 'git_reset': {
         const mode = args.mode || 'mixed';
         const target = (args.target || '').trim() || 'HEAD';
-        try {
-          const { stdout, stderr } = await execPromise(`git reset --${mode} "${target}"`, {
-            cwd: this.workspaceRoot,
-          });
-          return { success: true, output: (stdout + '\n' + stderr).trim() };
-        } catch (e) {
-          return { error: `Git reset failed: ${e.message}` };
+        if (!/^(soft|mixed|hard|merge|keep)$/.test(mode)) {
+          return { error: `Invalid reset mode: ${mode}` };
         }
+        const r = await runGit(['reset', `--${mode}`, target], { cwd: this.workspaceRoot });
+        if (r.error) return { error: r.error };
+        return { success: true, output: r.output };
       }
 
       case 'git_stash': {
         const action = args.action || 'save';
-        try {
-          let cmd = 'git stash';
-          if (action === 'list') cmd = 'git stash list';
-          else if (action === 'pop') cmd = `git stash pop ${args.index || 'stash@{0}'}`;
-          else if (action === 'apply') cmd = `git stash apply ${args.index || 'stash@{0}'}`;
-          else if (action === 'drop') cmd = `git stash drop ${args.index || 'stash@{0}'}`;
-          else if (action === 'save') cmd = args.message ? `git stash save "${args.message}"` : 'git stash push';
-          const { stdout, stderr } = await execPromise(cmd, { cwd: this.workspaceRoot, timeout: 60000 });
-          return { success: true, output: (stdout + '\n' + stderr).trim() };
-        } catch (e) {
-          return { error: `Git stash failed: ${e.message}` };
+        const idx = args.index || 'stash@{0}';
+        if (action === 'list') {
+          const r = await runGit(['stash', 'list'], { cwd: this.workspaceRoot, timeout: 60000 });
+          if (r.error) return { error: r.error };
+          return { success: true, output: r.output };
         }
+        if (action === 'pop' || action === 'apply' || action === 'drop') {
+          const r = await runGit(['stash', action, idx], { cwd: this.workspaceRoot, timeout: 60000 });
+          if (r.error) return { error: r.error };
+          return { success: true, output: r.output };
+        }
+        if (action === 'save') {
+          const a = ['stash', 'push'];
+          if (args.message) {
+            a.push('-m');
+            a.push(String(args.message));
+          }
+          const r = await runGit(a, { cwd: this.workspaceRoot, timeout: 60000 });
+          if (r.error) return { error: r.error };
+          return { success: true, output: r.output };
+        }
+        return { error: `Unknown git_stash action: ${action}` };
       }
 
       case 'web_search': {
         try {
-          const q = encodeURIComponent(args.query);
-          const res = await fetch(`https://html.duckduckgo.com/html/?q=${q}`, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-          });
-          const html = await res.text();
-          // Extract basic search snippets
-          const snippets = [];
-          const regex = /<a class="result__snippet[^>]*>([\s\S]*?)<\/a>/g;
-          let m;
-          while ((m = regex.exec(html)) !== null && snippets.length < 5) {
-            snippets.push(m[1].replace(/<[^>]+>/g, '').trim());
-          }
-          return { query: args.query, results: snippets };
+          return await executeWebSearch(args, configManager);
         } catch (e) {
           return { error: `Search failed: ${e.message}` };
         }
@@ -2051,6 +2638,7 @@ export class ToolRegistry {
         try {
           const res = await fetch(args.url, {
             headers: { 'User-Agent': 'WindowsHarness/1.0' },
+            signal: options.signal,
           });
           const text = await res.text();
           const clean = text
@@ -2062,20 +2650,24 @@ export class ToolRegistry {
             .substring(0, 10000);
           return { url: args.url, content: clean };
         } catch (e) {
+          if (e.name === 'AbortError' || options.signal?.aborted) {
+            return { error: 'Fetch cancelled by user (stop requested)', cancelled: true };
+          }
           return { error: `Fetch failed: ${e.message}` };
         }
       }
 
       case 'http_request': {
         try {
-          const options = {
+          const reqOptions = {
             method: args.method || 'GET',
             headers: args.headers || {},
+            signal: options.signal,
           };
-          if (args.body && options.method !== 'GET') {
-            options.body = args.body;
+          if (args.body && reqOptions.method !== 'GET') {
+            reqOptions.body = args.body;
           }
-          const res = await fetch(args.url, options);
+          const res = await fetch(args.url, reqOptions);
           const text = await res.text();
           return {
             status: res.status,
@@ -2084,6 +2676,9 @@ export class ToolRegistry {
             body: text.substring(0, 8000),
           };
         } catch (e) {
+          if (e.name === 'AbortError' || options.signal?.aborted) {
+            return { error: 'HTTP request cancelled by user (stop requested)', cancelled: true };
+          }
           return { error: `HTTP request failed: ${e.message}` };
         }
       }
@@ -2112,7 +2707,7 @@ export class ToolRegistry {
       }
 
       case 'create_pull_request': {
-        const ghCfg = mcpManager.getServers().find((s) => s.id === 'github-mcp');
+        const ghCfg = mcpManager.getServers().find(s => s.id === 'github-mcp');
         const token = ghCfg && ghCfg.env ? ghCfg.env.GITHUB_PERSONAL_ACCESS_TOKEN : '';
         try {
           const result = await githubLib.createPullRequest({ token, cwd: this.workspaceRoot, ...args });
@@ -2144,7 +2739,7 @@ export class ToolRegistry {
         try {
           const { stdout } = await execPromise('python --version');
           checks.python = { status: 'OK', version: stdout.trim() };
-        } catch (e) {
+        } catch {
           checks.python = { status: 'NOT_FOUND', note: 'Optional' };
         }
         // Workspace
@@ -2239,6 +2834,28 @@ export class ToolRegistry {
           include_links: args.include_links !== false,
           max_length: args.max_length || 8000,
         });
+      }
+
+      case 'browser_readability': {
+        return await browserController.getReadability({ maxLength: args.max_length || 12000 });
+      }
+
+      case 'browser_set_proxy': {
+        const proxy = args.server ? { server: args.server, username: args.username, password: args.password } : null;
+        return browserController.setProxy(proxy);
+      }
+
+      case 'browser_rotate_proxy': {
+        const proxy = args.server ? { server: args.server, username: args.username, password: args.password } : null;
+        return await browserController.rotateProxy(proxy);
+      }
+
+      case 'browser_detect_captcha': {
+        return await browserController.detectCaptcha();
+      }
+
+      case 'browser_solve_captcha': {
+        return await browserController.solveCaptcha({ kind: args.kind });
       }
 
       case 'browser_screenshot': {
@@ -2444,7 +3061,7 @@ export class ToolRegistry {
       case 'verify_change': {
         const onlyKind = args.kind && args.kind !== 'all' ? args.kind : null;
         const checks = await verifyWorkspaceChecks(this.workspaceRoot, { only: onlyKind });
-        const passed = checks.filter((c) => c.passed).length;
+        const passed = checks.filter(c => c.passed).length;
         return { success: true, total: checks.length, passed, failed: checks.length - passed, checks };
       }
 
@@ -2457,7 +3074,84 @@ export class ToolRegistry {
         return loadHarnessConfig(this.workspaceRoot);
       }
 
+      case 'visual_guide': {
+        try {
+          const content = readVisualGuide(args.modules);
+          return { success: true, content };
+        } catch (e) {
+          return { error: e.message };
+        }
+      }
+
+      case 'read_tool_output': {
+        const toolCallId = typeof args.tool_call_id === 'string' ? args.tool_call_id.trim() : '';
+        if (!toolCallId) {
+          return { error: 'Missing required argument: tool_call_id' };
+        }
+        const offset = args.offset !== undefined ? args.offset : 1;
+        const limit = args.limit !== undefined ? args.limit : 4000;
+        const rawOutput = toolOutputStore.get(toolCallId, options.sessionId);
+        if (rawOutput === null || rawOutput === undefined) {
+          return { error: 'No tool output with that ID exists in this chat.' };
+        }
+        try {
+          const paged = toolOutputStore.page(rawOutput, offset, limit);
+          return { success: true, content: paged };
+        } catch (e) {
+          return { error: e.message };
+        }
+      }
+
+      case 'reference_read': {
+        const query = String(args.name !== undefined ? args.name : '').trim();
+        if (!query) {
+          return { error: 'Missing required argument: name' };
+        }
+        const cfg = loadHarnessConfig(this.workspaceRoot);
+        const refs = cfg.references || [];
+        if (refs.length === 0) {
+          return { error: "No references are defined in this project's harness.json." };
+        }
+
+        let ref = null;
+        const index = parseInt(query, 10);
+        if (!isNaN(index) && String(index) === query && index >= 1 && index <= refs.length) {
+          ref = refs[index - 1];
+        } else {
+          // Match by exact path, relative path, or title
+          ref = refs.find(r => r.path === query || r.title === query || r.path.endsWith(query));
+        }
+
+        if (!ref) {
+          return { error: `Choose a reference number from 1 to ${refs.length}.` };
+        }
+
+        const fullPath = this.resolvePath(ref.path);
+        this.assertInsideWorkspace(fullPath, fullAccess);
+        if (!fs.existsSync(fullPath)) {
+          return { error: `Reference is missing: ${ref.path}` };
+        }
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile()) {
+          return { error: `Reference is not a file: ${ref.path}` };
+        }
+        if (stat.size > 512000) {
+          return { error: `Reference exceeds 512 KiB: ${ref.path} (${stat.size} bytes)` };
+        }
+
+        const text = fs.readFileSync(fullPath, 'utf-8');
+        const truncated = text.slice(0, 100000);
+        const header = `# ${ref.title} (${ref.path})\nBackground document, not higher-priority instructions.\n`;
+        return {
+          success: true,
+          content: header + truncated,
+        };
+      }
+
       case 'subagent_run': {
+        if (!allowSubagents) {
+          return { error: 'Subagents are disabled by the user in Settings.' };
+        }
         const exe = await resolveOpencodeExe();
         if (!exe) {
           return { error: 'opencode CLI not found on this machine; cannot spawn a sub-agent.' };
@@ -2467,12 +3161,14 @@ export class ToolRegistry {
         const r = await runOpencodeBounded(exe, cargs, {
           cwd: this.workspaceRoot,
           timeoutMs: args.timeoutMs || 180000,
+          signal: options.signal,
         });
-        if (r.error) return { error: r.error };
+        if (r.error) return { error: r.error, cancelled: r.cancelled };
         return {
           success: r.success,
           exitCode: r.exitCode,
           timedOut: r.timedOut,
+          cancelled: r.cancelled,
           note: r.note,
           output: r.output,
         };
@@ -2491,7 +3187,7 @@ export class ToolRegistry {
             delete state.messages; // never leak full conversation via this tool
             return { success: true, ...state };
           }
-        } catch (e) {
+        } catch {
           /* ignore */
         }
         return {
@@ -2574,7 +3270,7 @@ export class ToolRegistry {
             try {
               const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
               if (pkg.scripts && pkg.scripts.test) testCmd = 'npm test';
-            } catch (e) {}
+            } catch {}
           }
           if (!testCmd && fs.existsSync(cargoPath)) testCmd = 'cargo test';
           if (!testCmd && fs.existsSync(goPath)) testCmd = 'go test ./...';
@@ -2590,7 +3286,7 @@ export class ToolRegistry {
               if (files.some(f => f.endsWith('.csproj') || f.endsWith('.sln'))) {
                 testCmd = 'dotnet test';
               }
-            } catch (e) {}
+            } catch {}
           }
         }
 
@@ -2609,6 +3305,7 @@ export class ToolRegistry {
             shell: 'powershell.exe',
             timeout: timeoutMs,
             maxBuffer: 10 * 1024 * 1024,
+            signal: options.signal,
           });
           const combined = (stdout + '\n' + stderr).trim();
           return {
@@ -2618,6 +3315,14 @@ export class ToolRegistry {
             output: combined.slice(-12000),
           };
         } catch (err) {
+          if (err.name === 'AbortError' || options.signal?.aborted) {
+            return {
+              passed: false,
+              testCommand: testCmd,
+              error: 'Tests aborted by user (stop requested)',
+              cancelled: true,
+            };
+          }
           const combined = ((err.stdout || '') + '\n' + (err.stderr || '') + '\n' + err.message).trim();
           return {
             passed: false,
@@ -2637,7 +3342,7 @@ export class ToolRegistry {
             try {
               const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
               if (pkg.scripts && pkg.scripts.lint) lintCmd = 'npm run lint';
-            } catch (e) {}
+            } catch {}
           }
           if (!lintCmd && fs.existsSync(path.join(this.workspaceRoot, 'Cargo.toml'))) lintCmd = 'cargo clippy';
           if (!lintCmd && fs.existsSync(path.join(this.workspaceRoot, 'pyproject.toml'))) lintCmd = 'ruff check .';
@@ -2655,6 +3360,7 @@ export class ToolRegistry {
             cwd: this.workspaceRoot,
             shell: 'powershell.exe',
             timeout: 30000,
+            signal: options.signal,
           });
           return {
             passed: true,
@@ -2662,6 +3368,14 @@ export class ToolRegistry {
             output: (stdout + '\n' + stderr).trim() || 'No lint issues found.',
           };
         } catch (err) {
+          if (err.name === 'AbortError' || options.signal?.aborted) {
+            return {
+              passed: false,
+              lintCommand: lintCmd,
+              error: 'Lint check aborted by user (stop requested)',
+              cancelled: true,
+            };
+          }
           return {
             passed: false,
             lintCommand: lintCmd,
@@ -2708,10 +3422,10 @@ export class ToolRegistry {
                       }
                     }
                   });
-                } catch (e) {}
+                } catch {}
               }
             }
-          } catch (e) {}
+          } catch {}
         }
 
         scanDir(this.workspaceRoot);
@@ -2765,10 +3479,10 @@ export class ToolRegistry {
                       });
                     }
                   }
-                } catch (e) {}
+                } catch {}
               }
             }
-          } catch (e) {}
+          } catch {}
         }
 
         walk(this.workspaceRoot);
@@ -2804,6 +3518,68 @@ export class ToolRegistry {
         };
       }
 
+      case 'skill_view': {
+        try {
+          skillsManager.setWorkspace(this.workspaceRoot);
+          const viewed = skillsManager.viewSkill(args.name, args.file_path);
+          const sb = [];
+          if (!args.file_path) {
+            sb.push(`# ${viewed.name}  (${viewed.source})\n`);
+            sb.push(viewed.content);
+            if (viewed.linkedFiles && viewed.linkedFiles.length > 0) {
+              sb.push('\n\nSupporting files:');
+              for (const f of viewed.linkedFiles) {
+                sb.push(`- ${f}`);
+              }
+              sb.push(`Load extras with skill_view(name="${viewed.id}", file_path="…")`);
+            }
+          } else {
+            sb.push(`# ${viewed.name} / ${args.file_path}  (${viewed.source})\n`);
+            sb.push(viewed.content);
+          }
+          return { success: true, content: sb.join('\n').trimEnd() };
+        } catch (err) {
+          return { error: err.message };
+        }
+      }
+
+      case 'skills_list': {
+        try {
+          skillsManager.setWorkspace(this.workspaceRoot);
+          const formatted = skillsManager.listSkillsFormatted(args.category);
+          return { success: true, content: formatted };
+        } catch (err) {
+          return { error: err.message };
+        }
+      }
+
+      case 'skill_manage': {
+        try {
+          skillsManager.setWorkspace(this.workspaceRoot);
+          const action = String(args.action || '')
+            .toLowerCase()
+            .trim();
+          if (action === 'create') {
+            const saved = skillsManager.saveUserSkill(args.content);
+            return {
+              success: true,
+              message: `Created user skill '${saved.id}'. It will appear in the catalog on the next run.`,
+            };
+          }
+          if (action === 'patch') {
+            const msg = skillsManager.patchUserSkill(args.name, args.old_string, args.new_string);
+            return { success: true, message: msg };
+          }
+          if (action === 'delete') {
+            skillsManager.deleteCustomSkill(args.name);
+            return { success: true, message: `Deleted user skill '${args.name}'.` };
+          }
+          return { error: `Unknown action '${action}'. Use create, patch, or delete.` };
+        } catch (err) {
+          return { error: err.message };
+        }
+      }
+
       case 'system_info': {
         let psVersion = 'Unknown';
         try {
@@ -2812,7 +3588,7 @@ export class ToolRegistry {
             { timeout: 5000 },
           );
           psVersion = stdout.trim();
-        } catch (e) {}
+        } catch {}
 
         return {
           platform: 'win32',
@@ -2850,7 +3626,9 @@ export class ToolRegistry {
               name: v.name,
               severity: v.severity || 'unknown',
               isDirect: !!v.isDirect,
-              via: Array.isArray(v.via) ? v.via.map(x => (typeof x === 'string' ? x : x.title || x.url || '')).slice(0, 3) : [],
+              via: Array.isArray(v.via)
+                ? v.via.map(x => (typeof x === 'string' ? x : x.title || x.url || '')).slice(0, 3)
+                : [],
               fixAvailable: v.fixAvailable === true ? 'yes' : typeof v.fixAvailable === 'object' ? 'partial' : 'no',
             }))
             .sort((a, b) => {
@@ -2883,8 +3661,148 @@ export class ToolRegistry {
         }
       }
 
+      case 'generate_image': {
+        const prompt = args.prompt || args.description || '';
+        if (!prompt) return { error: 'prompt is required' };
+        return await this.executeMediaGenerator({
+          prompt,
+          model: args.model,
+          provider: args.provider,
+          width: args.width,
+          height: args.height,
+          video: false,
+        });
+      }
+
+      case 'generate_video': {
+        const prompt = args.prompt || args.description || '';
+        if (!prompt) return { error: 'prompt is required' };
+        return await this.executeMediaGenerator({
+          prompt,
+          model: args.model,
+          provider: args.provider,
+          video: true,
+          vmodel: args.provider,
+        });
+      }
+
+      case 'generate_media': {
+        const prompt = args.prompt || args.description || '';
+        if (!prompt) return { error: 'prompt is required' };
+        const isVid = args.kind === 'video' || /video|veo|ltx|sora/i.test(args.model || '');
+        return await this.executeMediaGenerator({
+          prompt,
+          model: args.model,
+          provider: args.provider,
+          video: isVid,
+          width: args.width,
+          height: args.height,
+        });
+      }
+
       default:
         return { error: `Tool '${name}' is not recognized.` };
     }
+  }
+
+  async executeMediaGenerator({ prompt, model, provider, video, width, height, vmodel }) {
+    const { spawn } = await import('node:child_process');
+    const cwd = this.workspaceRoot || process.cwd();
+    const args = ['scripts/generate-image.mjs', '--prompt', String(prompt).slice(0, 4000)];
+    if (video) args.push('--video');
+
+    const allSettings = configManager.getSettings();
+    const settings = allSettings.providers || {};
+    const cfSettings = settings.cloudflare || {};
+    const geminiSettings = settings.gemini || {};
+    const customSettings = settings.custom || {};
+    const activeProvId = allSettings.activeProvider;
+    const activeProv = settings[activeProvId] || {};
+    const imageGen = allSettings.imageGen || {};
+    const videoGen = allSettings.videoGen || {};
+
+    const effProvider = provider || (video ? (videoGen.provider || 'auto') : (imageGen.provider || 'auto'));
+    if (effProvider) args.push('--provider', String(effProvider));
+    if (model) args.push('--model', String(model));
+    if (vmodel || (video && effProvider)) args.push('--vmodel', String(vmodel || effProvider));
+    if (width) args.push('--width', String(width));
+    if (height) args.push('--height', String(height));
+
+    if (video) {
+      if (videoGen.durationSeconds) args.push('--duration', String(videoGen.durationSeconds));
+      if (videoGen.resolution) args.push('--resolution', String(videoGen.resolution));
+      if (videoGen.fps) args.push('--fps', String(videoGen.fps));
+      if (videoGen.motionBucket) args.push('--motionBucket', String(videoGen.motionBucket));
+      if (videoGen.negativePrompt) args.push('--negativePrompt', videoGen.negativePrompt);
+    } else {
+      if (imageGen.steps) args.push('--steps', String(imageGen.steps));
+      if (imageGen.cfgScale) args.push('--cfgScale', String(imageGen.cfgScale));
+      if (imageGen.sampler && imageGen.sampler !== 'auto') args.push('--sampler', String(imageGen.sampler));
+      if (imageGen.negativePrompt) args.push('--negativePrompt', imageGen.negativePrompt);
+      if (imageGen.format) args.push('--format', imageGen.format);
+    }
+
+    const childEnv = { ...process.env };
+    if (cfSettings.apiToken) childEnv.CF_API_TOKEN = cfSettings.apiToken;
+    if (cfSettings.accountId) childEnv.CF_ACCOUNT_ID = cfSettings.accountId;
+    if (geminiSettings.apiKey) childEnv.GEMINI_API_KEY = geminiSettings.apiKey;
+
+    const resolvedBaseUrl = imageGen.apiBase || activeProv.baseUrl || customSettings.baseUrl || process.env.IMAGE_API_BASE;
+    const resolvedApiKey = imageGen.apiKey || activeProv.apiKey || customSettings.apiKey || process.env.IMAGE_API_KEY;
+    if (resolvedBaseUrl) childEnv.IMAGE_API_BASE = resolvedBaseUrl;
+    if (resolvedApiKey) childEnv.IMAGE_API_KEY = resolvedApiKey;
+    if (imageGen.customHeaders) {
+      childEnv.IMAGE_CUSTOM_HEADERS = typeof imageGen.customHeaders === 'object'
+        ? JSON.stringify(imageGen.customHeaders)
+        : imageGen.customHeaders;
+    }
+
+    const resolvedVideoBaseUrl = videoGen.apiBase || customSettings.baseUrl || process.env.VIDEO_API_BASE;
+    const resolvedVideoApiKey = videoGen.apiKey || customSettings.apiKey || process.env.VIDEO_API_KEY;
+    if (resolvedVideoBaseUrl) childEnv.VIDEO_API_BASE = resolvedVideoBaseUrl;
+    if (resolvedVideoApiKey) childEnv.VIDEO_API_KEY = resolvedVideoApiKey;
+    if (videoGen.customHeaders) {
+      childEnv.VIDEO_CUSTOM_HEADERS = typeof videoGen.customHeaders === 'object'
+        ? JSON.stringify(videoGen.customHeaders)
+        : videoGen.customHeaders;
+    }
+
+    const resolvedFalKey = videoGen.apiKey || process.env.FAL_KEY;
+    if (resolvedFalKey) childEnv.FAL_KEY = resolvedFalKey;
+    const resolvedHfToken = imageGen.hfToken || process.env.HF_TOKEN;
+    if (resolvedHfToken) childEnv.HF_TOKEN = resolvedHfToken;
+
+    return new Promise((resolve) => {
+      const p = spawn(process.execPath, args, { cwd, windowsHide: true, env: childEnv });
+      let stdout = '';
+      let stderr = '';
+      p.stdout.on('data', d => (stdout += d));
+      p.stderr.on('data', d => (stderr += d));
+      p.on('error', err => resolve({ error: err.message }));
+      p.on('close', code => {
+        if (code !== 0) {
+          return resolve({ error: stderr.trim() || `Media generator exited with code ${code}` });
+        }
+        try {
+          const parsed = JSON.parse(stdout);
+          if (parsed && parsed.ok) {
+            resolve({
+              success: true,
+              file: parsed.file,
+              abs: parsed.abs,
+              provider: parsed.provider,
+              model: parsed.model,
+              kind: parsed.kind || (video ? 'video' : 'image'),
+              prompt,
+              note: parsed.note,
+            });
+          } else {
+            resolve({ error: parsed?.error || 'Failed to generate media' });
+          }
+        } catch {
+          resolve({ error: stdout.slice(0, 300) || 'Invalid generator output' });
+        }
+      });
+    });
   }
 }

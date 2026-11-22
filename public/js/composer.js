@@ -1,11 +1,22 @@
 // Slash Commands and Autocomplete State
 const SLASH_COMMANDS = [
+  { cmd: '/image', title: 'Generate Image', desc: 'Create images, artwork, photos and graphics from text prompt' },
+  { cmd: '/video', title: 'Generate Video', desc: 'Generate cinematic video scenes and animations from text prompt' },
   { cmd: '/test', title: 'Run Workspace Tests', desc: 'Auto-detect and execute unit/integration test suites' },
   { cmd: '/review', title: 'Code Review Persona', desc: 'Perform deep architectural & security code review' },
   { cmd: '/skill', title: 'Execute Skill', desc: 'Load specialized methodology from the Skills Library' },
   { cmd: '/research', title: 'Web Research', desc: 'Execute live research across documentation and web' },
   { cmd: '/init', title: 'Initialize AGENTS.md', desc: 'Scan workspace & generate tailored rules' },
-  { cmd: '/compact', title: 'Compact Context', desc: 'Auto-compact older context via Tiered Sieve Memory (lossless archive)' },
+  {
+    cmd: '/compact',
+    title: 'Compact Context',
+    desc: 'Auto-compact older context via Tiered Sieve Memory (lossless archive)',
+  },
+  {
+    cmd: '/autocompact',
+    title: 'Auto-Compaction Threshold',
+    desc: 'Inspect or configure the auto-compaction trigger threshold (e.g. 64k, 120k, auto)',
+  },
   { cmd: '/tiered', title: 'Tiered Memory', desc: 'Show lossless archive, epoch summaries & fact ledger stats' },
   { cmd: '/undo', title: 'Undo Agent Turn', desc: 'Rollback files modified during last agent turn' },
   { cmd: '/doctor', title: 'Run Diagnostics', desc: 'Verify Windows PowerShell, Git, Node & Python' },
@@ -15,6 +26,98 @@ const SLASH_COMMANDS = [
   { cmd: '/clear', title: 'Clear History', desc: 'Clear conversation chat history' },
   { cmd: '/help', title: 'Help & Shortcuts', desc: 'List all commands and developer tips' },
 ];
+
+// Conversation Type State & Manager
+const CONV_TYPES = {
+  auto: {
+    id: 'auto',
+    label: 'Auto',
+    icon: '✨',
+    placeholder: 'Ask a question, describe a task, or type / for commands...',
+    btnText: 'Send message (Enter)',
+  },
+  chat: {
+    id: 'chat',
+    label: 'Chat',
+    icon: '💬',
+    placeholder: 'Ask a question or request code changes (Pure Chat & Code)...',
+    btnText: 'Send message (Enter)',
+  },
+  image: {
+    id: 'image',
+    label: 'Image',
+    icon: '🖼️',
+    placeholder: 'Describe the image, photo, or visual artwork to generate...',
+    btnText: 'Generate Image 🖼️',
+  },
+  video: {
+    id: 'video',
+    label: 'Video',
+    icon: '🎬',
+    placeholder: 'Describe the video scene, motion, or animation to generate...',
+    btnText: 'Generate Video 🎬',
+  },
+  audio: {
+    id: 'audio',
+    label: 'Audio',
+    icon: '🎵',
+    placeholder: 'Enter speech script or audio prompt to synthesize...',
+    btnText: 'Generate Audio 🎵',
+  },
+};
+
+let currentConvType = 'auto';
+
+function getCurrentConversationType() {
+  return currentConvType;
+}
+
+function setConversationType(type, silent = false) {
+  if (!CONV_TYPES[type]) type = 'auto';
+  currentConvType = type;
+
+  // Header pill update
+  const pillIcon = document.querySelector('#convTypePickerBtn .conv-type-icon');
+  const pillText = document.getElementById('currentConvTypeText');
+  if (pillIcon) pillIcon.textContent = CONV_TYPES[type].icon;
+  if (pillText) pillText.textContent = CONV_TYPES[type].label;
+
+  // Composer bar buttons
+  const bar = document.getElementById('composerConvTypeBar');
+  if (bar) {
+    bar.querySelectorAll('.conv-type-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.type === type);
+    });
+  }
+
+  // Textarea placeholder & send button label
+  const textarea = document.getElementById('composerInput');
+  if (textarea && !textarea.value.trim()) {
+    textarea.placeholder = CONV_TYPES[type].placeholder;
+  }
+  const sendBtn = document.getElementById('sendBtn');
+  if (sendBtn && typeof isAgentRunning !== 'undefined' && !isAgentRunning) {
+    sendBtn.title = CONV_TYPES[type].btnText;
+  }
+
+  if (!silent && typeof showToast === 'function') {
+    showToast(`Switched conversation mode to ${CONV_TYPES[type].icon} ${CONV_TYPES[type].label}`, 'info');
+  }
+}
+
+function cycleConversationType() {
+  const types = ['auto', 'chat', 'image', 'video', 'audio'];
+  const curIdx = types.indexOf(currentConvType);
+  const nextType = types[(curIdx + 1) % types.length];
+  setConversationType(nextType);
+}
+
+window.ConvTypeManager = {
+  getCurrentConversationType,
+  setConversationType,
+  cycleConversationType,
+  CONV_TYPES,
+};
 
 let cachedWorkspaceFiles = [];
 let autocompleteState = {
@@ -37,6 +140,45 @@ async function refreshWorkspaceFilesList() {
   } catch (e) {}
 }
 
+function applyContextUsageUpdate(payload) {
+  if (!payload) return;
+  const total = payload.total ?? payload.estimatedTokens ?? 0;
+  const limit = payload.limit ?? payload.maxTokens ?? 128000;
+  const pct = Math.max(0, Math.min(100, payload.utilizationPct ?? Math.round((total / limit) * 100)));
+
+  const prog = document.getElementById('contextRadialProg');
+  const txt = document.getElementById('contextMeterText');
+  const badge = document.getElementById('contextMeterBadge');
+  const strokeColor = pct >= 80 ? '#ef4444' : pct >= 60 ? '#f59e0b' : '#10b981';
+
+  if (prog) {
+    prog.setAttribute('stroke-dasharray', `${pct.toFixed(1)}, 100`);
+    prog.style.stroke = strokeColor;
+  }
+  if (txt) {
+    txt.textContent = `${Math.round(pct)}%`;
+  }
+  if (badge) {
+    badge.title = `Context Utilization: ${Math.round(pct)}% (${total.toLocaleString()} / ${limit.toLocaleString()} tokens) · Click for breakdown`;
+  }
+
+  // Update Popover elements if open
+  const popoverUsed = document.getElementById('popoverUsedTokens');
+  const popoverBar = document.getElementById('popoverProgBar');
+  const popoverMsg = document.getElementById('popoverMsgTokens');
+  const popoverSys = document.getElementById('popoverSysTokens');
+  const popoverTool = document.getElementById('popoverToolTokens');
+
+  if (popoverUsed) popoverUsed.textContent = `${total.toLocaleString()} / ${limit.toLocaleString()} tokens (${pct}%)`;
+  if (popoverBar) {
+    popoverBar.style.width = `${pct}%`;
+    popoverBar.style.background = strokeColor;
+  }
+  if (popoverMsg) popoverMsg.textContent = `${(payload.messagesTokens || 0).toLocaleString()} tok`;
+  if (popoverSys) popoverSys.textContent = `${(payload.systemTokens || 0).toLocaleString()} tok`;
+  if (popoverTool) popoverTool.textContent = `${(payload.toolsTokens || 0).toLocaleString()} tok`;
+}
+
 async function updateContextStats() {
   try {
     const res = await fetch('/api/history/stats');
@@ -44,6 +186,23 @@ async function updateContextStats() {
     const fill = document.getElementById('gaugeBarFill');
     const text = document.getElementById('gaugeText');
     const undoBtn = document.getElementById('undoLastTurnBtn');
+
+    if (data.breakdown) {
+      applyContextUsageUpdate(data.breakdown);
+    } else {
+      applyContextUsageUpdate({
+        total: data.estimatedTokens,
+        limit: data.maxTokens,
+        utilizationPct: data.percentUsed,
+      });
+    }
+
+    const popoverThresh = document.getElementById('popoverThresholdTokens');
+    if (popoverThresh && data.autoCompact) {
+      const eth = data.autoCompact.effectiveThreshold || Math.floor((data.maxTokens || 128000) * 0.8);
+      const pct = Math.round((eth / (data.maxTokens || 128000)) * 100);
+      popoverThresh.textContent = `${pct}% (${eth.toLocaleString()} tok)`;
+    }
 
     if (fill && text) {
       const pct = Math.max(2, Math.min(100, data.percentUsed || 0));
@@ -59,6 +218,7 @@ async function updateContextStats() {
     const pill = document.getElementById('contextLivePill');
     if (pill) {
       const pct = data.percentUsed || 0;
+      const tokenK = ((data.estimatedTokens || 0) / 1000).toFixed(1);
       pill.textContent = `~${tokenK}k tok · ${pct}%`;
       pill.classList.remove('hidden');
       pill.style.color = pct >= 80 ? '#ef4444' : pct >= 50 ? '#f59e0b' : '#10b981';
@@ -94,7 +254,9 @@ async function updateContextStats() {
           `Warm epoch summaries: ${m.epochCount}\n` +
           `Fact ledger: ${m.factCount}\n` +
           `Soft limit: ${m.softLimit} tokens · Hard limit: ${m.hardLimit}\n` +
-          (m.lastCompactAt ? `Last auto-compaction: ${new Date(m.lastCompactAt).toLocaleTimeString()}` : 'No auto-compaction yet');
+          (m.lastCompactAt
+            ? `Last auto-compaction: ${new Date(m.lastCompactAt).toLocaleTimeString()}`
+            : 'No auto-compaction yet');
       }
     }
   } catch (e) {}
@@ -188,11 +350,15 @@ function setupComposer() {
 
   // Textarea auto-resize
   const autoResizeComposer = () => {
-    textarea.style.height = 'auto';
-    textarea.style.height = Math.min(textarea.scrollHeight, 220) + 'px';
+    requestAnimationFrame(() => {
+      textarea.style.height = 'auto';
+      const newHeight = Math.max(44, Math.min(textarea.scrollHeight, 220));
+      textarea.style.height = newHeight + 'px';
+    });
   };
   textarea.addEventListener('input', autoResizeComposer);
   textarea.addEventListener('focus', autoResizeComposer);
+  autoResizeComposer();
 
   // Input listener for Autocomplete triggers (/ and @)
   textarea.addEventListener('input', () => {
@@ -275,7 +441,13 @@ function setupComposer() {
   });
 
   sendBtn.addEventListener('click', handleSendPrompt);
-  stopBtn.addEventListener('click', handleStopAgent);
+  if (stopBtn) {
+    stopBtn.addEventListener('click', () => {
+      if (typeof handleStopAgent === 'function') {
+        handleStopAgent();
+      }
+    });
+  }
 
   // Quick Action Buttons
   if (undoBtn) undoBtn.addEventListener('click', runUndoTurnCommand);
@@ -291,14 +463,30 @@ function setupComposer() {
       handleSendPrompt();
     });
   });
+
+  // Conversation Type Switcher wiring
+  const convTypePickerBtn = document.getElementById('convTypePickerBtn');
+  if (convTypePickerBtn) {
+    convTypePickerBtn.addEventListener('click', cycleConversationType);
+  }
+  const convBar = document.getElementById('composerConvTypeBar');
+  if (convBar) {
+    convBar.querySelectorAll('.conv-type-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        setConversationType(btn.dataset.type);
+      });
+    });
+  }
+
+  setupContextMeter();
 }
 
 // Slash Command Actions
 async function runInitAgentsCommand() {
   const container = document.getElementById('chatMessages');
   const tempRow = document.createElement('div');
-  tempRow.className = 'message-row message-assistant';
-  tempRow.innerHTML = `<div class="bubble-body"><div class="bubble-text">⚙️ Scanning workspace and generating <code>AGENTS.md</code>...</div></div>`;
+  tempRow.className = 'chatgpt-message assistant';
+  tempRow.innerHTML = `<div class="chatgpt-bubble"><div class="chatgpt-bubble-content">⚙️ Scanning workspace and generating <code>AGENTS.md</code>...</div></div>`;
   container.appendChild(tempRow);
   container.scrollTop = container.scrollHeight;
 
@@ -306,7 +494,7 @@ async function runInitAgentsCommand() {
     const res = await fetch('/api/agents/init', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
-      tempRow.querySelector('.bubble-text').innerHTML = `
+      tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
         <div style="border-left: 3px solid #10b981; padding-left: 10px;">
           <h3 style="color: #10b981; margin: 0 0 6px 0;">✅ AGENTS.md Generated Successfully</h3>
           <p>Created <code>AGENTS.md</code> in workspace root with detected tech stack rules.</p>
@@ -317,11 +505,11 @@ async function runInitAgentsCommand() {
       loadFilesTree();
       refreshWorkspaceFilesList();
     } else {
-      tempRow.querySelector('.bubble-text').innerHTML =
+      tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
         `<p style="color: #ef4444;">Failed to generate AGENTS.md: ${escapeHtml(data.error)}</p>`;
     }
   } catch (err) {
-    tempRow.querySelector('.bubble-text').innerHTML =
+    tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
       `<p style="color: #ef4444;">Error: ${escapeHtml(err.message)}</p>`;
   }
   updateContextStats();
@@ -330,8 +518,8 @@ async function runInitAgentsCommand() {
 async function runCompactHistoryCommand() {
   const container = document.getElementById('chatMessages');
   const tempRow = document.createElement('div');
-  tempRow.className = 'message-row message-assistant';
-  tempRow.innerHTML = `<div class="bubble-body"><div class="bubble-text">🧠 Compacting conversation with Tiered Sieve Memory...</div></div>`;
+  tempRow.className = 'chatgpt-message assistant';
+  tempRow.innerHTML = `<div class="chatgpt-bubble"><div class="chatgpt-bubble-content">🧠 Compacting conversation with Tiered Sieve Memory...</div></div>`;
   container.appendChild(tempRow);
   container.scrollTop = container.scrollHeight;
 
@@ -348,7 +536,7 @@ async function runCompactHistoryCommand() {
       if (data.compacted) {
         const epochs = data.compaction?.newEpochs ?? 0;
         const facts = data.compaction?.newFacts ?? 0;
-        tempRow.querySelector('.bubble-text').innerHTML = `
+        tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
           <div style="border-left: 3px solid #6366f1; padding-left: 10px;">
             <h4 style="color: #a5b4fc; margin: 0 0 4px 0;">🧠 Tiered Memory Compacted</h4>
             <p>Auto-generated <strong>${epochs}</strong> epoch summary${epochs === 1 ? '' : 's'} and extracted <strong>${facts}</strong> durable fact${facts === 1 ? '' : 's'}.</p>
@@ -356,11 +544,11 @@ async function runCompactHistoryCommand() {
           </div>
         `;
       } else {
-        tempRow.querySelector('.bubble-text').innerHTML =
+        tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
           `<p>Conversation is under the compaction threshold — resident context is healthily sized (< ${u.softLimit ?? '?'} tokens).</p>`;
       }
     } else {
-      tempRow.querySelector('.bubble-text').innerHTML =
+      tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
         `<p style="color: #ef4444;">Compact error: ${escapeHtml(data.error)}</p>`;
     }
   } catch (err) {
@@ -369,22 +557,123 @@ async function runCompactHistoryCommand() {
       const legacy = await fetch('/api/history/compact', { method: 'POST' });
       const data = await legacy.json();
       if (data.success && data.compactedCount > 0) {
-        tempRow.querySelector('.bubble-text').innerHTML = `
+        tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
           <div style="border-left: 3px solid #6366f1; padding-left: 10px;">
             <h4 style="color: #a5b4fc; margin: 0 0 4px 0;">⚡ Legacy context compacted</h4>
             <p>Compacted <strong>${data.compactedCount}</strong> older tool responses (~${data.tokensSavedEst} tokens saved).</p>
           </div>
         `;
       } else {
-        tempRow.querySelector('.bubble-text').innerHTML =
-          `<p>History is already compact under the legacy path.</p>`;
+        tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `<p>History is already compact under the legacy path.</p>`;
       }
     } catch (err2) {
-      tempRow.querySelector('.bubble-text').innerHTML =
+      tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
         `<p style="color: #ef4444;">Error: ${escapeHtml(err.message)}</p>`;
     }
   }
   updateContextStats();
+}
+
+async function runAutoCompactCommand(commandText = '/autocompact') {
+  const container = document.getElementById('chatMessages');
+  const tempRow = document.createElement('div');
+  tempRow.className = 'chatgpt-message assistant';
+  tempRow.innerHTML = `<div class="chatgpt-bubble"><div class="chatgpt-bubble-content">⚙️ Processing autocompact configuration...</div></div>`;
+  container.appendChild(tempRow);
+  container.scrollTop = container.scrollHeight;
+
+  const parts = commandText.trim().split(/\s+/);
+  const arg = parts.slice(1).join(' ').trim();
+
+  try {
+    if (!arg) {
+      // Query current threshold
+      const res = await fetch('/api/history/autocompact');
+      const data = await res.json();
+      const cfgLabel = data.configured > 0 ? `${data.configured.toLocaleString()} tokens` : 'auto (80% default)';
+      tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
+        <div style="border-left: 3px solid #6366f1; padding-left: 10px;">
+          <h4 style="color: #a5b4fc; margin: 0 0 4px 0;">⚙️ Auto-Compaction Configuration</h4>
+          <p>Effective threshold: <strong>${data.effectiveThreshold.toLocaleString()} tokens</strong> (${data.pctOfLimit}% of ${data.maxTokens.toLocaleString()} ceiling).</p>
+          <p style="font-size: 11px; color: #94a3b8;">Configured value: <code>${cfgLabel}</code>. To change, type <code>/autocompact &lt;tokens&gt;</code> (e.g. <code>/autocompact 64k</code>, <code>/autocompact 120k</code>, or <code>/autocompact auto</code>).</p>
+        </div>
+      `;
+    } else {
+      // Set new threshold
+      const res = await fetch('/api/history/autocompact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: arg }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        const cfgLabel = data.configured > 0 ? `${data.configured.toLocaleString()} tokens` : 'auto (80% default)';
+        tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
+          <div style="border-left: 3px solid #10b981; padding-left: 10px;">
+            <h4 style="color: #10b981; margin: 0 0 4px 0;">✅ Auto-Compaction Threshold Updated</h4>
+            <p>New threshold: <strong>${data.effectiveThreshold.toLocaleString()} tokens</strong> (${data.pctOfLimit}% of ceiling).</p>
+            <p style="font-size: 11px; color: #94a3b8;">Setting saved: <code>${cfgLabel}</code>. Background runs will automatically summarize when context reaches this threshold.</p>
+          </div>
+        `;
+        updateContextStats();
+      } else {
+        tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
+          <p style="color: #ef4444;">Autocompact error: ${escapeHtml(data.error)}</p>
+        `;
+      }
+    }
+  } catch (err) {
+    tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
+      <p style="color: #ef4444;">Error: ${escapeHtml(err.message)}</p>
+    `;
+  }
+}
+
+function setupContextMeter() {
+  const badge = document.getElementById('contextMeterBadge');
+  const popover = document.getElementById('contextUsagePopover');
+  const closeBtn = document.getElementById('closeContextPopoverBtn');
+  const compactNowBtn = document.getElementById('popoverCompactNowBtn');
+  const setAutoBtn = document.getElementById('popoverSetAutoBtn');
+
+  if (badge && popover) {
+    badge.addEventListener('click', e => {
+      e.stopPropagation();
+      popover.classList.toggle('hidden');
+      if (!popover.classList.contains('hidden')) {
+        updateContextStats();
+      }
+    });
+
+    document.addEventListener('click', e => {
+      if (!popover.contains(e.target) && !badge.contains(e.target)) {
+        popover.classList.add('hidden');
+      }
+    });
+  }
+
+  if (closeBtn && popover) {
+    closeBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      popover.classList.add('hidden');
+    });
+  }
+
+  if (compactNowBtn) {
+    compactNowBtn.addEventListener('click', () => {
+      if (popover) popover.classList.add('hidden');
+      runCompactHistoryCommand();
+    });
+  }
+
+  if (setAutoBtn) {
+    setAutoBtn.addEventListener('click', () => {
+      const val = prompt('Enter new autocompact threshold (e.g. 64k, 120k, 1m, or auto):');
+      if (val !== null && val.trim()) {
+        runAutoCompactCommand(`/autocompact ${val.trim()}`);
+      }
+    });
+  }
 }
 
 async function runUndoTurnCommand() {
@@ -399,8 +688,8 @@ async function runUndoTurnCommand() {
 
   const container = document.getElementById('chatMessages');
   const tempRow = document.createElement('div');
-  tempRow.className = 'message-row message-assistant';
-  tempRow.innerHTML = `<div class="bubble-body"><div class="bubble-text">⏪ Rolling back checkpoint...</div></div>`;
+  tempRow.className = 'chatgpt-message assistant';
+  tempRow.innerHTML = `<div class="chatgpt-bubble"><div class="chatgpt-bubble-content">⏪ Rolling back checkpoint...</div></div>`;
   container.appendChild(tempRow);
   container.scrollTop = container.scrollHeight;
 
@@ -411,7 +700,7 @@ async function runUndoTurnCommand() {
       const filesList = (data.reverted || [])
         .map(r => `<li><code>${escapeHtml(r.file)}</code> — <em>${r.action}</em></li>`)
         .join('');
-      tempRow.querySelector('.bubble-text').innerHTML = `
+      tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
         <div style="border-left: 3px solid #f59e0b; padding-left: 10px;">
           <h4 style="color: #fbbf24; margin: 0 0 4px 0;">⏪ Last Turn Undone (Rollback Complete)</h4>
           <p>Reverted modifications for <strong>${(data.reverted || []).length}</strong> file(s):</p>
@@ -422,11 +711,11 @@ async function runUndoTurnCommand() {
       loadFilesTree();
       loadWorkspaceDiff();
     } else {
-      tempRow.querySelector('.bubble-text').innerHTML =
+      tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
         `<p style="color: #f59e0b;">${escapeHtml(data.message || 'No changes to undo')}</p>`;
     }
   } catch (err) {
-    tempRow.querySelector('.bubble-text').innerHTML =
+    tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
       `<p style="color: #ef4444;">Error: ${escapeHtml(err.message)}</p>`;
   }
   updateContextStats();
@@ -435,8 +724,8 @@ async function runUndoTurnCommand() {
 async function runDoctorCommand() {
   const container = document.getElementById('chatMessages');
   const tempRow = document.createElement('div');
-  tempRow.className = 'message-row message-assistant';
-  tempRow.innerHTML = `<div class="bubble-body"><div class="bubble-text">🔍 Running Windows environment diagnostics...</div></div>`;
+  tempRow.className = 'chatgpt-message assistant';
+  tempRow.innerHTML = `<div class="chatgpt-bubble"><div class="chatgpt-bubble-content">🔍 Running Windows environment diagnostics...</div></div>`;
   container.appendChild(tempRow);
   container.scrollTop = container.scrollHeight;
 
@@ -450,14 +739,14 @@ async function runDoctorCommand() {
       })
       .join('');
 
-    tempRow.querySelector('.bubble-text').innerHTML = `
+    tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
       <div style="border-left: 3px solid #6366f1; padding-left: 10px;">
         <h4 style="color: #a5b4fc; margin: 0 0 6px 0;">🔍 Diagnostics Results</h4>
         <div style="display: flex; flex-direction: column; gap: 4px;">${checks}</div>
       </div>
     `;
   } catch (err) {
-    tempRow.querySelector('.bubble-text').innerHTML =
+    tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
       `<p style="color: #ef4444;">Doctor error: ${escapeHtml(err.message)}</p>`;
   }
 }
@@ -465,15 +754,15 @@ async function runDoctorCommand() {
 async function runRepoMapCommand() {
   const container = document.getElementById('chatMessages');
   const tempRow = document.createElement('div');
-  tempRow.className = 'message-row message-assistant';
-  tempRow.innerHTML = `<div class="bubble-body"><div class="bubble-text">📂 Generating workspace repo map...</div></div>`;
+  tempRow.className = 'chatgpt-message assistant';
+  tempRow.innerHTML = `<div class="chatgpt-bubble"><div class="chatgpt-bubble-content">📂 Generating workspace repo map...</div></div>`;
   container.appendChild(tempRow);
   container.scrollTop = container.scrollHeight;
 
   try {
     const res = await fetch('/api/agents/repomap');
     const data = await res.json();
-    tempRow.querySelector('.bubble-text').innerHTML = `
+    tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `
       <div style="border-left: 3px solid #6366f1; padding-left: 10px;">
         <h4 style="color: #a5b4fc; margin: 0 0 4px 0;">📂 Workspace Repo Map</h4>
         <p style="font-size: 11px; color: #94a3b8;">${escapeHtml(data.workspace)}</p>
@@ -481,7 +770,7 @@ async function runRepoMapCommand() {
       </div>
     `;
   } catch (err) {
-    tempRow.querySelector('.bubble-text').innerHTML =
+    tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
       `<p style="color: #ef4444;">Repo Map error: ${escapeHtml(err.message)}</p>`;
   }
 }

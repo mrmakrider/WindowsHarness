@@ -44,7 +44,9 @@ const DEFAULT_SUMMARY_TOKEN_BUDGET = 1600; // cap per generated summary block
 
 // Stop-words used by the deterministic extractive summarizer.
 const STOPWORDS = new Set(
-  'a,an,and,are,as,at,be,but,by,for,from,had,has,have,he,her,his,i,in,into,is,it,its,me,my,not,of,on,or,our,she,so,that,the,their,them,then,there,these,they,this,to,us,was,we,were,what,when,where,which,who,will,with,would,you,your'.split(','),
+  'a,an,and,are,as,at,be,but,by,for,from,had,has,have,he,her,his,i,in,into,is,it,its,me,my,not,of,on,or,our,she,so,that,the,their,them,then,there,these,they,this,to,us,was,we,were,what,when,where,which,who,will,with,would,you,your'.split(
+    ',',
+  ),
 );
 
 /** Normalize text for stable hashing / dedupe. */
@@ -74,11 +76,7 @@ function messageToText(m) {
   if (Array.isArray(m.toolCalls)) {
     for (const c of m.toolCalls) {
       if (c && c.name) {
-        parts.push(
-          `tool:${c.name}${
-            typeof c.arguments === 'string' ? ` ${c.arguments}` : ''
-          }`,
-        );
+        parts.push(`tool:${c.name}${typeof c.arguments === 'string' ? ` ${c.arguments}` : ''}`);
       }
     }
   }
@@ -113,9 +111,50 @@ function tokenize(sentence) {
 function classifySentence(sentence) {
   const s = sentence.toLowerCase();
   const cues = {
-    decision: ['decided', 'we will', "we'll", 'chose', 'chosen', 'going with', 'final answer', 'conclusion', 'agreed', 'the plan', 'i will', "i'll"],
-    fact: ['must', 'always', 'never', 'uses', 'is configured', 'requires', 'returns', 'is a', 'are', 'has', 'project', 'file', 'path', 'command', 'tool', 'default'],
-    open: ['?', 'maybe', 'perhaps', 'could', 'should we', 'open question', 'need to decide', 'todo', 'pending', 'unresolved'],
+    decision: [
+      'decided',
+      'we will',
+      "we'll",
+      'chose',
+      'chosen',
+      'going with',
+      'final answer',
+      'conclusion',
+      'agreed',
+      'the plan',
+      'i will',
+      "i'll",
+    ],
+    fact: [
+      'must',
+      'always',
+      'never',
+      'uses',
+      'is configured',
+      'requires',
+      'returns',
+      'is a',
+      'are',
+      'has',
+      'project',
+      'file',
+      'path',
+      'command',
+      'tool',
+      'default',
+    ],
+    open: [
+      '?',
+      'maybe',
+      'perhaps',
+      'could',
+      'should we',
+      'open question',
+      'need to decide',
+      'todo',
+      'pending',
+      'unresolved',
+    ],
   };
   const tags = [];
   let score = 0;
@@ -197,14 +236,10 @@ export function extractiveSummarizer(epochMessages) {
 /** Serialize a summary object into a compact resident block string. */
 export function summaryToBlock(summary) {
   const lines = [];
-  if (summary.narrative && summary.narrative.length)
-    lines.push(`NARRATIVE: ${summary.narrative.join(' ')}`);
-  if (summary.facts && summary.facts.length)
-    lines.push(`FACTS: ${summary.facts.join(' ')}`);
-  if (summary.decisions && summary.decisions.length)
-    lines.push(`DECISIONS: ${summary.decisions.join(' ')}`);
-  if (summary.openItems && summary.openItems.length)
-    lines.push(`OPEN_ITEMS: ${summary.openItems.join(' ')}`);
+  if (summary.narrative && summary.narrative.length) lines.push(`NARRATIVE: ${summary.narrative.join(' ')}`);
+  if (summary.facts && summary.facts.length) lines.push(`FACTS: ${summary.facts.join(' ')}`);
+  if (summary.decisions && summary.decisions.length) lines.push(`DECISIONS: ${summary.decisions.join(' ')}`);
+  if (summary.openItems && summary.openItems.length) lines.push(`OPEN_ITEMS: ${summary.openItems.join(' ')}`);
   return lines.join('\n');
 }
 
@@ -391,7 +426,8 @@ export class TieredSessionMemory {
   /** Current utilization snapshot. */
   utilization(messages) {
     const tokens = this.estimateResidentTokens(messages);
-    const status = tokens > this.hardLimit ? 'OVER_HARD_LIMIT' : tokens > this.softLimit ? 'OVER_SOFT_LIMIT' : 'HEALTHY';
+    const status =
+      tokens > this.hardLimit ? 'OVER_HARD_LIMIT' : tokens > this.softLimit ? 'OVER_SOFT_LIMIT' : 'HEALTHY';
     return {
       estimatedTokens: tokens,
       softLimit: this.softLimit,
@@ -466,10 +502,7 @@ export class TieredSessionMemory {
 
     const compaction = await this._compactRange(evictable);
     const summaryBlock = summaryToBlock(compaction.mergedSummary);
-    const factsRecall = this.recallFacts(
-      (msgs[msgs.length - 1] && msgs[msgs.length - 1].content) || '',
-      { limit: 3 },
-    );
+    const factsRecall = this.recallFacts((msgs[msgs.length - 1] && msgs[msgs.length - 1].content) || '', { limit: 3 });
 
     const resident = [];
     if (summaryBlock) {

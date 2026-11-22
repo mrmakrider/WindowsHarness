@@ -12,7 +12,7 @@ export function parseJsonc(text) {
   let t = String(text || '').replace(/\/\*[\s\S]*?\*\//g, '');
   t = t
     .split(/\r?\n/)
-    .map((line) => (/^\s*\/\//.test(line) ? '' : line))
+    .map(line => (/^\s*\/\//.test(line) ? '' : line))
     .join('\n');
   return JSON.parse(t);
 }
@@ -55,7 +55,12 @@ function resolveValue(value, workspace) {
 export function loadHarnessConfig(workspace) {
   const located = locateConfigFile(workspace);
   if (!located) {
-    return { workspace, hasConfig: false, message: 'No harness.json / harness.jsonc found in the workspace.' };
+    return {
+      workspace,
+      hasConfig: false,
+      message: 'No harness.json / harness.jsonc found in the workspace.',
+      references: [],
+    };
   }
   try {
     const raw = fs.readFileSync(located.full, 'utf-8');
@@ -73,6 +78,26 @@ export function loadHarnessConfig(workspace) {
       }
     }
 
+    const references = [];
+    if (Array.isArray(parsed.references)) {
+      for (const item of parsed.references) {
+        if (typeof item === 'string' && item.trim()) {
+          const cleanPath = item.trim();
+          references.push({
+            path: cleanPath,
+            title: path.basename(cleanPath),
+          });
+        } else if (item && typeof item === 'object' && typeof item.path === 'string' && item.path.trim()) {
+          const cleanPath = item.path.trim();
+          references.push({
+            path: cleanPath,
+            title: item.title && typeof item.title === 'string' ? item.title.trim() : path.basename(cleanPath),
+            glob: !!item.glob,
+          });
+        }
+      }
+    }
+
     return {
       workspace,
       hasConfig: true,
@@ -82,8 +107,15 @@ export function loadHarnessConfig(workspace) {
       agents: parsed.agents || null,
       permissions: parsed.permissions || null,
       mcpServers: mcpResolved,
+      references,
     };
   } catch (e) {
-    return { workspace, hasConfig: false, configPath: located.rel, error: `Invalid config: ${e.message}` };
+    return {
+      workspace,
+      hasConfig: false,
+      configPath: located.rel,
+      error: `Invalid config: ${e.message}`,
+      references: [],
+    };
   }
 }

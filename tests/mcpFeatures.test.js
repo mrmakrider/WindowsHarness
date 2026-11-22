@@ -4,7 +4,11 @@ import os from 'os';
 import path from 'path';
 import fs from 'fs';
 import { McpClient } from '../server/lib/mcpClient.js';
-import { SseLegacyMcpTransport, McpAuthRequiredError, StreamableHttpMcpTransport } from '../server/lib/httpMcpClient.js';
+import {
+  SseLegacyMcpTransport,
+  McpAuthRequiredError,
+  StreamableHttpMcpTransport,
+} from '../server/lib/httpMcpClient.js';
 import * as oauth from '../server/lib/mcpOAuth.js';
 import { McpReconnectPolicy } from '../server/lib/mcpReconnectPolicy.js';
 import { sanitizeComponent, toolName } from '../server/lib/mcpNames.js';
@@ -89,11 +93,29 @@ function makeSseTransport() {
       // POST to the message endpoint → enqueue the response on the SSE stream.
       const payload = JSON.parse(opts.body);
       if (payload.method === 'initialize') {
-        enqueue(encoder.encode(`data: ${JSON.stringify({ jsonrpc: '2.0', id: payload.id, result: { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'sse', version: '1.0' } } })}\n\n`));
+        enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ jsonrpc: '2.0', id: payload.id, result: { protocolVersion: '2024-11-05', capabilities: {}, serverInfo: { name: 'sse', version: '1.0' } } })}\n\n`,
+          ),
+        );
       } else if (payload.method === 'tools/list') {
-        enqueue(encoder.encode(`data: ${JSON.stringify({ jsonrpc: '2.0', id: payload.id, result: { tools: [{ name: 'sse_tool', description: 'x', inputSchema: { type: 'object' } }] } })}\n\n`));
+        enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ jsonrpc: '2.0', id: payload.id, result: { tools: [{ name: 'sse_tool', description: 'x', inputSchema: { type: 'object' } }] } })}\n\n`,
+          ),
+        );
       }
-      return { ok: true, status: 202, headers: { get: () => 'application/json' }, body: { getReader() { return { read: () => new Promise(r => setTimeout(() => r({ done: true }), 1)) }; } }, text: async () => '' };
+      return {
+        ok: true,
+        status: 202,
+        headers: { get: () => 'application/json' },
+        body: {
+          getReader() {
+            return { read: () => new Promise(r => setTimeout(() => r({ done: true }), 1)) };
+          },
+        },
+        text: async () => '',
+      };
     },
   });
   return { transport, streamQueue, enqueue };
@@ -122,11 +144,25 @@ test('SseLegacyMcpTransport surfaces 401 as McpAuthRequiredError', async () => {
     fetchFn: async () => ({
       ok: false,
       status: 401,
-      headers: { get: k => (String(k).toLowerCase() === 'www-authenticate' ? 'Bearer resource_metadata="https://as/.well-known/oauth-protected-resource"' : null) },
-      body: { getReader() { return { read: () => Promise.resolve({ done: true }) }; } },
+      headers: {
+        get: k =>
+          String(k).toLowerCase() === 'www-authenticate'
+            ? 'Bearer resource_metadata="https://as/.well-known/oauth-protected-resource"'
+            : null,
+      },
+      body: {
+        getReader() {
+          return { read: () => Promise.resolve({ done: true }) };
+        },
+      },
     }),
   });
-  await assert.rejects(() => transport.start(), err => err instanceof McpAuthRequiredError && err.resourceMetadataUrl === 'https://as/.well-known/oauth-protected-resource');
+  await assert.rejects(
+    () => transport.start(),
+    err =>
+      err instanceof McpAuthRequiredError &&
+      err.resourceMetadataUrl === 'https://as/.well-known/oauth-protected-resource',
+  );
 });
 
 // Streamable HTTP 401 should also surface as McpAuthRequiredError.
@@ -253,11 +289,17 @@ test('McpReconnectPolicy persists and selects only previously-connected enabled 
 
   policy.recordConnected('a', 5);
   const candidates = policy.candidates(servers);
-  assert.deepEqual(candidates.map(c => c.id), ['a']);
+  assert.deepEqual(
+    candidates.map(c => c.id),
+    ['a'],
+  );
   assert.equal(policy.load()['a'].toolCount, 5);
 
   policy.remove('a');
-  assert.deepEqual(policy.candidates(servers).map(c => c.id), []);
+  assert.deepEqual(
+    policy.candidates(servers).map(c => c.id),
+    [],
+  );
 });
 
 // ---------------------------------------------------------------------------

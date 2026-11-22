@@ -25,7 +25,7 @@ class BookmarkStore {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
           this.items = parsed.filter(
-            (b) => b && typeof b === 'object' && typeof b.text === 'string' && typeof b.id === 'number',
+            b => b && typeof b === 'object' && typeof b.text === 'string' && typeof b.id === 'number',
           );
         }
       }
@@ -65,12 +65,12 @@ class BookmarkStore {
   }
 
   list({ limit = 500 } = {}) {
-    return this.items.slice(0, limit).map((b) => ({ ...b }));
+    return this.items.slice(0, limit).map(b => ({ ...b }));
   }
 
   remove(id) {
     const before = this.items.length;
-    this.items = this.items.filter((b) => b.id !== Number(id));
+    this.items = this.items.filter(b => b.id !== Number(id));
     const removed = this.items.length < before;
     if (removed) this.save();
     return { success: removed };

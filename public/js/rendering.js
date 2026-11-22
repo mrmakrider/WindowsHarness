@@ -186,7 +186,34 @@ function renderMarkdown(md) {
   // 12. Links
   html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
 
-  // 13. Horizontal Rule
+  // 12b. Source Citation Cards (ChatGPT-style "Source +N" patterns)
+  html = html.replace(
+    /^(Source|Sources?):?\s*$/gm,
+    '<div class="chatgpt-sources"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-3);margin-bottom:6px;">Sources</div>'
+  );
+  html = html.replace(
+    /^([A-Z][A-Za-z0-9 .&-]+)\s*\+\s*(\d+)$/gm,
+    (match, sourceName, count) => {
+      return `\n<div class="chatgpt-source-card">
+        <span class="source-icon">📎</span>
+        <div class="source-content">
+          <div class="source-title">${escapeHtml(sourceName.trim())}</div>
+          <div class="source-count">+${count} more sources</div>
+        </div>
+      </div>\n`;
+    }
+  );
+
+    // 12c. Link Preview Cards (ChatGPT-style link previews)
+  // Detect standalone URLs on their own line and enrich them
+  html = html.replace(/\n(https?:\/\/[^\s<]+)\n/gm, (match, url) => {
+    const token = `%%%LINK_PREVIEW_${Date.now()}_${Math.random().toString(36).slice(2)}%%%`;
+    window.__pendingLinkPreviews = window.__pendingLinkPreviews || [];
+    window.__pendingLinkPreviews.push({ token, url });
+    return `\n${token}\n`;
+  });
+
+// 13. Horizontal Rule
   html = html.replace(/^---$/gm, '<hr style="border:none;border-top:1px solid rgba(255,255,255,0.08);margin:16px 0;">');
 
   // 14. Restore protected tables and code blocks
@@ -222,19 +249,19 @@ function renderMarkdown(md) {
   // Prepend collapsible thinking box if present
   if (extractedThinking.trim()) {
     const thinkBoxHtml = `
-      <div class="thinking-box collapsed">
-        <div class="thinking-header" onclick="this.parentElement.classList.toggle('collapsed'); this.querySelector('.toggle-text').textContent = this.parentElement.classList.contains('collapsed') ? 'Show' : 'Hide';">
-          <div class="thinking-title">
-            <span class="thinking-brain-icon">🧠</span>
-            <span class="thinking-label">Thought Process</span>
-            <span class="thinking-timer done">Reasoning</span>
+      <div class="chatgpt-thinking collapsed">
+        <div class="chatgpt-thinking-header" role="button" tabindex="0" aria-expanded="false" title="Click to view agent thought process">
+          <div class="chatgpt-thinking-title">
+            <span class="chatgpt-thinking-brain">🧠</span>
+            <span class="chatgpt-thinking-label">Thought Process</span>
+            <span class="chatgpt-thinking-timer done">Reasoning</span>
           </div>
-          <div class="thinking-toggle">
+          <div class="chatgpt-thinking-toggle">
             <span class="toggle-text">Show</span>
             <svg class="chevron-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
           </div>
         </div>
-        <div class="thinking-content">${escapeHtml(extractedThinking.trim())}</div>
+        <div class="chatgpt-thinking-content">${escapeHtml(extractedThinking.trim())}</div>
       </div>
     `;
     return thinkBoxHtml + html;
@@ -243,3 +270,52 @@ function renderMarkdown(md) {
   return html;
 }
 
+
+// ── Link Preview Processing ──────────────────────────────────────────
+// Fetches OpenGraph metadata for pending link preview tokens and replaces
+// them with rendered chatgpt-link-preview cards.
+async function processLinkPreviews() {
+  if (!window.__pendingLinkPreviews || window.__pendingLinkPreviews.length === 0) return;
+  const pending = window.__pendingLinkPreviews;
+  window.__pendingLinkPreviews = [];
+
+  for (const { token, url } of pending) {
+    let meta = { url, title: null, description: null, image: null, siteName: null };
+    try {
+      const r = await fetch('/api/link-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      });
+      if (r.ok) meta = await r.json();
+    } catch (e) {
+      /* silent fallback */
+    }
+
+    const cardHtml = `
+      <div class="chatgpt-link-preview">
+        <div class="link-title">${escapeHtml(meta.title || meta.siteName || 'Link')}</div>
+        ${meta.description ? `<div class="link-description">${escapeHtml(meta.description)}</div>` : ''}
+        <a class="link-url" href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(url)}</a>
+      </div>
+    `;
+
+    // Replace token occurrences in the document text nodes
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeValue.includes(token)) nodes.push(node);
+    }
+    for (const n of nodes) {
+      const parent = n.parentElement;
+      const html = n.nodeValue.split(token).join(cardHtml);
+      const temp = document.createElement('div');
+      temp.innerHTML = html;
+      while (temp.firstChild) parent.insertBefore(temp.firstChild, n);
+      parent.removeChild(n);
+    }
+  }
+}
+
+window.processLinkPreviews = processLinkPreviews;

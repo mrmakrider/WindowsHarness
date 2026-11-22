@@ -70,7 +70,9 @@ export async function getGitContext(cwd = process.cwd()) {
         await execGit(`show-ref --verify refs/remotes/origin/${cand}`, cwd);
         base = cand;
         break;
-      } catch { /* try next */ }
+      } catch {
+        /* try next */
+      }
     }
   }
   let commits = [];
@@ -105,9 +107,12 @@ export async function createPullRequest({ token, cwd = process.cwd(), base, head
   }
 
   // Avoid duplicates: return an already-open PR for this head if one exists.
-  const existing = await ghFetch(`/repos/${ctx.owner}/${ctx.repo}/pulls?state=open&head=${encodeURIComponent(`${ctx.owner}:${headBranch}`)}`, {
-    token,
-  });
+  const existing = await ghFetch(
+    `/repos/${ctx.owner}/${ctx.repo}/pulls?state=open&head=${encodeURIComponent(`${ctx.owner}:${headBranch}`)}`,
+    {
+      token,
+    },
+  );
   if (Array.isArray(existing) && existing.length > 0) {
     const pr = existing[0];
     return {
@@ -124,7 +129,7 @@ export async function createPullRequest({ token, cwd = process.cwd(), base, head
     title || (ctx.commits[0] ? ctx.commits[0].replace(/^\w+\s+/, '') : `Merge ${headBranch} into ${baseBranch}`);
   let defaultBody = body;
   if (!defaultBody) {
-    const lines = [...ctx.commits.map((c) => `- ${c.replace(/^\w+\s+/, '')}`)];
+    const lines = [...ctx.commits.map(c => `- ${c.replace(/^\w+\s+/, '')}`)];
     const stat = await execGit(`diff --stat ${baseBranch}...${headBranch}`, cwd).catch(() => '');
     if (stat) {
       lines.push('', '## Changed files', '```', stat, '```');

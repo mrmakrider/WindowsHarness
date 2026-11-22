@@ -14,10 +14,7 @@ export function filterSessions(sessions, q) {
     const title = (s.title || '').toLowerCase();
     const ws = (s.workspace || '').toLowerCase();
     const id = (s.id || '').toLowerCase();
-    const msgsText = (s.messages || [])
-      .map(contentString)
-      .join(' ')
-      .toLowerCase();
+    const msgsText = (s.messages || []).map(contentString).join(' ').toLowerCase();
     return title.includes(query) || ws.includes(query) || id.includes(query) || msgsText.includes(query);
   });
 }

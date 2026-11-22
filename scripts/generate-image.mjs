@@ -22,7 +22,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -249,30 +249,103 @@ async function providerCloudflare(prompt, opts) {
 async function providerOpenAICompat(prompt, opts) {
   const base = (process.env.IMAGE_API_BASE || "https://api.openai.com/v1").replace(/\/$/, "");
   const key = process.env.IMAGE_API_KEY;
-  if (!key) throw new Error("IMAGE_API_KEY env not set for openai-compat provider");
+  const isLocal = /localhost|127\.0\.0\.1|::1/i.test(base);
+  const isExplicitCustom = opts.provider === "custom" || opts.provider === "openai-compat" || Boolean(process.env.IMAGE_API_BASE);
+
+  if (!key && !isLocal && !isExplicitCustom) {
+    console.warn("⚠️ IMAGE_API_KEY not set for openai-compat; falling back to Pollinations keyless generator...");
+    return providerPollinations(prompt, opts);
+  }
+  let endpoint = base;
+  if (endpoint.endsWith("/chat/completions")) endpoint = endpoint.replace(/\/chat\/completions$/, "");
+  if (!endpoint.endsWith("/images/generations")) {
+    endpoint = endpoint.endsWith("/v1") ? `${endpoint}/images/generations` : `${endpoint}/v1/images/generations`;
+  }
   const size = opts.width >= opts.height
     ? (opts.width > opts.height ? "1792x1024" : "1024x1024")
     : "1024x1792";
   const { signal, done } = timedSignal(120000);
   let res;
   try {
-    res = await fetch(base + "/images/generations", {
+    const headers = { "content-type": "application/json" };
+    if (key) {
+      headers["authorization"] = key.startsWith("Bearer ") ? key : "Bearer " + key;
+    }
+    if (process.env.IMAGE_CUSTOM_HEADERS) {
+      try {
+        const extra = typeof process.env.IMAGE_CUSTOM_HEADERS === "string"
+          ? JSON.parse(process.env.IMAGE_CUSTOM_HEADERS)
+          : process.env.IMAGE_CUSTOM_HEADERS;
+        if (extra && typeof extra === "object") Object.assign(headers, extra);
+      } catch {}
+    }
+
+    const payload = {
+      model: opts.model || "agnes-image-2.5-flash",
+      prompt,
+      size,
+      n: 1,
+      response_format: "b64_json",
+    };
+    if (opts.steps) payload.steps = opts.steps;
+    if (opts.cfgScale) payload.guidance_scale = opts.cfgScale;
+    if (opts.negativePrompt) payload.negative_prompt = opts.negativePrompt;
+    if (opts.seed !== undefined && opts.seed !== -1 && opts.seed !== null) payload.seed = opts.seed;
+    if (opts.sampler && opts.sampler !== "auto") payload.sampler_name = opts.sampler;
+    if (opts.format) payload.output_format = opts.format;
+
+    res = await fetch(endpoint, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer " + key },
-      body: JSON.stringify({ model: opts.model, prompt, size, n: 1 }),
+      headers,
+      body: JSON.stringify(payload),
       signal,
     });
+    if (!res.ok && res.status === 400) {
+      // Retry without response_format if rejected by older/strict backends
+      delete payload.response_format;
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        signal,
+      });
+    }
+  } catch (netErr) {
+    if (isExplicitCustom) {
+      throw new Error(`Custom image endpoint ${endpoint} failed: ${netErr.message}`);
+    }
+    console.warn(`⚠️ OpenAI-compatible endpoint ${endpoint} failed: ${netErr.message}. Falling back to Pollinations...`);
+    return providerPollinations(prompt, opts);
   } finally {
     done();
   }
-  if (!res.ok) throw new Error(`OpenAI-compatible HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  if (!res.ok) {
+    const errText = (await res.text()).slice(0, 300);
+    if (isExplicitCustom) {
+      throw new Error(`Custom image endpoint returned HTTP ${res.status}: ${errText}`);
+    }
+    console.warn(`⚠️ OpenAI-compatible returned HTTP ${res.status}: ${errText}. Falling back to Pollinations...`);
+    return providerPollinations(prompt, opts);
+  }
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("image/")) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { buffer: buf, url: "", note: `OpenAI-compatible binary (${opts.model})` };
+  }
   const j = await res.json();
   const d = j.data?.[0];
   let buf;
   if (d?.b64_json) buf = Buffer.from(d.b64_json, "base64");
   else if (d?.url) buf = await fetchBuffer(d.url);
-  else throw new Error("no image in provider response");
-  return { buffer: buf, url: d?.url || "", note: "OpenAI-compatible (API key)" };
+  else if (j.result?.image) buf = Buffer.from(j.result.image, "base64");
+  else {
+    if (isExplicitCustom) {
+      throw new Error("No image data or URL returned by custom image endpoint");
+    }
+    console.warn("⚠️ No image in provider response; falling back to Pollinations...");
+    return providerPollinations(prompt, opts);
+  }
+  return { buffer: buf, url: d?.url || "", note: `OpenAI-compatible /v1/images/generations (${opts.model})` };
 }
 
 // Hugging Face Inference (free tier). Requires free token: HF_TOKEN.
@@ -298,6 +371,66 @@ async function providerHuggingFace(prompt, opts) {
   }
   const buf = Buffer.from(await res.arrayBuffer());
   return { buffer: buf, url: "", note: `Hugging Face (free tier) — ${model}` };
+}
+
+// Custom / OpenAI-compatible / local video generator
+async function providerCustomVideo(prompt, opts) {
+  const base = (process.env.VIDEO_API_BASE || process.env.IMAGE_API_BASE || "http://localhost:8000/v1").replace(/\/+$/, "");
+  const key = process.env.VIDEO_API_KEY || process.env.IMAGE_API_KEY;
+  let endpoint = base;
+  if (!endpoint.endsWith("/videos/generations") && !endpoint.endsWith("/images/generations")) {
+    endpoint = endpoint.endsWith("/v1") ? `${endpoint}/videos/generations` : `${endpoint}/v1/videos/generations`;
+  }
+  const headers = { "content-type": "application/json" };
+  if (key) headers["authorization"] = key.startsWith("Bearer ") ? key : "Bearer " + key;
+  if (process.env.VIDEO_CUSTOM_HEADERS) {
+    try {
+      const extra = typeof process.env.VIDEO_CUSTOM_HEADERS === "string"
+        ? JSON.parse(process.env.VIDEO_CUSTOM_HEADERS)
+        : process.env.VIDEO_CUSTOM_HEADERS;
+      if (extra && typeof extra === "object") Object.assign(headers, extra);
+    } catch {}
+  }
+  const payload = {
+    model: opts.model || "veo-3.0-generate-001",
+    prompt,
+    duration: opts.durationSeconds || opts.duration || 5,
+    resolution: opts.resolution || "720p",
+    fps: opts.fps || 24,
+  };
+  if (opts.motionBucket) payload.motion_bucket_id = opts.motionBucket;
+  if (opts.negativePrompt) payload.negative_prompt = opts.negativePrompt;
+  const { signal, done } = timedSignal(180000);
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Custom video endpoint returned HTTP ${res.status}: ${errText.slice(0, 300)}`);
+    }
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("video/") || ct.includes("application/octet-stream")) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      return { buffer: buf, url: "", note: `Custom Video binary (${opts.model})` };
+    }
+    const j = await res.json();
+    const videoUrl = j.data?.[0]?.url || j.url || j.video_url;
+    if (videoUrl) {
+      const buf = await fetchBuffer(videoUrl);
+      return { buffer: buf, url: videoUrl, note: `Custom Video endpoint (${opts.model})` };
+    }
+    if (j.data?.[0]?.b64_json) {
+      const buf = Buffer.from(j.data[0].b64_json, "base64");
+      return { buffer: buf, url: "", note: `Custom Video b64 (${opts.model})` };
+    }
+    throw new Error("No video url or binary returned by custom video endpoint");
+  } finally {
+    done();
+  }
 }
 
 // fal.ai async video (LTX text-to-video). Requires FAL_KEY (free tier/credits).
@@ -339,6 +472,186 @@ async function providerFalVideo(prompt, opts) {
   return { buffer: buf, url, note: "fal.ai (free tier/credits) — LTX text-to-video" };
 }
 
+// Gemini API — text-to-image (Nano Banana: gemini-2.5-flash-image) and
+// text-to-video (Veo 3). Requires env GEMINI_API_KEY.
+const GEMINI_API_BASE = process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta";
+const GEMINI_IMAGE_MODEL = process.env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
+const GEMINI_VIDEO_MODEL = process.env.GEMINI_VIDEO_MODEL || "veo-3.0-generate-001";
+
+function geminiHeaders() {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("GEMINI_API_KEY env var required for gemini provider");
+  return { "content-type": "application/json", "x-goog-api-key": key };
+}
+
+async function providerGemini(prompt, opts) {
+  const maxAttempts = parseInt(process.env.GEMINI_RETRIES, 10) || 3;
+  let lastErr = "";
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (attempt > 1) await new Promise((r) => setTimeout(r, 2500 * attempt)); // backoff on 429
+    const { signal, done } = timedSignal(180000);
+    let res;
+    try {
+      res = await fetch(
+        `${GEMINI_API_BASE}/models/${encodeURIComponent(opts.model || GEMINI_IMAGE_MODEL)}:generateContent`,
+        {
+          method: "POST",
+          headers: geminiHeaders(),
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseModalities: ["IMAGE"],
+              imageConfig: { aspectRatio: opts.width >= opts.height ? "16:9" : "1:1" },
+            },
+          }),
+          signal,
+        },
+      );
+    } finally {
+      done();
+    }
+    if (res.status === 429 && attempt < maxAttempts) {
+      lastErr = `rate-limited (HTTP 429) — attempt ${attempt}`;
+      continue;
+    }
+    if (!res.ok) {
+      const body = (await res.text()).slice(0, 300);
+      if (res.status === 404) {
+        throw new Error(`Gemini image model "${opts.model || GEMINI_IMAGE_MODEL}" not available for this API key (HTTP 404). Check the model id is supported and enabled in Google AI Studio. ${body}`);
+      }
+      throw new Error(`Gemini HTTP ${res.status}: ${body}`);
+    }
+    const j = await res.json();
+    const part = j?.candidates?.[0]?.content?.parts || [];
+    const img = part.find((p) => p.inlineData && p.inlineData.data);
+    if (!img) throw new Error("Gemini returned no image content");
+    const buf = Buffer.from(img.inlineData.data, "base64");
+    const mime = (img.inlineData.mimeType || "").toLowerCase();
+    const fmt = mime.includes("jpeg") ? "jpg" : mime.includes("webp") ? "webp" : "png";
+    return { buffer: buf, url: "", note: `Gemini (API key) — ${opts.model || GEMINI_IMAGE_MODEL}`, format: fmt };
+  }
+  throw new Error(`Gemini image generation failed after ${maxAttempts} attempts: ${lastErr || "unknown error"}`);
+}
+
+async function providerGeminiVideo(prompt, opts) {
+  const model = opts.model || GEMINI_VIDEO_MODEL;
+  const { signal: s1, done: d1 } = timedSignal(60000);
+  let res;
+  try {
+    res = await fetch(`${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateVideos`, {
+      method: "POST",
+      headers: geminiHeaders(),
+      body: JSON.stringify({ prompt, config: { numberOfVideos: 1, durationSeconds: 8 } }),
+      signal: s1,
+    });
+  } finally {
+    d1();
+  }
+  if (!res.ok) {
+    const t = await res.text();
+    // Veo access is grant-gated; surface a helpful message for 403/400/404.
+    if (res.status === 403 || res.status === 400 || res.status === 404) {
+      throw new Error(`Gemini video model "${model}" not enabled for this API key (HTTP ${res.status}). Veo 3 requires access approval in Google AI Studio; also confirm the model id is correct. ${t.slice(0, 200)}`);
+    }
+    throw new Error(`Gemini video submit HTTP ${res.status}: ${t.slice(0, 200)}`);
+  }
+  const job = await res.json();
+  const opName = job.name;
+  if (!opName) throw new Error("no operation name returned by Gemini video");
+  const pollUrl = `${GEMINI_API_BASE}/${opName}`;
+
+  const deadline = Date.now() + 300000;
+  let state = null;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 5000));
+    const stRes = await fetch(pollUrl, { headers: geminiHeaders() });
+    if (!stRes.ok) throw new Error(`Gemini video poll HTTP ${stRes.status}`);
+    const st = await stRes.json();
+    state = st;
+    if (st.done) break;
+  }
+  if (!state || !state.done) throw new Error("Gemini video generation timed out");
+
+  const vid = state.response?.generatedVideos?.[0] || state.response?.video || state.response;
+  const url = vid?.uri || vid?.url || vid?.video?.uri;
+  if (!url) throw new Error("no video URL in Gemini response");
+  const buf = await fetchBuffer(url);
+  return { buffer: buf, url, note: `Gemini (API key) — ${model}` };
+}
+
+// ── Microsoft MAI Image (Azure AI Foundry API) ─────────────────────────────
+// MAI-Image is Microsoft's photorealistic text-to-image model family. The
+// app's "Microsoft MAI Image (Web)" provider drives your signed-in Microsoft
+// browser session (no API key). This CLI provider uses the Azure AI Foundry
+// OpenAI-compatible image endpoint when credentials are configured:
+//      MAI_FOUNDRY_ENDPOINT + MAI_FOUNDRY_KEY
+const MAI_API_DEFAULT_MODEL = process.env.MAI_API_MODEL || "microsoft/mai-image-2.7";
+const MAI_FOUNDRY_ENDPOINT = process.env.MAI_FOUNDRY_ENDPOINT || process.env.AZURE_ML_ENDPOINT || "";
+const MAI_FOUNDRY_KEY = process.env.MAI_FOUNDRY_KEY || process.env.AZURE_API_KEY || "";
+
+function maiAspectRatio(width, height) {
+  if (!width || !height || width === height) return "1:1";
+  const ratio = width / height;
+  if (ratio >= 1.6) return "16:9";
+  if (ratio >= 1.25) return "3:2";
+  if (ratio <= 0.6) return "9:16";
+  if (ratio <= 0.8) return "2:3";
+  return "4:3";
+}
+
+async function providerMAIFoundry(prompt, opts, endpoint, key) {
+  let route = String(endpoint).replace(/\/+$/, "");
+  if (!route.endsWith("/images/generations")) {
+    route = route.endsWith("/v1") ? `${route}/images/generations` : `${route}/v1/images/generations`;
+  }
+  const size = opts.width >= opts.height
+    ? (opts.width > opts.height ? "1792x1024" : "1024x1024")
+    : "1024x1792";
+  const { signal, done } = timedSignal(120000);
+  let res;
+  try {
+    res = await fetch(route, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "api-key": key,
+        authorization: "Bearer " + key,
+      },
+      body: JSON.stringify({ model: opts.model || MAI_API_DEFAULT_MODEL, prompt, size, n: 1 }),
+      signal,
+    });
+  } finally {
+    done();
+  }
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(`MAI Foundry HTTP ${res.status}: ${t.slice(0, 300)}`);
+  }
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("image/")) {
+    return { buffer: Buffer.from(await res.arrayBuffer()), url: "", note: "MAI via Azure AI Foundry (binary)" };
+  }
+  const j = await res.json().catch(() => null);
+  const d = j?.data?.[0] || j?.result || null;
+  if (d?.b64_json) return { buffer: Buffer.from(d.b64_json, "base64"), url: d.url || "", note: "MAI via Azure AI Foundry" };
+  if (d?.url || j?.url) {
+    const url = d?.url || j.url;
+    const buf = await fetchBuffer(url);
+    return { buffer: buf, url, note: "MAI via Azure AI Foundry" };
+  }
+  throw new Error("no image in MAI Foundry response");
+}
+
+async function providerMAI(prompt, opts) {
+  if (MAI_FOUNDRY_ENDPOINT && MAI_FOUNDRY_KEY) {
+    return providerMAIFoundry(prompt, opts, MAI_FOUNDRY_ENDPOINT, MAI_FOUNDRY_KEY);
+  }
+  throw new Error(
+    "MAI provider needs Azure AI Foundry credentials: set MAI_FOUNDRY_ENDPOINT + MAI_FOUNDRY_KEY. " +
+    "In the app, use the 'Microsoft MAI Image (Web)' provider, which generates through your signed-in Microsoft browser session (no API key)."
+  );
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args["list-models"]) {
@@ -354,36 +667,95 @@ async function main() {
     process.exit(2);
   }
   const cfg = loadConfig();
-  const provider = argString(args.provider, cfg.defaultProvider || "pollinations");
+  let provider = argString(args.provider, cfg.defaultProvider || "auto");
   const videoMode = !!args.video;
+  let videoProvider = argString(args.vmodel, "auto");
+  const modelArg = argString(args.model, "");
+
+  // Auto-resolve provider if set to "auto"
+  if (provider === "auto" || !provider) {
+    if (modelArg && (modelArg.includes("microsoft/mai") || modelArg.includes("mai-image") || modelArg.includes("mai-"))) {
+      provider = "mai";
+    } else if (modelArg && (modelArg.startsWith("@cf/") || Object.keys(CF_IMAGE_MODELS).includes(modelArg)) && process.env.CF_API_TOKEN && process.env.CF_ACCOUNT_ID) {
+      provider = "cloudflare";
+    } else if (modelArg && (modelArg.includes("gemini") || modelArg.includes("imagen")) && process.env.GEMINI_API_KEY) {
+      provider = "gemini";
+    } else if (modelArg && (modelArg.includes("stability") || modelArg.includes("hf-")) && process.env.HF_TOKEN) {
+      provider = "huggingface";
+    } else if (process.env.IMAGE_API_KEY || (modelArg && (modelArg.includes("agnes") || modelArg.includes("dall-e") || modelArg.includes("openai")))) {
+      provider = "openai-compat";
+    } else if (process.env.CF_API_TOKEN && process.env.CF_ACCOUNT_ID) {
+      provider = "cloudflare";
+    } else {
+      provider = "pollinations";
+    }
+  }
+
+  if (videoProvider === "auto" || !videoProvider) {
+    if (modelArg && modelArg.includes("veo") && process.env.GEMINI_API_KEY) {
+      videoProvider = "gemini";
+    } else if (process.env.FAL_KEY) {
+      videoProvider = "fal";
+    } else if (process.env.GEMINI_API_KEY) {
+      videoProvider = "gemini";
+    } else {
+      videoProvider = "fal";
+    }
+  }
 
   const PROVIDER_FN = {
+    custom: providerOpenAICompat,
     pollinations: providerPollinations,
     "openai-compat": providerOpenAICompat,
     cloudflare: providerCloudflare,
     huggingface: providerHuggingFace,
+    gemini: providerGemini,
+    mai: providerMAI,
   };
   const VIDEO_PROVIDER_FN = {
+    custom: providerCustomVideo,
+    "openai-compat": providerCustomVideo,
     fal: providerFalVideo,
+    gemini: providerGeminiVideo,
   };
   if (!videoMode && !PROVIDER_FN[provider]) {
-    throw new Error(`unknown provider "${provider}" (pollinations | openai-compat | cloudflare | huggingface)`);
+    provider = "pollinations";
   }
+  if (!videoProvider) videoProvider = argString(args.vmodel, "fal");
+  const defaultImageModel = cfg[provider + "Model"] ||
+    (provider === "cloudflare" ? "flux-2-dev" :
+      provider === "openai-compat" ? "dall-e-3" :
+      provider === "gemini" ? GEMINI_IMAGE_MODEL :
+      provider === "huggingface" ? "stabilityai/stable-diffusion-xl-base-1.0" :
+      provider === "mai" ? MAI_API_DEFAULT_MODEL : "flux");
+  const defaultVideoModel = videoProvider === "gemini" ? GEMINI_VIDEO_MODEL : "fal-ai/ltx-video/v2/text-to-video";
   const opts = {
     prompt,
     provider,
     width: argNumber(args.width, 1024),
     height: argNumber(args.height, 1024),
     seed: argNumber(args.seed, Math.floor(Math.random() * 1e6)),
-    model: argString(args.model, videoMode ? "fal-ai/ltx-video/v2/text-to-video" : (cfg[provider + "Model"] || (provider === "cloudflare" ? "flux-2-dev" : (provider === "openai-compat" ? "dall-e-3" : "flux")))),
+    model: argString(args.model, videoMode ? defaultVideoModel : defaultImageModel),
     out: argString(args.out, null), // optional; else auto-named with detected extension
     enhance: args.enhance === undefined ? true : String(args.enhance).toLowerCase() !== "false",
+    steps: argNumber(args.steps, null),
+    cfgScale: argNumber(args.cfgScale, argNumber(args["cfg-scale"], null)),
+    sampler: argString(args.sampler, ""),
+    negativePrompt: argString(args.negativePrompt, argString(args["negative-prompt"], "")),
+    format: argString(args.format, ""),
+    durationSeconds: argNumber(args.durationSeconds, argNumber(args.duration, 5)),
+    resolution: argString(args.resolution, "720p"),
+    fps: argNumber(args.fps, 24),
+    motionBucket: argNumber(args.motionBucket, argNumber(args["motion-bucket"], 127)),
   };
 
-  const prov = videoMode ? VIDEO_PROVIDER_FN[argString(args.vmodel, "fal")] : PROVIDER_FN[provider];
-  if (!prov) throw new Error(`unknown video provider "${argString(args.vmodel, "fal")}" (fal)`);
+  const prov = videoMode ? VIDEO_PROVIDER_FN[videoProvider] : PROVIDER_FN[provider];
+  if (!prov) {
+    const knownVideo = Object.keys(VIDEO_PROVIDER_FN).join(" | ");
+    throw new Error(`unknown video provider "${videoProvider}" (${knownVideo})`);
+  }
   const res = await prov(prompt, opts);
-  const detected = videoMode ? sniffVideoExt(res.buffer) : sniffExt(res.buffer);
+  const detected = res.format || (videoMode ? sniffVideoExt(res.buffer) : sniffExt(res.buffer));
 
   let outPath;
   if (opts.out) {
@@ -400,7 +772,7 @@ async function main() {
     kind: videoMode ? "video" : "image",
     file: path.relative(ROOT, outPath).replace(/\\/g, "/"),
     abs: outPath,
-    provider: videoMode ? "fal" : provider,
+    provider: videoMode ? (videoProvider || "custom") : provider,
     model: opts.model,
     seed: opts.seed,
     width: opts.width,
@@ -413,9 +785,13 @@ async function main() {
   console.error(`wrote ${outPath} (${fs.statSync(outPath).size} bytes)`);
 }
 
-main().then(() => {
-  process.exitCode = 0;
-}).catch((e) => {
-  console.error("error: " + e.message);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().then(() => {
+    process.exitCode = 0;
+  }).catch((e) => {
+    console.error("error: " + e.message);
+    process.exitCode = 1;
+  });
+}
+
+export { providerMAI, maiAspectRatio, providerMAIFoundry, MAI_API_DEFAULT_MODEL };

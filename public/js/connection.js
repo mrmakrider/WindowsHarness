@@ -43,6 +43,13 @@ function updateConnectionStatus(online) {
     dot.style.backgroundColor = '#ef4444';
     text.textContent = 'Reconnecting...';
   }
+  // Keep the status-bar engine indicator in sync.
+  const barText = document.getElementById('statusbarEngineText');
+  const barDot = document.getElementById('statusbarEngineDot');
+  if (barText && barDot) {
+    barText.textContent = online ? 'Engine Online' : 'Engine Connecting…';
+    barDot.classList.toggle('online', !!online);
+  }
 }
 
 // Navigation Tabs
@@ -74,10 +81,13 @@ function setupNavigation() {
       if (tab.dataset.tab === 'diffs') loadWorkspaceDiff();
       if (tab.dataset.tab === 'upstream') checkUpstreamStatus();
       if (tab.dataset.tab === 'preview') {
-        refreshBrowserState();
-        startBrowserScreencast();
+        if (typeof refreshTabs === 'function') refreshTabs();
+        if (typeof refreshBrowserState === 'function') refreshBrowserState();
+        if (typeof startBrowserScreencast === 'function') startBrowserScreencast();
+        const previewImg = document.getElementById('browserLiveScreenshot');
+        if (previewImg) previewImg.src = `/api/browser/preview?t=${Date.now()}`;
       } else if (!isSplitModeActive) {
-        stopBrowserScreencast();
+        if (typeof stopBrowserScreencast === 'function') stopBrowserScreencast();
       }
       if (tab.dataset.tab === 'skills') loadSkillsHub();
       if (tab.dataset.tab === 'history') loadHistoryTab();
@@ -101,26 +111,36 @@ function setupNavigation() {
   }
 
   // Top header quick clicks
-  document.getElementById('agentModeBtn').addEventListener('click', toggleAgentMode);
-  document.getElementById('permissionModeBtn').addEventListener('click', cyclePermissionMode);
-  document.getElementById('modelPickerBtn').addEventListener('click', () => openSettingsModal());
-  document.getElementById('upstreamBtn').addEventListener('click', () => {
-    document.querySelector('.nav-tab[data-tab="upstream"]').click();
-  });
-  document.getElementById('quickSyncBtn').addEventListener('click', e => {
-    e.stopPropagation();
-    syncUpstreamNow();
-  });
-  document.getElementById('workspaceBtn').addEventListener('click', () => openProjectModal());
+  const agentModeBtn = document.getElementById('agentModeBtn');
+  if (agentModeBtn) agentModeBtn.addEventListener('click', toggleAgentMode);
+  const permissionModeBtn = document.getElementById('permissionModeBtn');
+  if (permissionModeBtn) permissionModeBtn.addEventListener('click', cyclePermissionMode);
+  const modelPickerBtn = document.getElementById('modelPickerBtn');
+  if (modelPickerBtn) modelPickerBtn.addEventListener('click', () => openSettingsModal());
+  const upstreamBtn = document.getElementById('upstreamBtn');
+  if (upstreamBtn) {
+    upstreamBtn.addEventListener('click', () => {
+      document.querySelector('.nav-tab[data-tab="upstream"]')?.click();
+    });
+  }
+  const quickSyncBtn = document.getElementById('quickSyncBtn');
+  if (quickSyncBtn) {
+    quickSyncBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      syncUpstreamNow();
+    });
+  }
+  const workspaceBtn = document.getElementById('workspaceBtn');
+  if (workspaceBtn) workspaceBtn.addEventListener('click', () => openProjectModal());
   const welcomeSwitchBtn = document.getElementById('welcomeSwitchBtn');
   if (welcomeSwitchBtn) welcomeSwitchBtn.addEventListener('click', () => openProjectModal());
   const composerSwitchBtn = document.getElementById('composerSwitchBtn');
   if (composerSwitchBtn) composerSwitchBtn.addEventListener('click', () => openProjectModal());
-  document.getElementById('clearChatBtn').addEventListener('click', clearChatHistory);
+  const clearChatBtn = document.getElementById('clearChatBtn');
+  if (clearChatBtn) clearChatBtn.addEventListener('click', clearChatHistory);
 
   const cmdPaletteBtn = document.getElementById('openCmdPaletteBtn');
   if (cmdPaletteBtn) cmdPaletteBtn.addEventListener('click', openCommandPalette);
   const soundBtn = document.getElementById('toggleSoundBtn');
   if (soundBtn) soundBtn.addEventListener('click', toggleSoundFX);
 }
-

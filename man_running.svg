@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="100%" height="100%" role="img" aria-label="Vector illustration of a man running with speed trails">
+  <defs>
+    <!-- Background Gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1120" />
+      <stop offset="50%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#030712" />
+    </linearGradient>
+
+    <!-- Glowing Accents -->
+    <linearGradient id="cyanGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="1" />
+    </linearGradient>
+
+    <linearGradient id="roseGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f43f5e" stop-opacity="0" />
+      <stop offset="100%" stop-color="#f43f5e" stop-opacity="0.8" />
+    </linearGradient>
+
+    <!-- Body Gradients -->
+    <linearGradient id="torsoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e0f2fe" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+
+    <linearGradient id="frontLimbGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+
+    <linearGradient id="backLimbGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+
+    <!-- Glow Filter -->
+    <filter id="neonBlur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="6" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background Canvas -->
+  <rect width="800" height="500" rx="16" fill="url(#bgGrad)" stroke="#1e293b" stroke-width="2" />
+
+  <!-- Speed Grid Floor -->
+  <g opacity="0.3">
+    <line x1="0" y1="380" x2="800" y2="380" stroke="#38bdf8" stroke-width="2" />
+    <line x1="0" y1="410" x2="800" y2="410" stroke="#1e293b" stroke-width="1.5" />
+    <line x1="0" y1="450" x2="800" y2="450" stroke="#1e293b" stroke-width="1" />
+    
+    <!-- Perspective Grid Lines -->
+    <line x1="400" y1="380" x2="100" y2="500" stroke="#1e293b" stroke-width="1" />
+    <line x1="500" y1="380" x2="350" y2="500" stroke="#1e293b" stroke-width="1" />
+    <line x1="600" y1="380" x2="600" y2="500" stroke="#1e293b" stroke-width="1" />
+    <line x1="700" y1="380" x2="850" y2="500" stroke="#1e293b" stroke-width="1" />
+  </g>
+
+  <!-- Motion Trails / Speed Dash Lines -->
+  <g filter="url(#neonBlur)">
+    <path d="M 50 180 L 320 180" stroke="url(#cyanGlow)" stroke-width="3" stroke-linecap="round" opacity="0.6" />
+    <path d="M 120 220 L 360 220" stroke="url(#cyanGlow)" stroke-width="2" stroke-linecap="round" opacity="0.8" />
+    <path d="M 80 260 L 330 260" stroke="url(#roseGlow)" stroke-width="4" stroke-linecap="round" opacity="0.7" />
+    <path d="M 160 300 L 410 300" stroke="url(#cyanGlow)" stroke-width="3" stroke-linecap="round" opacity="0.5" />
+    <path d="M 220 140 L 340 140" stroke="url(#roseGlow)" stroke-width="2" stroke-linecap="round" opacity="0.6" />
+  </g>
+
+  <!-- Ground Impact Ripple -->
+  <ellipse cx="505" cy="380" rx="35" ry="8" fill="none" stroke="#38bdf8" stroke-width="2" opacity="0.6" filter="url(#neonBlur)" />
+
+  <!-- RUNNER FIGURE -->
+  <g id="runner" transform="translate(40, -10)">
+
+    <!-- 1. BACK LIMBS (Left Arm & Left Leg) -->
+    <!-- Left Leg (Rear) -->
+    <g stroke="url(#backLimbGrad)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+      <!-- Thigh -->
+      <line x1="360" y1="270" x2="280" y2="330" />
+      <!-- Calf -->
+      <line x1="280" y1="330" x2="210" y2="345" />
+    </g>
+
+    <!-- Left Arm (Rear) -->
+    <g stroke="url(#backLimbGrad)" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+      <!-- Upper Arm -->
+      <line x1="390" y1="190" x2="310" y2="230" />
+      <!-- Forearm -->
+      <line x1="310" y1="230" x2="260" y2="210" />
+    </g>
+
+    <!-- 2. TORSO & SPINE -->
+    <path d="M 360 270 L 395 185" stroke="url(#torsoGrad)" stroke-width="32" stroke-linecap="round" filter="url(#neonBlur)" />
+
+    <!-- 3. HEAD & VISOR -->
+    <g filter="url(#neonBlur)">
+      <!-- Head Base -->
+      <circle cx="430" cy="145" r="24" fill="#e0f2fe" />
+      <!-- Cyber Visor / Accent -->
+      <path d="M 432 135 L 452 142 L 442 154 Z" fill="#f43f5e" />
+    </g>
+
+    <!-- 4. FRONT LIMBS (Right Arm & Right Leg) -->
+    <!-- Right Leg (Front Stride) -->
+    <g stroke="url(#frontLimbGrad)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" filter="url(#neonBlur)">
+      <!-- Thigh -->
+      <line x1="360" y1="270" x2="435" y2="315" />
+      <!-- Calf -->
+      <line x1="435" y1="315" x2="465" y2="390" />
+    </g>
+
+    <!-- Right Arm (Front Swing) -->
+    <g stroke="url(#frontLimbGrad)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" filter="url(#neonBlur)">
+      <!-- Upper Arm -->
+      <line x1="395" y1="185" x2="455" y2="225" />
+      <!-- Forearm -->
+      <line x1="455" y1="225" x2="495" y2="185" />
+    </g>
+
+    <!-- Joint Accents -->
+    <circle cx="360" cy="270" r="8" fill="#38bdf8" filter="url(#neonBlur)" />
+    <circle cx="395" cy="185" r="7" fill="#38bdf8" filter="url(#neonBlur)" />
+    <circle cx="435" cy="315" r="6" fill="#818cf8" />
+  </g>
+
+  <!-- Speed Particles -->
+  <g fill="#38bdf8" opacity="0.8" filter="url(#neonBlur)">
+    <circle cx="280" cy="190" r="3" />
+    <circle cx="240" cy="250" r="4" />
+    <circle cx="210" cy="310" r="2.5" />
+    <circle cx="180" cy="160" r="3.5" />
+    <circle cx="310" cy="360" r="3" />
+    <circle cx="580" cy="170" r="2.5" fill="#f43f5e" />
+    <circle cx="540" cy="230" r="3" fill="#f43f5e" />
+  </g>
+</svg>

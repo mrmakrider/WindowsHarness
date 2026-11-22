@@ -15,13 +15,26 @@
 
 const CHARS_PER_TOKEN = 4;
 
-/** Rough token estimate for a single text string. */
+/** @typedef {Object} ChatMessage
+ * @property {string} role - message role (system, user, assistant, tool)
+ * @property {string} [content] - message text content
+ * @property {string} [thinking] - model thinking/reasoning text
+ * @property {Array<{name:string, arguments:object|string}>} [toolCalls] - tool invocations
+ */
+
+/** Rough token estimate for a single text string (~1 token per 4 chars).
+ * @param {string|null|undefined} text
+ * @returns {number}
+ */
 export function estimateTokens(text) {
   if (text === null || text === undefined) return 0;
   return Math.ceil(String(text).length / CHARS_PER_TOKEN);
 }
 
-/** Rough token estimate for an array of chat messages. */
+/** Rough token estimate for an array of chat messages.
+ * @param {Array<ChatMessage>} messages
+ * @returns {number}
+ */
 export function estimateMessagesTokens(messages) {
   if (!Array.isArray(messages)) return 0;
   let total = 0;
@@ -42,9 +55,15 @@ export function estimateMessagesTokens(messages) {
   return total;
 }
 
+/** @typedef {Object} PerMessageToken
+ * @property {number} index
+ * @property {string} role
+ * @property {number} tokens
+ */
+
 /**
  * Measure context usage breakdown per message.
- * @returns {Array<{index:number, role:string, tokens:number}>}
+ * @returns {Array<PerMessageToken>}
  */
 export function perMessageTokens(messages) {
   return (messages || []).map((m, i) => ({
@@ -53,6 +72,19 @@ export function perMessageTokens(messages) {
     tokens: estimateMessagesTokens([m]),
   }));
 }
+
+/** @typedef {Object} CompactOptions
+ * @property {number} [softLimit=120000] - target max estimated tokens
+ * @property {number} [keepRecent=6] - messages to always retain at the tail
+ * @property {number} [hardLimit=180000] - absolute never-exceed ceiling
+ */
+
+/** @typedef {Object} CompactResult
+ * @property {Array<ChatMessage>} messages - compacted message list
+ * @property {number} originalTokens - estimated tokens before compaction
+ * @property {number} compactedTokens - estimated tokens after compaction
+ * @property {number} dropped - count of messages removed
+ */
 
 /**
  * Compact a message list so its estimated total stays under `softLimit`.
@@ -64,13 +96,9 @@ export function perMessageTokens(messages) {
  *  - Old turns in the middle are compacted away first, oldest-first, but we
  *    never drop messages that are the latest user message for a continuation.
  *
- * @param {Array} messages - chat messages (role/content)
- * @param {object} [opts]
- * @param {number} [opts.softLimit=120000] - target max estimated tokens
- * @param {number} [opts.keepRecent=6] - messages to always retain at the tail
- * @param {number} [opts.hardLimit=180000] - absolute never-exceed ceiling
- * @returns {{messages:Array, originalTokens:number, compactedTokens:number,
- *            dropped:number}}
+ * @param {Array<ChatMessage>} messages - chat messages (role/content)
+ * @param {CompactOptions} [opts]
+ * @returns {CompactResult}
  */
 export function compactMessages(messages, opts = {}) {
   const softLimit = opts.softLimit ?? 120000;
@@ -119,8 +147,7 @@ export function summarizeContext(messages, opts = {}) {
   const hardLimit = opts.hardLimit ?? 180000;
   const tokens = estimateMessagesTokens(messages);
   const perMessage = perMessageTokens(messages);
-  const status =
-    tokens > hardLimit ? 'OVER_HARD_LIMIT' : tokens > softLimit ? 'OVER_SOFT_LIMIT' : 'HEALTHY';
+  const status = tokens > hardLimit ? 'OVER_HARD_LIMIT' : tokens > softLimit ? 'OVER_SOFT_LIMIT' : 'HEALTHY';
   return {
     estimatedTokens: tokens,
     softLimit,
@@ -132,4 +159,89 @@ export function summarizeContext(messages, opts = {}) {
   };
 }
 
-export default { estimateTokens, estimateMessagesTokens, compactMessages, summarizeContext };
+/**
+ * AutoCompaction policy matching upstream AndroidHarness #16 specification.
+ * Parses user strings ('auto', '64k', '120k', '1m', 'default', 'reset')
+ * and calculates the effective compaction trigger threshold.
+ */
+export const AutoCompaction = {
+  /**
+   * Parse a user or config compaction threshold.
+   * @param {string|number} str
+   * @returns {number} 0 means auto (80% default), >0 means explicit token count.
+   */
+  parse(str) {
+    if (str === null || str === undefined) return 0;
+    const s = String(str).trim().toLowerCase();
+    if (!s || s === 'auto' || s === 'default' || s === 'reset' || s === '0') return 0;
+
+    let multiplier = 1;
+    let numStr = s;
+    if (numStr.endsWith('million') || numStr.endsWith('m')) {
+      multiplier = 1000000;
+      numStr = numStr.replace(/(million|m)$/, '').trim();
+    } else if (numStr.endsWith('thousand') || numStr.endsWith('k')) {
+      multiplier = 1000;
+      numStr = numStr.replace(/(thousand|k)$/, '').trim();
+    }
+
+    const n = parseFloat(numStr);
+    if (isNaN(n) || n <= 0) {
+      throw new Error(`Invalid autocompact value "${str}". Use e.g. 64k, 120k, 1m, or auto.`);
+    }
+
+    const tokens = Math.floor(n * multiplier);
+    if (tokens < 1024) {
+      throw new Error(`Autocompact threshold too low (${tokens}). Minimum is 1,024 tokens.`);
+    }
+    return tokens;
+  },
+
+  /**
+   * Compute the effective trigger threshold.
+   * @param {number} configured - Configured value (0 = auto).
+   * @param {number} [contextLimit=128000] - Total context window limit.
+   * @param {number} [outputTokens=4096] - Model output reserve tokens.
+   * @returns {number} The token count at which compaction should trigger.
+   */
+  threshold(configured = 0, contextLimit = 128000, outputTokens = 4096) {
+    const limit = contextLimit > 0 ? contextLimit : 128000;
+    if (!configured || configured <= 0) {
+      return Math.floor(limit * 0.8);
+    }
+    const reserve = Math.min(Math.floor(limit / 2), Math.max(Math.floor(limit / 20), outputTokens));
+    return Math.min(configured, limit - reserve);
+  },
+};
+
+/**
+ * Detailed 4-bucket token estimation matching upstream AndroidHarness.
+ * (messagesTokens, systemTokens, toolsTokens, metaTokens = 256).
+ */
+export function estimateContext(messages = [], systemPrompt = '', toolSchemas = [], maxLimit = 128000) {
+  const messagesTokens = estimateMessagesTokens(messages);
+  const systemTokens = estimateTokens(systemPrompt);
+  const toolsTokens = estimateTokens(typeof toolSchemas === 'string' ? toolSchemas : JSON.stringify(toolSchemas || []));
+  const metaTokens = 256;
+  const total = messagesTokens + systemTokens + toolsTokens + metaTokens;
+  const limit = maxLimit > 0 ? maxLimit : 128000;
+  const utilizationPct = Math.min(100, Math.round((total / limit) * 1000) / 10);
+  return {
+    messagesTokens,
+    systemTokens,
+    toolsTokens,
+    metaTokens,
+    total,
+    limit,
+    utilizationPct,
+  };
+}
+
+export default {
+  estimateTokens,
+  estimateMessagesTokens,
+  compactMessages,
+  summarizeContext,
+  estimateContext,
+  AutoCompaction,
+};

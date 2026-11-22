@@ -418,8 +418,85 @@ function setupChatSessions() {
   });
 }
 
+function renderWelcomeCard(container) {
+  if (!container) container = document.getElementById('chatMessages');
+  if (!container) return;
+
+  container.innerHTML = `
+    <div class="chat-virtual-content" id="virtualContent">
+      <div class="welcome-card">
+        <div class="welcome-hero">
+          <div class="welcome-icon-glow">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+            </svg>
+          </div>
+          <div class="welcome-hero-text">
+            <span class="welcome-eyebrow">Autonomous AI Engineering Studio</span>
+            <h2>What would you like to build?</h2>
+            <p>Windows Harness plans, executes PowerShell commands, modifies files, and verifies changes with native Edge automation.</p>
+          </div>
+        </div>
+        <div class="active-folder-badge">
+          <span class="folder-pin">📁 Active Workspace:</span>
+          <span class="folder-path-display font-mono" id="welcomeFolderText">${escapeHtml(currentSettings.currentWorkspace || 'D:\\Windows Harness')}</span>
+          <button class="btn-text-action" id="welcomeSwitchBtn">Change Workspace</button>
+        </div>
+        <div class="welcome-grid-suggestions">
+          <button class="suggestion-tile chip-btn" data-prompt="/doctor">
+            <div class="tile-icon">🩺</div>
+            <div class="tile-text">
+              <span class="tile-title">Health Check</span>
+              <span class="tile-desc">Verify PowerShell, Git, Node & Python</span>
+            </div>
+          </button>
+          <button class="suggestion-tile chip-btn" data-prompt="List all files in the workspace and explain the project structure.">
+            <div class="tile-icon">📂</div>
+            <div class="tile-text">
+              <span class="tile-title">Explore Workspace</span>
+              <span class="tile-desc">Scan architecture & key entrypoints</span>
+            </div>
+          </button>
+          <button class="suggestion-tile chip-btn" data-prompt="/init">
+            <div class="tile-icon">⚡</div>
+            <div class="tile-text">
+              <span class="tile-title">Generate AGENTS.md</span>
+              <span class="tile-desc">Detect tech stack & create agent rules</span>
+            </div>
+          </button>
+          <button class="suggestion-tile chip-btn" data-prompt="Create an interactive HTML5 dashboard concept with preview.">
+            <div class="tile-icon">🎨</div>
+            <div class="tile-text">
+              <span class="tile-title">Build Web Prototype</span>
+              <span class="tile-desc">Generate interactive UI with Edge preview</span>
+            </div>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Re-bind quick chips and welcome card switch button
+  container.querySelectorAll('.chip-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const textarea = document.getElementById('composerInput');
+      if (textarea) textarea.value = btn.dataset.prompt;
+      handleSendPrompt();
+    });
+  });
+  const newWelcomeSwitchBtn = container.querySelector('#welcomeSwitchBtn');
+  if (newWelcomeSwitchBtn) {
+    newWelcomeSwitchBtn.addEventListener('click', () => openProjectModal());
+  }
+}
+window.renderWelcomeCard = renderWelcomeCard;
+
 async function createNewChat() {
-  // Automatically archive the previous chat to sessions if it has messages
+  if (window.convTabs && typeof window.convTabs.createNewChatTab === 'function') {
+    return await window.convTabs.createNewChatTab();
+  }
+
+  // Fallback only if convTabs is not loaded
   if (chatHistory && chatHistory.length > 0) {
     await saveCurrentSessionToArchive();
   }
@@ -467,73 +544,8 @@ async function createNewChat() {
 
   // Clear chat window & render clean welcome card (modern hero layout)
   const container = document.getElementById('chatMessages');
-  container.innerHTML = `
-    <div class="welcome-card">
-      <div class="welcome-hero">
-        <div class="welcome-icon-glow">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
-          </svg>
-        </div>
-        <div class="welcome-hero-text">
-          <span class="welcome-eyebrow">Autonomous AI Engineering Studio</span>
-          <h2>What would you like to build?</h2>
-          <p>Windows Harness plans, executes PowerShell commands, modifies files, and verifies changes with native Edge automation.</p>
-        </div>
-      </div>
-      <div class="active-folder-badge">
-        <span class="folder-pin">📍 Active Workspace:</span>
-        <span class="folder-path-display font-mono" id="welcomeFolderText">${escapeHtml(currentSettings.currentWorkspace || 'D:\\Windows Harness')}</span>
-        <button class="btn-text-action" id="welcomeSwitchBtn">Change Workspace</button>
-      </div>
-      <div class="welcome-grid-suggestions">
-        <button class="suggestion-tile chip-btn" data-prompt="/doctor">
-          <div class="tile-icon">🩺</div>
-          <div class="tile-text">
-            <span class="tile-title">Health Check</span>
-            <span class="tile-desc">Verify PowerShell, Git, Node & Python</span>
-          </div>
-        </button>
-        <button class="suggestion-tile chip-btn" data-prompt="List all files in the workspace and explain the project structure.">
-          <div class="tile-icon">📂</div>
-          <div class="tile-text">
-            <span class="tile-title">Explore Workspace</span>
-            <span class="tile-desc">Scan architecture & key entrypoints</span>
-          </div>
-        </button>
-        <button class="suggestion-tile chip-btn" data-prompt="/init">
-          <div class="tile-icon">⚡</div>
-          <div class="tile-text">
-            <span class="tile-title">Initialize Project</span>
-            <span class="tile-desc">Generate HARNESS.md project guide</span>
-          </div>
-        </button>
-        <button class="suggestion-tile chip-btn" data-prompt="Check the latest commits and updates from Sanuu7/AndroidHarness upstream.">
-          <div class="tile-icon">🔄</div>
-          <div class="tile-text">
-            <span class="tile-title">Check Upstream</span>
-            <span class="tile-desc">Compare commits with AndroidHarness</span>
-          </div>
-        </button>
-      </div>
-    </div>
-  `;
+  renderWelcomeCard(container);
 
-  // Re-bind quick chips and welcome card switch button
-  container.querySelectorAll('.chip-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const textarea = document.getElementById('composerInput');
-      textarea.value = btn.dataset.prompt;
-      handleSendPrompt();
-    });
-  });
-  const newWelcomeSwitchBtn = container.querySelector('#welcomeSwitchBtn');
-  if (newWelcomeSwitchBtn) {
-    newWelcomeSwitchBtn.addEventListener('click', () => openProjectModal());
-  }
-
-  // Delete live chat-history.json on server so reload starts fresh
-  await fetch('/api/history', { method: 'DELETE' });
   updateHistoryCountBadge();
 
   // Register the fresh conversation as a tab.
@@ -600,6 +612,9 @@ function openSessionsModal() {
 function closeSessionsModal() {
   const modal = document.getElementById('sessionsModal');
   if (modal) modal.classList.add('hidden');
+}
+if (window.ModalManager) {
+  window.ModalManager.registerModal('sessionsModal', closeSessionsModal);
 }
 
 async function loadSessionsList() {
@@ -769,70 +784,81 @@ function exportAllSessions() {
 
 async function resumeArchivedSession(sess) {
   if (!sess || !sess.id) return;
-  // Archive current session before switching if it has messages
-  if (chatHistory && chatHistory.length > 0) {
-    await saveCurrentSessionToArchive();
-  }
-
-  chatHistory = sess.messages || [];
-  currentSessionId = sess.id;
-  sessionStorage.setItem('harness_tab_session_id', currentSessionId);
-  localStorage.setItem(hsScopeKey('active_session_id'), currentSessionId);
-
-  // Update UI run state based on whether this specific session is currently active
-  isAgentRunning = runningSessionIds.has(currentSessionId);
-  const sendBtn = document.getElementById('sendBtn');
-  const stopBtn = document.getElementById('stopAgentBtn');
-  if (isAgentRunning) {
-    if (stopBtn) stopBtn.classList.remove('hidden');
-    if (sendBtn) {
-      sendBtn.classList.remove('hidden');
-      sendBtn.title = 'Queue message / Send to active run (Enter)';
-    }
-  } else {
-    if (stopBtn) stopBtn.classList.add('hidden');
-    if (sendBtn) {
-      sendBtn.classList.remove('hidden');
-      sendBtn.title = 'Send message (Enter)';
-    }
-  }
-
-  // Clear in-memory run tracking references for active streaming
-  currentAssistantRow = null;
-  currentBubbleBody = null;
-  currentAssistantBubble = null;
-  currentThinkingBox = null;
-  currentThinkingContent = null;
-  currentThinkingStartTime = null;
-  if (currentThinkingTimer) {
-    clearInterval(currentThinkingTimer);
-    currentThinkingTimer = null;
-  }
-  currentToolCard = null;
-
-  const container = document.getElementById('chatMessages');
-  container.innerHTML = '';
-  chatHistory.forEach(m => {
-    renderMessageItem(m, container);
-  });
-
   if (sess.workspace && sess.workspace !== currentSettings.currentWorkspace) {
     await switchWorkspaceTo(sess.workspace);
   }
 
-  saveHistory();
   closeSessionsModal();
+
+  if (window.convTabs && typeof window.convTabs.activateTab === 'function') {
+    window.convTabs.ensureTab(sess.id, sess.title);
+    window.convTabs.setTabMessages(sess.id, sess.messages || []);
+    await window.convTabs.activateTab(sess.id);
+  } else {
+    // Archive current session before switching if it has messages
+    if (chatHistory && chatHistory.length > 0) {
+      await saveCurrentSessionToArchive();
+    }
+
+    chatHistory = sess.messages || [];
+    currentSessionId = sess.id;
+    sessionStorage.setItem('harness_tab_session_id', currentSessionId);
+    localStorage.setItem(hsScopeKey('active_session_id'), currentSessionId);
+
+    // Update UI run state based on whether this specific session is currently active
+    isAgentRunning = runningSessionIds.has(currentSessionId);
+    const sendBtn = document.getElementById('sendBtn');
+    const stopBtn = document.getElementById('stopAgentBtn');
+    if (isAgentRunning) {
+      if (stopBtn) stopBtn.classList.remove('hidden');
+      if (sendBtn) {
+        sendBtn.classList.remove('hidden');
+        sendBtn.title = 'Queue message / Send to active run (Enter)';
+      }
+    } else {
+      if (stopBtn) stopBtn.classList.add('hidden');
+      if (sendBtn) {
+        sendBtn.classList.remove('hidden');
+        sendBtn.title = 'Send message (Enter)';
+      }
+    }
+
+    // Clear in-memory run tracking references for active streaming
+    currentAssistantRow = null;
+    currentBubbleBody = null;
+    currentAssistantBubble = null;
+    currentThinkingBox = null;
+    currentThinkingContent = null;
+    currentThinkingStartTime = null;
+    if (currentThinkingTimer) {
+      clearInterval(currentThinkingTimer);
+      currentThinkingTimer = null;
+    }
+    currentToolCard = null;
+
+    const container = document.getElementById('chatMessages');
+    if (chatHistory.length === 0) {
+      renderWelcomeCard(container);
+    } else {
+      container.innerHTML = '<div class="chat-virtual-content" id="virtualContent"></div>';
+      const vc = document.getElementById('virtualContent') || container;
+      chatHistory.forEach(m => {
+        renderMessageItem(m, vc);
+      });
+    }
+
+    // Register/activate this session as a tab.
+    if (typeof ensureTab === 'function') ensureTab(sess.id, sess.title);
+
+    // Switch to the Agent Chat tab to continue conversation
+    const chatTab = document.querySelector('.nav-tab[data-tab="chat"]');
+    if (chatTab) chatTab.click();
+
+    container.scrollTop = container.scrollHeight;
+  }
+
+  saveHistory();
   updateHistoryCountBadge();
-
-  // Register/activate this session as a tab.
-  if (typeof ensureTab === 'function') ensureTab(sess.id, sess.title);
-  if (window.convTabs) window.convTabs.setTabMessages(sess.id, sess.messages || []);
-
-  // Switch to the Agent Chat tab to continue conversation
-  const chatTab = document.querySelector('.nav-tab[data-tab="chat"]');
-  if (chatTab) chatTab.click();
-
-  container.scrollTop = container.scrollHeight;
 }
 
 async function deleteArchivedSession(id) {
@@ -854,4 +880,3 @@ async function deleteArchivedSession(id) {
     showToast(`Failed to delete session: ${e.message}`, 'error');
   }
 }
-

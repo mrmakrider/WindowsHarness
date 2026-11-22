@@ -44,11 +44,12 @@ function sendQueuedDirectly(id) {
 function appendInjectedUserMessage(text) {
   const container = document.getElementById('chatMessages');
   const row = document.createElement('div');
-  row.className = 'message-row message-user message-user-injected';
+  row.className = 'chatgpt-message user';
   row.innerHTML = `
-    <div class="bubble-body">
-      <div class="injected-tag-badge">⚡ Sent to active agent run</div>
-      <div class="bubble-text">${escapeHtml(text)}</div>
+    <div class="chatgpt-bubble">
+      <div class="chatgpt-tag-badge">⚡ Sent to active agent run</div>
+      <div class="chatgpt-bubble-content">${escapeHtml(text)}</div>
+      <div class="chatgpt-bubble-meta">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
     </div>
   `;
   container.appendChild(row);
@@ -154,6 +155,13 @@ function handleSendPrompt() {
       runCompactHistoryCommand();
       return;
     }
+    if (cmd === '/autocompact' || cmd === '/auto-compact') {
+      appendUserMessage(text);
+      if (typeof runAutoCompactCommand === 'function') {
+        runAutoCompactCommand(text);
+      }
+      return;
+    }
     if (cmd === '/undo') {
       appendUserMessage('/undo');
       runUndoTurnCommand();
@@ -196,10 +204,16 @@ function handleSendPrompt() {
 
   // Append user bubble
   appendUserMessage(text);
+  if (window.convTabs && typeof window.convTabs.updateTabTitleFromPrompt === 'function') {
+    window.convTabs.updateTabTitleFromPrompt(currentSessionId, text);
+  }
   if (typeof audioEngine !== 'undefined' && audioEngine) audioEngine.playBlip();
 
   isAgentRunning = true;
   runningSessionIds.add(currentSessionId);
+  if (window.convTabs && typeof window.convTabs.renderTabBar === 'function') {
+    window.convTabs.renderTabBar();
+  }
   const stopBtn = document.getElementById('stopAgentBtn');
   if (stopBtn) stopBtn.classList.remove('hidden');
   const sendBtn = document.getElementById('sendBtn');
@@ -219,6 +233,15 @@ function handleSendPrompt() {
   currentThinkingTimer = null;
   currentToolCard = null;
 
+  // Determine active conversation type and media options
+  const convType = window.ConvTypeManager ? window.ConvTypeManager.getCurrentConversationType() : 'auto';
+  const mediaOptions = {
+    imageGen: currentSettings.imageGen,
+    videoGen: currentSettings.videoGen,
+    audioGen: currentSettings.audioGen,
+    adaptiveMediaRouting: currentSettings.adaptiveMediaRouting,
+  };
+
   // Send over WebSocket
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(
@@ -227,6 +250,8 @@ function handleSendPrompt() {
         payload: {
           sessionId: currentSessionId,
           prompt: text,
+          conversationType: convType,
+          mediaOptions,
           history: chatHistory,
           permissionMode: currentSettings.permissionMode,
           agentMode: currentSettings.agentMode,
@@ -238,23 +263,33 @@ function handleSendPrompt() {
 }
 
 function handleStopAgent(targetSessionId = null) {
-  const sessId = targetSessionId || currentSessionId;
+  const sessionId =
+    typeof targetSessionId === 'string' && targetSessionId.trim()
+      ? targetSessionId.trim()
+      : currentSessionId;
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'cancel_run', payload: { sessionId: sessId } }));
+    ws.send(JSON.stringify({ type: 'cancel_run', payload: { sessionId } }));
   }
-  runningSessionIds.delete(sessId);
-  if (sessId === currentSessionId) {
+  runningSessionIds.delete(sessionId);
+  if (sessionId === currentSessionId) {
     messageQueue = [];
     renderMessageQueueTray();
-    setAgentDone(sessId);
+    setAgentDone(sessionId);
   }
 }
+window.handleStopAgent = handleStopAgent;
 
 function setAgentDone(targetSessionId = null) {
-  const sessId = targetSessionId || currentSessionId;
-  runningSessionIds.delete(sessId);
+  const sessionId =
+    typeof targetSessionId === 'string' && targetSessionId.trim()
+      ? targetSessionId.trim()
+      : currentSessionId;
+  runningSessionIds.delete(sessionId);
+  if (window.convTabs && typeof window.convTabs.renderTabBar === 'function') {
+    window.convTabs.renderTabBar();
+  }
 
-  if (sessId !== currentSessionId) {
+  if (sessionId !== currentSessionId) {
     return;
   }
 
@@ -262,10 +297,38 @@ function setAgentDone(targetSessionId = null) {
   const sendBtn = document.getElementById('sendBtn');
   if (sendBtn) {
     sendBtn.classList.remove('hidden');
-    sendBtn.title = 'Send message (Enter)';
+    const convType = window.ConvTypeManager ? window.ConvTypeManager.getCurrentConversationType() : 'auto';
+    const cfg = window.ConvTypeManager?.CONV_TYPES?.[convType];
+    sendBtn.title = cfg ? cfg.btnText : 'Send message (Enter)';
   }
   const stopBtn = document.getElementById('stopAgentBtn');
   if (stopBtn) stopBtn.classList.add('hidden');
+
+  // Mark any active/running tool action cards in the UI as Stopped
+  document.querySelectorAll('.chatgpt-tool-status.running').forEach(statusEl => {
+    statusEl.className = 'chatgpt-tool-status stopped';
+    statusEl.textContent = 'Stopped';
+    const card = statusEl.closest('.chatgpt-tool-card');
+    if (card) {
+      const body = card.querySelector('.chatgpt-tool-body');
+      if (body && !body.querySelector('.chatgpt-tool-stopped-notice')) {
+        const notice = document.createElement('div');
+        notice.className = 'chatgpt-tool-stopped-notice';
+        notice.style.marginTop = '6px';
+        notice.style.borderTop = '1px dashed var(--border-color)';
+        notice.style.paddingTop = '6px';
+        notice.style.color = 'var(--text-muted)';
+        notice.style.fontStyle = 'italic';
+        notice.textContent = 'Action stopped by user.';
+        body.appendChild(notice);
+      }
+    }
+  });
+
+  // Hide any pending approval/question alerts
+  const alertBox = document.getElementById('actionAlertBox');
+  if (alertBox) alertBox.classList.add('hidden');
+  if (typeof clearQuestionCountdown === 'function') clearQuestionCountdown();
 
   if (currentThinkingTimer) {
     clearInterval(currentThinkingTimer);
@@ -273,7 +336,7 @@ function setAgentDone(targetSessionId = null) {
   }
   if (currentThinkingBox) {
     const elapsed = ((Date.now() - (currentThinkingStartTime || Date.now())) / 1000).toFixed(1);
-    const timerEl = currentThinkingBox.querySelector('.thinking-timer');
+    const timerEl = currentThinkingBox.querySelector('.chatgpt-thinking-timer');
     if (timerEl) {
       timerEl.textContent = `Thought for ${elapsed}s`;
       timerEl.classList.add('done');
@@ -283,7 +346,31 @@ function setAgentDone(targetSessionId = null) {
     }
   }
 
-  // Remove empty bubble-text or empty rows if no text was streamed
+  // Add latest-response badge & disclaimer to current assistant message (only for active session)
+  if (sessionId === currentSessionId && currentAssistantRow) {
+    // Remove previous latest markers
+    document.querySelectorAll('.chatgpt-latest-badge').forEach(el => el.remove());
+    document.querySelectorAll('.chatgpt-disclaimer').forEach(el => el.remove());
+
+    if (currentAssistantBubble && currentAssistantBubble.parentElement) {
+      const metaTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const badge = document.createElement('div');
+      badge.className = 'chatgpt-latest-badge';
+      badge.textContent = 'Latest response';
+      currentAssistantBubble.parentElement.insertBefore(badge, currentAssistantBubble);
+
+      const disclaimer = document.createElement('div');
+      disclaimer.className = 'chatgpt-disclaimer';
+      disclaimer.textContent = 'ChatGPT can make mistakes. Check important info.';
+      currentAssistantBubble.parentElement.insertBefore(disclaimer, currentAssistantBubble.nextSibling);
+
+      // Add timestamp meta to bubble
+      const meta = document.createElement('div');
+      meta.className = 'chatgpt-bubble-meta';
+      meta.textContent = metaTime;
+      currentAssistantBubble.parentElement.appendChild(meta);
+    }
+  }
   if (currentAssistantBubble && (!currentAssistantBubble.dataset.raw || !currentAssistantBubble.dataset.raw.trim())) {
     currentAssistantBubble.remove();
   }
@@ -314,36 +401,66 @@ function setAgentDone(targetSessionId = null) {
 function appendUserMessage(text) {
   const container = document.getElementById('chatMessages');
   const row = document.createElement('div');
-  row.className = 'message-row message-user';
-  row.innerHTML = `<div class="bubble-body">${escapeHtml(text)}</div>`;
+  row.className = 'chatgpt-message user';
+  const now = new Date();
+  const ts = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  row.innerHTML = `<div class="chatgpt-bubble"><button class="chatgpt-bubble-copy" onclick="copyBubbleText(this)" title="Copy message">Copy</button><div class="chatgpt-bubble-content">${escapeHtml(text)}</div><div class="chatgpt-bubble-meta">${ts}</div></div>`;
   container.appendChild(row);
-  attachBubbleCopyBtn(row);
   chatHistory.push({ role: 'user', content: text });
   container.scrollTop = container.scrollHeight;
 }
+
 
 function ensureAssistantBody() {
   if (!currentBubbleBody) {
     const container = document.getElementById('chatMessages');
     currentAssistantRow = document.createElement('div');
-    currentAssistantRow.className = 'message-row message-assistant';
+    currentAssistantRow.className = 'chatgpt-message assistant';
     currentBubbleBody = document.createElement('div');
-    currentBubbleBody.className = 'bubble-body';
+    currentBubbleBody.className = 'chatgpt-bubble';
     currentAssistantRow.appendChild(currentBubbleBody);
     container.appendChild(currentAssistantRow);
-    attachBubbleCopyBtn(currentAssistantRow);
     container.scrollTop = container.scrollHeight;
   }
   return currentBubbleBody;
 }
 
 function toggleThinkingBox(box) {
+  if (!box || !(box instanceof Element)) return;
   box.classList.toggle('collapsed');
+  const isCollapsed = box.classList.contains('collapsed');
   const toggleText = box.querySelector('.toggle-text');
   if (toggleText) {
-    toggleText.textContent = box.classList.contains('collapsed') ? 'Show' : 'Hide';
+    toggleText.textContent = isCollapsed ? 'Show' : 'Hide';
+  }
+  const header = box.querySelector('.chatgpt-thinking-header');
+  if (header) {
+    header.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
   }
 }
+
+// Delegated click and keyboard handlers for all thinking boxes (streaming, history, markdown)
+document.addEventListener('click', e => {
+  const header = e.target.closest && e.target.closest('.chatgpt-thinking-header');
+  if (!header) return;
+  const box = header.closest('.chatgpt-thinking');
+  if (box) {
+    toggleThinkingBox(box);
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    const header = e.target.closest && e.target.closest('.chatgpt-thinking-header');
+    if (header && (document.activeElement === header || header.contains(document.activeElement))) {
+      e.preventDefault();
+      const box = header.closest('.chatgpt-thinking');
+      if (box) {
+        toggleThinkingBox(box);
+      }
+    }
+  }
+});
 
 function appendThinkingText(delta) {
   const parent = ensureAssistantBody();
@@ -351,38 +468,33 @@ function appendThinkingText(delta) {
   if (!currentThinkingBox) {
     currentThinkingStartTime = Date.now();
     currentThinkingBox = document.createElement('div');
-    currentThinkingBox.className = 'thinking-box';
+    currentThinkingBox.className = 'chatgpt-thinking';
     currentThinkingBox.innerHTML = `
-      <div class="thinking-header" title="Click to collapse / expand thought process">
-        <div class="thinking-title">
-          <span class="thinking-brain-icon">🧠</span>
-          <span class="thinking-label">Thought Process</span>
-          <span class="thinking-timer">0.1s</span>
+      <div class="chatgpt-thinking-header" role="button" tabindex="0" aria-expanded="true" title="Click to collapse / expand thought process">
+        <div class="chatgpt-thinking-title">
+          <span class="chatgpt-thinking-brain">⟡</span>
+          <span class="chatgpt-thinking-label">Thinking</span>
+          <span class="chatgpt-thinking-timer">~0.1s</span>
         </div>
-        <div class="thinking-toggle">
+        <div class="chatgpt-thinking-toggle">
           <span class="toggle-text">Hide</span>
           <svg class="chevron-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="6 9 12 15 18 9"/>
           </svg>
         </div>
       </div>
-      <div class="thinking-content"></div>
+      <div class="chatgpt-thinking-content"></div>
     `;
     parent.appendChild(currentThinkingBox);
-    currentThinkingContent = currentThinkingBox.querySelector('.thinking-content');
-
-    const header = currentThinkingBox.querySelector('.thinking-header');
-    header.addEventListener('click', () => {
-      toggleThinkingBox(currentThinkingBox);
-    });
+    currentThinkingContent = currentThinkingBox.querySelector('.chatgpt-thinking-content');
 
     if (currentThinkingTimer) clearInterval(currentThinkingTimer);
     currentThinkingTimer = setInterval(() => {
       if (currentThinkingBox && currentThinkingStartTime) {
         const sec = ((Date.now() - currentThinkingStartTime) / 1000).toFixed(1);
-        const timerEl = currentThinkingBox.querySelector('.thinking-timer');
+        const timerEl = currentThinkingBox.querySelector('.chatgpt-thinking-timer');
         if (timerEl && !timerEl.classList.contains('done')) {
-          timerEl.textContent = `${sec}s`;
+          timerEl.textContent = `~${sec}s`;
         }
       }
     }, 200);
@@ -399,7 +511,7 @@ function appendAssistantText(delta) {
     clearInterval(currentThinkingTimer);
     currentThinkingTimer = null;
     const elapsed = ((Date.now() - (currentThinkingStartTime || Date.now())) / 1000).toFixed(1);
-    const timerEl = currentThinkingBox.querySelector('.thinking-timer');
+    const timerEl = currentThinkingBox.querySelector('.chatgpt-thinking-timer');
     if (timerEl) {
       timerEl.textContent = `Thought for ${elapsed}s`;
       timerEl.classList.add('done');
@@ -415,8 +527,15 @@ function appendAssistantText(delta) {
   const parent = ensureAssistantBody();
   if (!currentAssistantBubble) {
     currentAssistantBubble = document.createElement('div');
-    currentAssistantBubble.className = 'bubble-text';
+    currentAssistantBubble.className = 'chatgpt-bubble-content';
     parent.appendChild(currentAssistantBubble);
+    // Add copy button to assistant bubble
+    const copyBtn = document.createElement('button');
+    copyBtn.className = 'chatgpt-bubble-copy';
+    copyBtn.onclick = () => copyBubbleText(copyBtn);
+    copyBtn.title = 'Copy message';
+    copyBtn.textContent = 'Copy';
+    parent.insertBefore(copyBtn, currentAssistantBubble);
   }
 
   currentAssistantBubble.dataset.raw = (currentAssistantBubble.dataset.raw || '') + delta;
@@ -494,50 +613,82 @@ function formatToolOutputContent(name, result) {
     return `<div class="tool-output-error">❌ ${escapeHtml(result.error)}</div>`;
   }
 
-  // Detect image output from browser_screenshot or any tool returning an image file/path
-  let imageCandPath = null;
-  let imageCandTitle = null;
+  // Detect media output (images or videos) from tools
+  let mediaCandidatePath = null;
+  let mediaCandidateTitle = null;
+  let isVideoMedia = false;
 
   if (name === 'browser_screenshot') {
-    imageCandPath =
+    mediaCandidatePath =
       (result && (result.relativePath || result.path || result.previewUrl)) ||
       (typeof result === 'string' ? result : '');
-    imageCandTitle = 'Browser Screenshot';
+    mediaCandidateTitle = 'Browser Screenshot';
+  } else if (name === 'generate_video') {
+    isVideoMedia = true;
+    if (result && typeof result === 'object') {
+      mediaCandidatePath = result.file || result.path || result.url || result.relativePath;
+      mediaCandidateTitle = result.prompt || result.name || result.title || 'Generated Video';
+    } else if (typeof result === 'string') {
+      mediaCandidatePath = result.trim();
+    }
   } else if (result && typeof result === 'object') {
-    const candKeys = ['file', 'image', 'relativePath', 'path', 'screenshot', 'abs', 'url'];
-    for (const k of candKeys) {
+    const candidateKeys = ['file', 'image', 'video', 'relativePath', 'path', 'screenshot', 'abs', 'url'];
+    for (const k of candidateKeys) {
       const v = result[k];
-      if (typeof v === 'string' && isImageCandidate(v)) {
-        imageCandPath = v;
-        imageCandTitle = result.name || result.title || result.prompt || '';
-        break;
+      if (typeof v === 'string') {
+        if (typeof isVideoCandidate === 'function' && isVideoCandidate(v)) {
+          mediaCandidatePath = v;
+          isVideoMedia = true;
+          mediaCandidateTitle = result.name || result.title || result.prompt || '';
+          break;
+        } else if (typeof isImageCandidate === 'function' && isImageCandidate(v)) {
+          mediaCandidatePath = v;
+          isVideoMedia = false;
+          mediaCandidateTitle = result.name || result.title || result.prompt || '';
+          break;
+        }
       }
     }
-  } else if (typeof result === 'string' && isImageCandidate(result.trim())) {
-    imageCandPath = result.trim();
+  } else if (typeof result === 'string') {
+    const trimmed = result.trim();
+    if (typeof isVideoCandidate === 'function' && isVideoCandidate(trimmed)) {
+      mediaCandidatePath = trimmed;
+      isVideoMedia = true;
+    } else if (typeof isImageCandidate === 'function' && isImageCandidate(trimmed)) {
+      mediaCandidatePath = trimmed;
+      isVideoMedia = false;
+    }
   }
 
-  if (imageCandPath) {
-    const resolvedUrl = resolveMediaUrl(imageCandPath);
+  if (mediaCandidatePath) {
+    const resolvedUrl = resolveMediaUrl(mediaCandidatePath);
     let fileName = '';
     try {
-      fileName = imageCandPath.split('?')[0].split(/[/\\]/).pop() || 'image.png';
+      fileName = mediaCandidatePath.split('?')[0].split(/[/\\]/).pop() || (isVideoMedia ? 'video.mp4' : 'image.png');
     } catch (_) {
-      fileName = 'image.png';
+      fileName = isVideoMedia ? 'video.mp4' : 'image.png';
     }
-    const displayTitle = imageCandTitle || fileName;
+    const displayTitle = mediaCandidateTitle || fileName;
+    const mediaIcon = isVideoMedia ? '🎬' : '📸';
+    const previewElement = isVideoMedia
+      ? `<video src="${escapeHtml(resolvedUrl)}" controls class="chat-image-element" style="max-width:100%;border-radius:10px;background:#000;display:block;margin:0 auto;"></video>`
+      : `<img src="${escapeHtml(resolvedUrl)}" alt="${escapeHtml(displayTitle)}" data-original-src="${escapeHtml(mediaCandidatePath)}" class="chat-image-element" onclick="openImageLightbox(this.src, '${escapeJs(fileName)}')" onerror="handleChatImageError(this, '${escapeJs(fileName)}')" />`;
+    const actionBtn = isVideoMedia
+      ? ''
+      : `<button class="table-action-btn" onclick="openImageLightbox('${escapeJs(resolvedUrl)}', '${escapeJs(fileName)}')">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+          <span>Zoom</span>
+        </button>`;
+
     return `
       <div class="chat-image-card">
         <div class="chat-image-header">
           <div class="chat-image-title">
-            <span>📸</span>
+            <span>${mediaIcon}</span>
             <span>${escapeHtml(displayTitle)}</span>
           </div>
           <div class="chat-image-actions">
-            <button class="table-action-btn" onclick="openImageLightbox('${escapeJs(resolvedUrl)}', '${escapeJs(fileName)}')">
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
-              <span>Zoom</span>
-            </button>
+            ${actionBtn}
             <a class="table-action-btn" href="${escapeHtml(resolvedUrl)}" download="${escapeHtml(fileName)}" target="_blank">
               <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span>Download</span>
@@ -545,7 +696,7 @@ function formatToolOutputContent(name, result) {
           </div>
         </div>
         <div class="chat-image-preview-wrapper">
-          <img src="${escapeHtml(resolvedUrl)}" alt="${escapeHtml(displayTitle)}" data-original-src="${escapeHtml(imageCandPath)}" class="chat-image-element" onclick="openImageLightbox(this.src, '${escapeJs(fileName)}')" onerror="handleChatImageError(this, '${escapeJs(fileName)}')" />
+          ${previewElement}
         </div>
       </div>
     `;
@@ -633,17 +784,17 @@ function handleToolStart(call) {
   currentAssistantBubble = null;
 
   const card = document.createElement('div');
-  card.className = 'tool-card';
+  card.className = 'chatgpt-tool-card';
   card.id = `tool-${call.id}`;
   card.dataset.toolName = call.name || '';
   const paramDisplay = formatToolCallParams(call.name, call.arguments);
   card.innerHTML = `
-    <div class="tool-header">
-      <span><strong class="tool-name-badge">⚡ ${escapeHtml(call.name)}</strong></span>
-      <span class="tool-status running">Running...</span>
+    <div class="chatgpt-tool-header">
+      <span><strong class="chatgpt-tool-name">⚡ ${escapeHtml(call.name)}</strong></span>
+      <span class="chatgpt-tool-status running">Running...</span>
     </div>
-    <div class="tool-body">
-      <div class="tool-action-pill">${paramDisplay}</div>
+    <div class="chatgpt-tool-body">
+      <div class="chatgpt-tool-action-pill">${paramDisplay}</div>
     </div>
   `;
   parent.appendChild(card);
@@ -659,21 +810,21 @@ function handleToolStart(call) {
 function handleToolFinish(callId, result) {
   const card = document.getElementById(`tool-${callId}`);
   if (card) {
-    const status = card.querySelector('.tool-status');
+    const status = card.querySelector('.chatgpt-tool-status');
     const isErr = result && result.error;
-    status.className = isErr ? 'tool-status error' : 'tool-status success';
+    status.className = isErr ? 'chatgpt-tool-status error' : 'chatgpt-tool-status success';
     status.textContent = isErr ? 'Failed' : 'Completed';
 
     const toolName =
       card.dataset.toolName ||
-      (card.querySelector('.tool-name-badge')
+      (card.querySelector('.chatgpt-tool-name')
         ? card
-            .querySelector('.tool-name-badge')
+            .querySelector('.chatgpt-tool-name')
             .textContent.replace(/^⚡\s*/, '')
             .trim()
         : '');
 
-    const body = card.querySelector('.tool-body');
+    const body = card.querySelector('.chatgpt-tool-body');
     const formattedOutput = formatToolOutputContent(toolName, result);
     body.innerHTML += `<div style="margin-top:6px; border-top: 1px dashed var(--border-color); padding-top:6px;">${formattedOutput}</div>`;
 
@@ -760,11 +911,22 @@ function handleServerEvent(type, payload) {
         if (resSelect) resSelect.value = `${payload.width}x${payload.height}`;
       }
       break;
+    // Tab lifecycle events: keep the tab strip and live view in sync when the
+    // active tab changes (whether via the UI or the agent).
+    case 'browser_tab_switched':
+    case 'browser_tab_opened':
+    case 'browser_tab_closed':
+      refreshTabs();
+      refreshBrowserState();
+      break;
     case 'agent_approval_needed':
       showApprovalBox(payload);
       break;
     case 'agent_question_needed':
       showQuestionBox(payload);
+      break;
+    case 'agent_question_auto_continued':
+      handleQuestionAutoContinued(payload);
       break;
     case 'agent_run_finished':
       runningSessionIds.delete(currentSessionId);
@@ -796,6 +958,11 @@ function handleServerEvent(type, payload) {
       break;
     case 'context_compacted':
       handleContextCompacted(payload);
+      break;
+    case 'context_usage':
+      if (typeof applyContextUsageUpdate === 'function') {
+        applyContextUsageUpdate(payload);
+      }
       break;
   }
 }
@@ -845,65 +1012,291 @@ function showApprovalBox(req) {
   };
 }
 
+let questionCountdownInterval = null;
+
+function clearQuestionCountdown() {
+  if (questionCountdownInterval) {
+    clearInterval(questionCountdownInterval);
+    questionCountdownInterval = null;
+  }
+}
+
 function showQuestionBox(req) {
+  clearQuestionCountdown();
   const box = document.getElementById('actionAlertBox');
   box.classList.remove('hidden');
+
   let optionsHtml = '';
+  const recommendedSet = new Set(Array.isArray(req.recommended) ? req.recommended : []);
+
   if (req.options && req.options.length > 0) {
     optionsHtml =
-      `<div style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;">` +
+      `<div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;">` +
       req.options
-        .map(opt => `<button class="chip-btn btn-opt" data-ans="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`)
+        .map((opt, idx) => {
+          const isRec = recommendedSet.has(idx);
+          const badge = isRec
+            ? ' <span style="font-size:10px; background:rgba(34,197,94,0.25); color:#4ade80; border:1px solid rgba(34,197,94,0.4); padding:1px 5px; border-radius:3px; margin-left:4px; font-weight:600;">⭐ Recommended</span>'
+            : '';
+          const recStyle = isRec ? 'border-color:rgba(34,197,94,0.5); font-weight:500;' : '';
+          return `<button class="chip-btn btn-opt" style="${recStyle}" data-ans="${escapeHtml(opt)}">${escapeHtml(opt)}${badge}</button>`;
+        })
         .join('') +
       `</div>`;
+  }
+
+  let countdownHtml = '';
+  if (req.deadline && req.autoContinue) {
+    countdownHtml = `
+      <div id="questionCountdownBar" style="font-size:11px; color:var(--text-muted); display:flex; align-items:center; gap:6px; margin:6px 0 8px 0; background:rgba(255,255,255,0.03); padding:4px 8px; border-radius:4px;">
+        <span>⏳ Auto-continuing with recommended choice in:</span>
+        <strong id="questionTimerText" style="color:#fbbf24; font-family:monospace;">--:--</strong>
+      </div>
+    `;
   }
 
   box.innerHTML = `
     <div class="alert-title">❓ Agent Question</div>
     <div class="alert-content">${escapeHtml(req.question)}</div>
     ${optionsHtml}
+    ${countdownHtml}
     <div style="display:flex; gap:8px; margin-top:8px;">
       <input type="text" id="questionAnswerInput" placeholder="Type answer..." style="flex:1; background:var(--bg-input); border:1px solid var(--border-color); color:white; padding:6px 10px; border-radius:4px;">
       <button class="btn-primary-sm" id="btnSubmitAnswer">Send Answer</button>
     </div>
   `;
 
+  if (req.deadline && req.autoContinue) {
+    const updateTimer = () => {
+      const now = Date.now();
+      const diff = Math.max(0, req.deadline - now);
+      const totalSec = Math.ceil(diff / 1000);
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      const timerEl = document.getElementById('questionTimerText');
+      if (timerEl) {
+        timerEl.textContent = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+      }
+      if (diff <= 0) {
+        clearQuestionCountdown();
+      }
+    };
+    updateTimer();
+    questionCountdownInterval = setInterval(updateTimer, 1000);
+  }
+
   box.querySelectorAll('.btn-opt').forEach(btn => {
     btn.onclick = () => {
+      clearQuestionCountdown();
       box.classList.add('hidden');
       if (ws) ws.send(JSON.stringify({ type: 'resolve_question', payload: { answer: btn.dataset.ans } }));
     };
   });
 
   document.getElementById('btnSubmitAnswer').onclick = () => {
+    clearQuestionCountdown();
     const val = document.getElementById('questionAnswerInput').value;
     box.classList.add('hidden');
     if (ws) ws.send(JSON.stringify({ type: 'resolve_question', payload: { answer: val } }));
   };
 }
 
-// Interactive Terminal
-function setupTerminal() {
-  const input = document.getElementById('terminalInput');
-  input.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
-      const val = input.value;
-      input.value = '';
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'term_input', payload: { input: val + '\r\n' } }));
-      }
-    }
-  });
+function handleQuestionAutoContinued(payload) {
+  clearQuestionCountdown();
+  const box = document.getElementById('actionAlertBox');
+  if (box) box.classList.add('hidden');
+  if (typeof showToast === 'function') {
+    showToast(`Question auto-continued: ${payload.chosen || 'Recommended'}`);
+  }
+}
 
-  document.getElementById('clearTermBtn').onclick = () => {
-    document.getElementById('terminalOutput').textContent = '';
+// Interactive ConPTY Terminal
+let xtermInstance = null;
+let xtermFitAddon = null;
+
+function sendTermResize() {
+  if (!xtermInstance || !ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(
+    JSON.stringify({
+      type: 'term_resize',
+      payload: { cols: xtermInstance.cols, rows: xtermInstance.rows },
+    }),
+  );
+}
+
+function setupExtraKeys() {
+  const keyMap = {
+    Escape: '\x1b',
+    Tab: '\t',
+    CtrlC: '\x03',
+    ArrowUp: '\x1b[A',
+    ArrowDown: '\x1b[B',
+    ArrowRight: '\x1b[C',
+    ArrowLeft: '\x1b[D',
+    Home: '\x1b[H',
+    End: '\x1b[F',
+    PageUp: '\x1b[5~',
+    PageDown: '\x1b[6~',
   };
+
+  document.querySelectorAll('.term-key-btn').forEach(btn => {
+    btn.addEventListener('click', e => {
+      e.preventDefault();
+      const key = btn.dataset.key;
+      const seq = keyMap[key];
+      if (seq && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'term_input', payload: { input: seq } }));
+        if (xtermInstance) xtermInstance.focus();
+      }
+    });
+  });
+}
+
+function setupTerminal() {
+  const container = document.getElementById('terminalOutput');
+  if (!container) return;
+
+  if (typeof window.Terminal === 'function') {
+    xtermInstance = new window.Terminal({
+      cursorBlink: true,
+      cursorStyle: 'bar',
+      fontSize: 13,
+      fontFamily: 'JetBrains Mono, Consolas, "Courier New", monospace',
+      lineHeight: 1.25,
+      theme: {
+        background: '#06080e',
+        foreground: '#f1f5f9',
+        cursor: '#38bdf8',
+        cursorAccent: '#06080e',
+        selectionBackground: 'rgba(56, 189, 248, 0.3)',
+        black: '#0f172a',
+        red: '#f87171',
+        green: '#4ade80',
+        yellow: '#facc15',
+        blue: '#60a5fa',
+        magenta: '#c084fc',
+        cyan: '#38bdf8',
+        white: '#f8fafc',
+        brightBlack: '#334155',
+        brightRed: '#ef4444',
+        brightGreen: '#22c55e',
+        brightYellow: '#eab308',
+        brightBlue: '#3b82f6',
+        brightMagenta: '#a855f7',
+        brightCyan: '#06b6d4',
+        brightWhite: '#ffffff',
+      },
+      allowProposedApi: true,
+    });
+
+    if (window.FitAddon && typeof window.FitAddon.FitAddon === 'function') {
+      xtermFitAddon = new window.FitAddon.FitAddon();
+      xtermInstance.loadAddon(xtermFitAddon);
+    }
+
+    xtermInstance.open(container);
+
+    if (xtermFitAddon) {
+      setTimeout(() => {
+        try {
+          xtermFitAddon.fit();
+          sendTermResize();
+        } catch (e) {}
+      }, 50);
+    }
+
+    xtermInstance.onData(data => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'term_input', payload: { input: data } }));
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (xtermFitAddon && container.offsetParent !== null) {
+        try {
+          xtermFitAddon.fit();
+          sendTermResize();
+        } catch (e) {}
+      }
+    });
+
+    const termTab = document.getElementById('tab-terminal');
+    if (termTab) {
+      termTab.addEventListener('click', () => {
+        setTimeout(() => {
+          if (xtermFitAddon) {
+            try {
+              xtermFitAddon.fit();
+              sendTermResize();
+            } catch (e) {}
+          }
+          xtermInstance.focus();
+        }, 100);
+      });
+    }
+
+    const fallbackBar = document.getElementById('terminalInputBar');
+    if (fallbackBar) fallbackBar.style.display = 'none';
+  } else {
+    // Fallback mode if xterm failed to load
+    const fallbackBar = document.getElementById('terminalInputBar');
+    if (fallbackBar) fallbackBar.style.display = 'flex';
+    const input = document.getElementById('terminalInput');
+    if (input) {
+      input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          const val = input.value;
+          input.value = '';
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'term_input', payload: { input: val + '\r\n' } }));
+          }
+        }
+      });
+    }
+  }
+
+  const clearBtn = document.getElementById('clearTermBtn');
+  if (clearBtn) {
+    clearBtn.onclick = () => {
+      if (xtermInstance) {
+        xtermInstance.clear();
+      } else {
+        container.textContent = '';
+      }
+    };
+  }
+
+  const restartBtn = document.getElementById('restartTermBtn');
+  if (restartBtn) {
+    restartBtn.onclick = () => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        const cols = xtermInstance ? xtermInstance.cols : 80;
+        const rows = xtermInstance ? xtermInstance.rows : 24;
+        ws.send(JSON.stringify({ type: 'term_restart', payload: { cols, rows } }));
+        if (xtermInstance) {
+          xtermInstance.reset();
+          xtermInstance.write('\r\n\x1b[33m[Restarting PowerShell session...]\x1b[0m\r\n\r\n');
+        }
+      }
+    };
+  }
+
+  setupExtraKeys();
 }
 
 function appendTerminalOutput(text) {
-  const out = document.getElementById('terminalOutput');
-  out.textContent += text;
-  out.scrollTop = out.scrollHeight;
+  if (xtermInstance) {
+    xtermInstance.write(text);
+  } else {
+    const out = document.getElementById('terminalOutput');
+    if (out) {
+      out.textContent += text;
+      out.scrollTop = out.scrollHeight;
+    }
+  }
 }
 
 // Files & Editor Tab
+window.handleStopAgent = handleStopAgent;
+window.setAgentDone = setAgentDone;
+

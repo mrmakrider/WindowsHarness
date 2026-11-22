@@ -13,6 +13,7 @@ export default [
       'obj/**',
       'MakProject/**',
       'scratch/**',
+      'public/vendor/**',
       '*.min.js',
     ],
   },

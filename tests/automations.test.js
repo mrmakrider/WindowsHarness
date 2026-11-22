@@ -16,15 +16,9 @@ test('computeNextRun: interval', () => {
 
 test('computeNextRun: daily', () => {
   // 09:30 is already past at 10:00 -> next occurrence is tomorrow
-  assert.equal(
-    computeNextRun({ kind: 'daily', at: '09:30' }, BASE),
-    new Date(2026, 0, 2, 9, 30, 0).getTime(),
-  );
+  assert.equal(computeNextRun({ kind: 'daily', at: '09:30' }, BASE), new Date(2026, 0, 2, 9, 30, 0).getTime());
   // 11:00 is later today -> same day
-  assert.equal(
-    computeNextRun({ kind: 'daily', at: '11:00' }, BASE),
-    new Date(2026, 0, 1, 11, 0, 0).getTime(),
-  );
+  assert.equal(computeNextRun({ kind: 'daily', at: '11:00' }, BASE), new Date(2026, 0, 1, 11, 0, 0).getTime());
   assert.equal(computeNextRun({ kind: 'daily', at: '25:99' }, BASE), null);
 });
 

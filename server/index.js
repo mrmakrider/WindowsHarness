@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import express from 'express';
 import http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -10,7 +11,7 @@ import { fileURLToPath } from 'url';
 
 const execPromise = util.promisify(exec);
 
-import { configManager } from './config.js';
+import { configManager, REDACTED_SECRET } from './config.js';
 import { repoUpdater } from './updater.js';
 import { maskSecrets } from './lib/security.js';
 import { costLedger } from './lib/costLedger.js';
@@ -40,6 +41,7 @@ import {
   AUTH_COOKIE,
 } from './lib/auth.js';
 import { chatbridgeRouter } from '../chatbridge/src/harness-router.js';
+import { getProviderInstance, HarnessKeylessProvider } from './llm/providers.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,7 +52,7 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const USER_DATA_DIR = getUserDataDir(ROOT_DIR);
 try {
   fs.mkdirSync(USER_DATA_DIR, { recursive: true });
-} catch (e) {
+} catch {
   /* ignore */
 }
 
@@ -271,84 +273,616 @@ app.post('/api/settings', (req, res) => {
 });
 
 // ── Live model catalog (dynamically refreshed) ───────────────────────────────
-let imgModelsCache = null;
+const imgModelsCacheMap = new Map();
+
 const STATIC_IMAGE_MODELS = [
-  { id: 'flux-2-dev', name: 'FLUX.2 dev', author: 'Black Forest Labs' },
-  { id: 'flux-1-schnell', name: 'FLUX.1 schnell', author: 'Black Forest Labs' },
-  { id: 'flux-2-klein-4b', name: 'FLUX.2 klein 4B', author: 'Black Forest Labs' },
-  { id: 'flux-2-klein-9b', name: 'FLUX.2 klein 9B', author: 'Black Forest Labs' },
-  { id: 'sdxl-lightning', name: 'SDXL-Lightning', author: 'ByteDance' },
-  { id: '@cf/stabilityai/stable-diffusion-xl-base-1.0', name: 'SDXL base 1.0', author: 'Stability AI' },
-  { id: 'dreamshaper-8-lcm', name: 'DreamShaper 8 LCM', author: 'Lykon' },
-  { id: '@cf/runwayml/stable-diffusion-v1-5-inpainting', name: 'SD 1.5 inpainting', author: 'Runway' },
-  { id: '@cf/leonardo/lucid-origin', name: 'Lucid Origin', author: 'Leonardo.AI' },
-  { id: '@cf/leonardo/phoenix-1.0', name: 'Phoenix 1.0', author: 'Leonardo.AI' },
+  { id: 'flux-2-dev', name: 'FLUX.2 dev', author: 'Black Forest Labs', provider: 'cloudflare' },
+  { id: 'flux-1-schnell', name: 'FLUX.1 schnell', author: 'Black Forest Labs', provider: 'cloudflare' },
+  { id: 'flux-2-klein-4b', name: 'FLUX.2 klein 4B', author: 'Black Forest Labs', provider: 'cloudflare' },
+  { id: 'flux-2-klein-9b', name: 'FLUX.2 klein 9B', author: 'Black Forest Labs', provider: 'cloudflare' },
+  { id: 'sdxl-lightning', name: 'SDXL-Lightning', author: 'ByteDance', provider: 'cloudflare' },
+  { id: '@cf/stabilityai/stable-diffusion-xl-base-1.0', name: 'SDXL base 1.0', author: 'Stability AI', provider: 'cloudflare' },
+  { id: 'dreamshaper-8-lcm', name: 'DreamShaper 8 LCM', author: 'Lykon', provider: 'cloudflare' },
+  { id: '@cf/runwayml/stable-diffusion-v1-5-inpainting', name: 'SD 1.5 inpainting', author: 'Runway', provider: 'cloudflare' },
+  { id: '@cf/leonardo/lucid-origin', name: 'Lucid Origin', author: 'Leonardo.AI', provider: 'cloudflare' },
+  { id: '@cf/leonardo/phoenix-1.0', name: 'Phoenix 1.0', author: 'Leonardo.AI', provider: 'cloudflare' },
 ];
 
+const POLLINATIONS_IMAGE_MODELS = [
+  { id: 'flux', name: 'FLUX.1 Schnell (Default)', author: 'Black Forest Labs · High Quality', note: '100% Free · Keyless' },
+  { id: 'flux-realism', name: 'FLUX Realism', author: 'Pollinations · Photorealistic', note: '100% Free · Keyless' },
+  { id: 'flux-anime', name: 'FLUX Anime', author: 'Pollinations · Anime & Manga', note: '100% Free · Keyless' },
+  { id: 'flux-3d', name: 'FLUX 3D', author: 'Pollinations · 3D Render', note: '100% Free · Keyless' },
+  { id: 'flux-pro', name: 'FLUX.1 Pro', author: 'Black Forest Labs', note: '100% Free · Keyless' },
+  { id: 'turbo', name: 'SDXL Turbo', author: 'Stability AI · Fast', note: '100% Free · Keyless' },
+  { id: 'any-dark', name: 'Any Dark', author: 'Pollinations · Dark/Gothic Style', note: '100% Free · Keyless' },
+  { id: 'sana', name: 'Sana (Efficient 4K)', author: 'NVidia · Sana', note: '100% Free · Keyless' },
+];
+
+const GEMINI_IMAGE_MODELS = [
+  { id: 'gemini-2.5-flash-image', name: 'Gemini 2.5 Flash Image (Nano Banana)', author: 'Google DeepMind', note: 'Fast & High Res' },
+  { id: 'imagen-3.0-generate-002', name: 'Imagen 3.0 Generate 002', author: 'Google DeepMind', note: 'Photorealistic SOTA' },
+  { id: 'imagen-3.0-fast-generate-001', name: 'Imagen 3.0 Fast Generate 001', author: 'Google DeepMind', note: 'Fast Generation' },
+  { id: 'imagen-3.0-capability-001', name: 'Imagen 3.0 Capability 001', author: 'Google DeepMind', note: 'Creative Multimodal' },
+];
+
+const HUGGINGFACE_IMAGE_MODELS = [
+  { id: 'black-forest-labs/FLUX.1-dev', name: 'FLUX.1 Dev', author: 'Black Forest Labs', note: 'Community SOTA' },
+  { id: 'black-forest-labs/FLUX.1-schnell', name: 'FLUX.1 Schnell', author: 'Black Forest Labs', note: 'Ultra-Fast 4-Step' },
+  { id: 'stabilityai/stable-diffusion-xl-base-1.0', name: 'Stable Diffusion XL Base 1.0', author: 'Stability AI', note: 'High Definition' },
+  { id: 'stabilityai/stable-diffusion-3.5-large', name: 'Stable Diffusion 3.5 Large', author: 'Stability AI', note: 'Latest Architecture' },
+  { id: 'ByteDance/SDXL-Lightning', name: 'SDXL-Lightning', author: 'ByteDance', note: 'Lightning Fast' },
+  { id: 'runwayml/stable-diffusion-v1-5', name: 'Stable Diffusion v1.5', author: 'Runway', note: 'Classic Versatile' },
+];
+
+const MAI_IMAGE_MODELS = [
+  { id: 'microsoft/mai-image-2.7', name: 'MAI Image 2.7', author: 'Microsoft AI', note: 'Web · uses your signed-in Microsoft browser session', provider: 'mai', mode: 'web' },
+  { id: 'microsoft/mai-image-2.7-flash', name: 'MAI Image 2.7 Flash (fast)', author: 'Microsoft AI', note: 'Web · uses your signed-in Microsoft browser session', provider: 'mai', mode: 'web' },
+  { id: 'microsoft/mai-image-2.6', name: 'MAI Image 2.6', author: 'Microsoft AI', note: 'Web · uses your signed-in Microsoft browser session', provider: 'mai', mode: 'web' },
+  { id: 'microsoft/mai-image-2.5', name: 'MAI Image 2.5', author: 'Microsoft AI', note: 'Web · uses your signed-in Microsoft browser session', provider: 'mai', mode: 'web' },
+];
+
+
+
+const OPENAI_IMAGE_MODELS = [
+  { id: 'dall-e-3', name: 'DALL-E 3', author: 'OpenAI', note: 'High Detail & Prompt Adherence' },
+  { id: 'dall-e-2', name: 'DALL-E 2', author: 'OpenAI', note: 'Fast Standard' },
+  { id: 'agnes-image-2.5-flash', name: 'Agnes Image 2.5 Flash', author: 'Agnes Gateway', note: 'Adaptive High-Speed' },
+  { id: 'flux-2-dev', name: 'FLUX.2 Dev Gateway', author: 'OpenAI-Compatible Gateway', note: 'Custom Endpoint' },
+  { id: 'sdxl-lightning', name: 'SDXL Lightning Gateway', author: 'OpenAI-Compatible Gateway', note: 'Custom Endpoint' },
+];
+
+const AUTO_IMAGE_MODELS = [
+  { id: 'flux', name: 'FLUX.1 Schnell (Pollinations Free)', author: 'Black Forest Labs', note: '✨ Recommended · 100% Free' },
+  { id: 'flux-2-dev', name: 'FLUX.2 Dev (Cloudflare / Gateway)', author: 'Black Forest Labs', note: '✨ High Quality' },
+  { id: 'imagen-3.0-generate-002', name: 'Imagen 3 (Google Gemini)', author: 'Google DeepMind', note: 'Photorealistic' },
+  { id: 'dall-e-3', name: 'DALL-E 3 (OpenAI)', author: 'OpenAI', note: 'High Detail' },
+  { id: 'flux-1-schnell', name: 'FLUX.1 Schnell (Cloudflare)', author: 'Cloudflare Workers AI', note: 'Fast Free Tier' },
+  { id: 'sdxl-lightning', name: 'SDXL-Lightning (Fast SDXL)', author: 'ByteDance', note: 'Ultra-Fast' },
+  { id: 'agnes-image-2.5-flash', name: 'Agnes Image 2.5 Flash', author: 'Adaptive Gateway', note: 'Adaptive' },
+  { id: 'microsoft/mai-image-2.5', name: 'MAI Image 2.5 (Microsoft)', author: 'Microsoft AI', note: 'Photo-realistic SOTA' },
+  { id: 'microsoft/mai-image-2.5', name: 'MAI Image 2.5 (Microsoft AI)', author: 'Microsoft AI', note: 'fal.ai · photorealistic · FAL_KEY' },
+];
+
+// 1. GET /api/img-models — Multi-provider live image models discovery
 app.get('/api/img-models', async (req, res) => {
-  const force = req.query.refresh === '1';
+  const provider = (req.query.provider || req.body?.provider || 'auto').toLowerCase().trim();
+  const force = req.query.refresh === '1' || req.query.force === '1';
   const now = Date.now();
-  const SIX_HOURS = 6 * 3600 * 1000;
-  if (imgModelsCache && !force && now - imgModelsCache.at < SIX_HOURS) {
-    return res.json(imgModelsCache.data);
+  const CACHE_TTL = 30 * 60 * 1000; // 30 minutes cache per provider
+
+  const cached = imgModelsCacheMap.get(provider);
+  if (cached && !force && now - cached.at < CACHE_TTL) {
+    return res.json(cached.data);
   }
+
+  const allSettings = configManager.getSettings();
+  const imageGen = allSettings.imageGen || {};
+  const cfSettings = allSettings.providers?.cloudflare || {};
+
   try {
-    const cfSettings = configManager.getSettings().providers?.cloudflare || {};
-    const token = process.env.CF_API_TOKEN || cfSettings.apiToken || '';
-    const account = process.env.CF_ACCOUNT_ID || cfSettings.accountId || '';
-    if (!token || !account) throw new Error('no cloudflare credentials configured');
-    const APIUrl = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/models/search?per_page=100&page=1`;
-    const r = await fetch(APIUrl, {
-      headers: { authorization: 'Bearer ' + token },
-      signal: AbortSignal.timeout(30000),
-    });
-    const j = await r.json();
-    const list = (j.result && (j.result.models || j.result)) || [];
-    const IMG_RE = /flux|sdxl|diffusion|dreamshaper|leonardo|kolors|playground|stable|dall|image/i;
-    const imageModels = list
-      .filter(
-        m =>
-          (m.task_type && /text-to-image|image/i.test(m.task_type)) ||
-          IMG_RE.test(m.id || '') ||
-          IMG_RE.test(m.name || ''),
-      )
-      .map(m => ({ id: m.id, name: m.name, author: m.author }));
+    if (provider === 'pollinations') {
+      let liveList = [];
+      try {
+        const resp = await fetch('https://image.pollinations.ai/models', { signal: AbortSignal.timeout(5000) });
+        if (resp.ok) {
+          const arr = await resp.json();
+          if (Array.isArray(arr)) {
+            liveList = arr.map(id => ({
+              id: String(id),
+              name: String(id).toUpperCase(),
+              author: 'Pollinations Live',
+              note: '100% Free · Keyless',
+            }));
+          }
+        }
+      } catch {}
+
+      const map = new Map();
+      POLLINATIONS_IMAGE_MODELS.forEach(m => map.set(m.id, m));
+      liveList.forEach(m => {
+        if (!map.has(m.id)) map.set(m.id, m);
+      });
+      const data = {
+        provider: 'pollinations',
+        updatedAt: new Date().toISOString(),
+        source: 'pollinations-live',
+        imageModels: Array.from(map.values()),
+      };
+      imgModelsCacheMap.set(provider, { at: now, data });
+      return res.json(data);
+    }
+
+    if (provider === 'cloudflare') {
+      const token = req.query.apiKey || req.query.apiToken || process.env.CF_API_TOKEN || cfSettings.apiToken || imageGen.apiKey || '';
+      const account = req.query.accountId || process.env.CF_ACCOUNT_ID || cfSettings.accountId || '';
+      if (!token || !account) {
+        // Return standard Cloudflare models with clear instructions
+        const data = {
+          provider: 'cloudflare',
+          updatedAt: new Date().toISOString(),
+          source: 'cloudflare-snapshot',
+          note: 'Set Cloudflare Account ID & API Token in Chat tab for live catalog discovery.',
+          imageModels: STATIC_IMAGE_MODELS,
+        };
+        imgModelsCacheMap.set(provider, { at: now, data });
+        return res.json(data);
+      }
+
+      const APIUrl = `https://api.cloudflare.com/client/v4/accounts/${account}/ai/models/search?per_page=100&page=1`;
+      const r = await fetch(APIUrl, {
+        headers: { authorization: 'Bearer ' + token },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!r.ok) throw new Error(`Cloudflare API returned HTTP ${r.status}`);
+      const j = await r.json();
+      const list = (j.result && (j.result.models || j.result)) || [];
+      const IMG_RE = /flux|sdxl|diffusion|dreamshaper|leonardo|kolors|playground|stable|dall|image/i;
+      const discovered = list
+        .filter(
+          m =>
+            (m.task_type && /text-to-image|image/i.test(m.task_type)) ||
+            IMG_RE.test(m.id || '') ||
+            IMG_RE.test(m.name || ''),
+        )
+        .map(m => {
+          const fullId = m.name || m.id;
+          const cleanName = m.name ? m.name.replace(/^@cf\/[^/]+\//, '') : fullId;
+          return {
+            id: fullId,
+            name: cleanName,
+            author: m.author || (m.name && m.name.split('/')[1]) || 'Cloudflare AI',
+            note: 'Cloudflare Workers AI',
+          };
+        });
+
+      // Merge with STATIC_IMAGE_MODELS to ensure standard short ids like 'flux-2-dev' work
+      const map = new Map();
+      STATIC_IMAGE_MODELS.forEach(m => map.set(m.id, m));
+      discovered.forEach(m => map.set(m.id, m));
+
+      const data = {
+        provider: 'cloudflare',
+        updatedAt: new Date().toISOString(),
+        source: 'cloudflare-live',
+        totalModels: discovered.length,
+        imageModels: Array.from(map.values()),
+      };
+      imgModelsCacheMap.set(provider, { at: now, data });
+      return res.json(data);
+    }
+
+    if (provider === 'gemini') {
+      const apiKey = req.query.apiKey || process.env.GEMINI_API_KEY || allSettings.providers?.gemini?.apiKey || imageGen.apiKey || '';
+      let liveList = [];
+      if (apiKey && apiKey !== REDACTED_SECRET) {
+        try {
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
+            signal: AbortSignal.timeout(8000),
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            const rawModels = data.models || [];
+            liveList = rawModels
+              .filter(m => /image|imagen|vision/i.test(m.name || '') || (m.supportedGenerationMethods && m.supportedGenerationMethods.some(g => /image/i.test(g))))
+              .map(m => {
+                const id = (m.name || '').replace(/^models\//, '');
+                return {
+                  id,
+                  name: m.displayName || id,
+                  author: 'Google DeepMind',
+                  note: 'Gemini Live Discovery',
+                };
+              });
+          }
+        } catch {}
+      }
+
+      const map = new Map();
+      GEMINI_IMAGE_MODELS.forEach(m => map.set(m.id, m));
+      liveList.forEach(m => map.set(m.id, m));
+
+      const data = {
+        provider: 'gemini',
+        updatedAt: new Date().toISOString(),
+        source: liveList.length > 0 ? 'gemini-live' : 'gemini-snapshot',
+        imageModels: Array.from(map.values()),
+      };
+      imgModelsCacheMap.set(provider, { at: now, data });
+      return res.json(data);
+    }
+
+    if (provider === 'huggingface') {
+      const data = {
+        provider: 'huggingface',
+        updatedAt: new Date().toISOString(),
+        source: 'huggingface-curated',
+        imageModels: HUGGINGFACE_IMAGE_MODELS,
+      };
+      imgModelsCacheMap.set(provider, { at: now, data });
+      return res.json(data);
+    }
+
+
+
+    if (provider === 'mai') {
+      const data = {
+        provider: 'mai',
+        updatedAt: new Date().toISOString(),
+        source: 'mai-curated',
+        imageModels: MAI_IMAGE_MODELS,
+      };
+      imgModelsCacheMap.set(provider, { at: now, data });
+      return res.json(data);
+    }
+
+    if (provider === 'openai-compat' || provider === 'custom') {
+      const baseUrl = req.query.baseUrl || imageGen.apiBase || allSettings.providers?.custom?.baseUrl || '';
+      const apiKey = req.query.apiKey || imageGen.apiKey || allSettings.providers?.custom?.apiKey || '';
+      let liveList = [];
+
+      if (baseUrl) {
+        const cleanBase = baseUrl.replace(/\/+$/, '');
+        const endpoints = cleanBase.endsWith('/v1')
+          ? [`${cleanBase}/models`, `${cleanBase.slice(0, -3)}/models`]
+          : [`${cleanBase}/v1/models`, `${cleanBase}/models`];
+
+        const headers = { 'User-Agent': 'WindowsHarness/1.0', Accept: 'application/json' };
+        if (apiKey && apiKey !== REDACTED_SECRET) {
+          headers.Authorization = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+        }
+        const rawHeaders = req.query.customHeaders || imageGen.customHeaders;
+        if (rawHeaders) {
+          let extra = rawHeaders;
+          if (typeof extra === 'string') {
+            try { extra = JSON.parse(extra); } catch {}
+          }
+          if (typeof extra === 'object' && extra !== null) {
+            Object.assign(headers, extra);
+          }
+        }
+
+        for (const ep of endpoints) {
+          try {
+            const resp = await fetch(ep, { headers, signal: AbortSignal.timeout(6000) });
+            if (resp.ok) {
+              const jd = await resp.json();
+              const arr = Array.isArray(jd) ? jd : jd.data || [];
+              liveList = arr.map(m => {
+                const id = typeof m === 'string' ? m : m.id || m.name || '';
+                const name = typeof m === 'string' ? m : m.name || m.id || '';
+                return { id, name, author: m.owned_by || 'Custom Endpoint', note: 'Custom Gateway' };
+              }).filter(m => m.id);
+              if (liveList.length > 0) break;
+            }
+          } catch {}
+        }
+      }
+
+      const map = new Map();
+      OPENAI_IMAGE_MODELS.forEach(m => map.set(m.id, m));
+      liveList.forEach(m => map.set(m.id, m));
+
+      const data = {
+        provider,
+        updatedAt: new Date().toISOString(),
+        source: liveList.length > 0 ? 'custom-endpoint-live' : 'openai-compat-curated',
+        imageModels: Array.from(map.values()),
+      };
+      imgModelsCacheMap.set(provider, { at: now, data });
+      return res.json(data);
+    }
+
+    // Default / Auto
     const data = {
+      provider: 'auto',
       updatedAt: new Date().toISOString(),
-      source: 'cloudflare-live',
-      totalModels: list.length,
-      imageModels,
+      source: 'auto-curated',
+      imageModels: AUTO_IMAGE_MODELS,
     };
-    imgModelsCache = { at: now, data };
+    imgModelsCacheMap.set('auto', { at: now, data });
     return res.json(data);
-  } catch (e) {
-    const data = {
+  } catch (err) {
+    const fallbackList = provider === 'pollinations'
+      ? POLLINATIONS_IMAGE_MODELS
+      : provider === 'cloudflare'
+        ? STATIC_IMAGE_MODELS
+        : provider === 'gemini'
+          ? GEMINI_IMAGE_MODELS
+            : provider === 'huggingface'
+            ? HUGGINGFACE_IMAGE_MODELS
+            : provider === 'mai'
+              ? MAI_IMAGE_MODELS
+              : AUTO_IMAGE_MODELS;
+
+    return res.json({
+      provider,
       updatedAt: new Date().toISOString(),
       source: 'fallback-snapshot',
-      error: e.message,
-      imageModels: STATIC_IMAGE_MODELS,
-    };
-    imgModelsCache = { at: now, data };
-    return res.json(data);
+      error: err.message,
+      imageModels: fallbackList,
+    });
   }
+});
+
+// ── Live Video Models Catalog ────────────────────────────────────────────────
+const VIDEO_MODELS = {
+  gemini: [
+    { id: 'veo-3.0-generate-001', name: 'Veo 3.0 (Cinematic HD)', author: 'Google DeepMind', note: 'Flagship 1080p Video' },
+    { id: 'veo-2.0-generate-001', name: 'Veo 2.0 (High Quality)', author: 'Google DeepMind', note: 'Consistent Physics' },
+  ],
+  fal: [
+    { id: 'fal-ai/ltx-video/v2/text-to-video', name: 'LTX Video v2 (Fast Cinematic)', author: 'Lightricks · fal.ai', note: 'High Resolution & Fast' },
+    { id: 'fal-ai/hunyuan-video', name: 'Tencent Hunyuan Video', author: 'Tencent · fal.ai', note: 'Open Source SOTA' },
+    { id: 'fal-ai/fast-svd/text-to-video', name: 'Fast SVD', author: 'Stability AI · fal.ai', note: 'Rapid Motion' },
+  ],
+  replicate: [
+    { id: 'wan-video/wan-2.1-t2v-14b', name: 'Wan 2.1 14B Text-to-Video', author: 'Wan Video · Replicate', note: 'SOTA Photorealistic' },
+    { id: 'kwaivgi/kling-v1.6-standard', name: 'Kling v1.6 Standard', author: 'Kuaishou · Replicate', note: 'High Fidelity Motion' },
+    { id: 'stability-ai/stable-video-diffusion', name: 'Stable Video Diffusion', author: 'Stability AI', note: 'Video Generation' },
+  ],
+  custom: [
+    { id: 'cogvideox-5b', name: 'CogVideoX 5B', author: 'THUDM', note: 'Local / Self-Hosted' },
+    { id: 'mochi-1-preview', name: 'Mochi 1 Preview', author: 'Genmo', note: 'High Motion Quality' },
+    { id: 'ltx-video', name: 'LTX Video', author: 'Lightricks', note: 'Custom Endpoint' },
+  ],
+  auto: [
+    { id: 'veo-3.0-generate-001', name: 'Veo 3.0 (Google DeepMind)', author: 'Google', note: '✨ Cinematic HD' },
+    { id: 'fal-ai/ltx-video/v2/text-to-video', name: 'LTX Video v2 (fal.ai)', author: 'Lightricks', note: '✨ Fast & Cinematic' },
+    { id: 'wan-video/wan-2.1-t2v-14b', name: 'Wan 2.1 14B (Replicate)', author: 'Wan Video', note: 'Photorealistic SOTA' },
+    { id: 'cogvideox-5b', name: 'CogVideoX 5B (Local / Gateway)', author: 'THUDM', note: 'Self-Hosted' },
+  ],
+};
+
+app.all('/api/video-models', async (req, res) => {
+  const provider = (req.query.provider || req.body?.provider || 'auto').toLowerCase().trim();
+  const allSettings = configManager.getSettings();
+  const videoGen = allSettings.videoGen || {};
+  const baseUrl = req.query.baseUrl || req.body?.baseUrl || videoGen.apiBase || allSettings.providers?.custom?.baseUrl || '';
+  const apiKey = req.query.apiKey || req.body?.apiKey || videoGen.apiKey || allSettings.providers?.custom?.apiKey || '';
+  const customHeaders = req.query.customHeaders || req.body?.customHeaders || videoGen.customHeaders || '';
+
+  let liveModels = [];
+  if (provider === 'custom' && baseUrl) {
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const endpoints = cleanBase.endsWith('/v1')
+      ? [`${cleanBase}/models`, `${cleanBase.slice(0, -3)}/models`]
+      : [`${cleanBase}/v1/models`, `${cleanBase}/models`];
+    const headers = { 'User-Agent': 'WindowsHarness/1.0', Accept: 'application/json' };
+    if (apiKey && apiKey !== REDACTED_SECRET) {
+      headers.Authorization = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+    }
+    if (customHeaders) {
+      try {
+        const extra = typeof customHeaders === 'string' ? JSON.parse(customHeaders) : customHeaders;
+        if (extra && typeof extra === 'object') Object.assign(headers, extra);
+      } catch {}
+    }
+    for (const ep of endpoints) {
+      try {
+        const resp = await fetch(ep, { headers, signal: AbortSignal.timeout(6000) });
+        if (resp.ok) {
+          const jd = await resp.json();
+          const arr = Array.isArray(jd) ? jd : jd.data || [];
+          liveModels = arr.map(m => {
+            const id = typeof m === 'string' ? m : m.id || m.name || '';
+            const name = typeof m === 'string' ? m : m.name || m.id || '';
+            return { id, name, author: m.owned_by || 'Custom Video Gateway', note: 'Discovered Video Model' };
+          }).filter(m => m.id);
+          if (liveModels.length > 0) break;
+        }
+      } catch {}
+    }
+  }
+
+  const map = new Map();
+  (VIDEO_MODELS[provider] || VIDEO_MODELS.auto).forEach(m => map.set(m.id, m));
+  liveModels.forEach(m => map.set(m.id, m));
+
+  return res.json({
+    provider,
+    updatedAt: new Date().toISOString(),
+    source: liveModels.length > 0 ? 'custom-video-live' : `${provider}-catalog`,
+    videoModels: Array.from(map.values()),
+  });
+});
+
+// ── Live Audio & Speech Models Catalog ───────────────────────────────────────
+const AUDIO_TTS_MODELS = {
+  browser: [
+    { id: 'browser', name: 'Native Web Speech API (Local & Offline)', author: 'Web Standard', note: 'Zero Latency · Offline' },
+  ],
+  openai: [
+    { id: 'tts-1', name: 'OpenAI TTS 1 (Standard Speed)', author: 'OpenAI', note: 'Standard Multi-voice' },
+    { id: 'tts-1-hd', name: 'OpenAI TTS 1 HD (High Fidelity)', author: 'OpenAI', note: 'Studio Quality' },
+  ],
+  gemini: [
+    { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash Audio', author: 'Google DeepMind', note: 'Multimodal Speech' },
+    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash Audio', author: 'Google DeepMind', note: 'High Speed Audio' },
+  ],
+  elevenlabs: [
+    { id: 'eleven_multilingual_v2', name: 'Eleven Multilingual v2', author: 'ElevenLabs', note: 'Emotional Realism' },
+    { id: 'eleven_turbo_v2_5', name: 'Eleven Turbo v2.5', author: 'ElevenLabs', note: 'Ultra-Low Latency' },
+    { id: 'eleven_monolingual_v1', name: 'Eleven Monolingual v1', author: 'ElevenLabs', note: 'English Native' },
+  ],
+  custom: [
+    { id: 'kokoro-82m', name: 'Kokoro 82M TTS', author: 'Hexgrad', note: 'Fast & Natural SOTA' },
+    { id: 'xtts_v2', name: 'Coqui XTTS v2', author: 'Coqui', note: 'Voice Cloning' },
+    { id: 'piper-en', name: 'Piper Neural TTS', author: 'Rhasspy', note: 'Ultra-Fast Local' },
+    { id: 'tts-1', name: 'OpenAI-Compatible TTS-1', author: 'Custom Endpoint', note: 'Gateway' },
+  ],
+};
+
+const AUDIO_STT_MODELS = {
+  browser: [
+    { id: 'browser', name: 'Native Web Speech Recognition (Browser)', author: 'Web Standard', note: 'Built-in Local' },
+  ],
+  openai: [
+    { id: 'whisper-1', name: 'OpenAI Whisper 1', author: 'OpenAI', note: 'Accurate Multi-Language' },
+  ],
+  custom: [
+    { id: 'whisper-1', name: 'Whisper 1 Endpoint', author: 'Custom Endpoint', note: 'OpenAI-Compatible' },
+    { id: 'whisper-large-v3', name: 'Whisper Large v3', author: 'OpenAI / Faster-Whisper', note: 'Highest Accuracy' },
+    { id: 'whisper-base', name: 'Whisper Base', author: 'OpenAI / Faster-Whisper', note: 'Low Latency' },
+  ],
+};
+
+app.all('/api/audio-models', async (req, res) => {
+  const type = (req.query.type || req.body?.type || 'tts').toLowerCase().trim();
+  const provider = (req.query.provider || req.body?.provider || (type === 'stt' ? 'browser' : 'browser')).toLowerCase().trim();
+  const allSettings = configManager.getSettings();
+  const audGen = allSettings.audioGen || {};
+  const baseUrl = req.query.baseUrl || req.body?.baseUrl || (type === 'stt' ? audGen.sttApiBase : audGen.apiBase) || audGen.apiBase || allSettings.providers?.custom?.baseUrl || '';
+  const apiKey = req.query.apiKey || req.body?.apiKey || (type === 'stt' ? audGen.sttApiKey : audGen.apiKey) || audGen.apiKey || allSettings.providers?.custom?.apiKey || '';
+  const customHeaders = req.query.customHeaders || req.body?.customHeaders || audGen.customHeaders || '';
+
+  let liveModels = [];
+  if (provider === 'custom' && baseUrl) {
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const endpoints = cleanBase.endsWith('/v1')
+      ? [`${cleanBase}/models`, `${cleanBase.slice(0, -3)}/models`]
+      : [`${cleanBase}/v1/models`, `${cleanBase}/models`];
+    const headers = { 'User-Agent': 'WindowsHarness/1.0', Accept: 'application/json' };
+    if (apiKey && apiKey !== REDACTED_SECRET) {
+      headers.Authorization = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+    }
+    if (customHeaders) {
+      try {
+        const extra = typeof customHeaders === 'string' ? JSON.parse(customHeaders) : customHeaders;
+        if (extra && typeof extra === 'object') Object.assign(headers, extra);
+      } catch {}
+    }
+    for (const ep of endpoints) {
+      try {
+        const resp = await fetch(ep, { headers, signal: AbortSignal.timeout(6000) });
+        if (resp.ok) {
+          const jd = await resp.json();
+          const arr = Array.isArray(jd) ? jd : jd.data || [];
+          liveModels = arr.map(m => {
+            const id = typeof m === 'string' ? m : m.id || m.name || '';
+            const name = typeof m === 'string' ? m : m.name || m.id || '';
+            return { id, name, author: m.owned_by || 'Custom Audio Gateway', note: type === 'stt' ? 'Discovered STT Model' : 'Discovered TTS Model' };
+          }).filter(m => m.id);
+          if (liveModels.length > 0) break;
+        }
+      } catch {}
+    }
+  }
+
+  const baseList = type === 'stt'
+    ? (AUDIO_STT_MODELS[provider] || AUDIO_STT_MODELS.browser)
+    : (AUDIO_TTS_MODELS[provider] || AUDIO_TTS_MODELS.browser);
+
+  const map = new Map();
+  baseList.forEach(m => map.set(m.id, m));
+  liveModels.forEach(m => map.set(m.id, m));
+
+  return res.json({
+    type,
+    provider,
+    updatedAt: new Date().toISOString(),
+    source: liveModels.length > 0 ? `custom-${type}-live` : `${provider}-catalog`,
+    audioModels: Array.from(map.values()),
+  });
 });
 
 // Generate an image via the workspace generator (scripts/generate-image.mjs)
 app.post('/api/generate-image', async (req, res) => {
-  const { prompt, provider, model } = req.body || {};
+  const { prompt, provider, model, video, vmodel, width, height } = req.body || {};
   if (!prompt || !String(prompt).trim()) {
     return res.status(400).json({ error: 'prompt is required' });
   }
   try {
     const { spawn } = await import('node:child_process');
     const cwd = (toolRegistry && toolRegistry.workspaceRoot) || process.cwd();
+
+    // Microsoft MAI Image (Web): drive the signed-in harness browser.
+    if (!video && String(provider).toLowerCase() === 'mai') {
+      const { generateMaiViaBrowser } = await import('./lib/generateMaiWeb.js');
+      const r = await generateMaiViaBrowser(browserController, {
+        prompt: String(prompt),
+        width,
+        height,
+        seed: req.body.seed,
+        model: String(model || ''),
+        outDir: path.join(cwd, 'generated-images'),
+      });
+      return res.json({
+        ok: true,
+        file: r.file,
+        abs: r.abs,
+        provider: 'mai',
+        model: r.model,
+        kind: 'image',
+        note: r.note,
+      });
+    }
+
     const args = ['scripts/generate-image.mjs', '--prompt', String(prompt).slice(0, 4000)];
-    if (provider) args.push('--provider', String(provider));
+    if (video) args.push('--video');
+
+    const allSettings = configManager.getSettings();
+    const settings = allSettings.providers || {};
+    const cfSettings = settings.cloudflare || {};
+    const geminiSettings = settings.gemini || {};
+    const customSettings = settings.custom || {};
+    const activeProvId = allSettings.activeProvider;
+    const activeProv = settings[activeProvId] || {};
+    const imageGen = allSettings.imageGen || {};
+    const videoGen = allSettings.videoGen || {};
+
+    const effProvider = provider || (video ? (videoGen.provider || 'auto') : (imageGen.provider || 'auto'));
+    if (effProvider) args.push('--provider', String(effProvider));
     if (model) args.push('--model', String(model));
-    const cfSettings = configManager.getSettings().providers?.cloudflare || {};
+    if (vmodel || (video && effProvider)) args.push('--vmodel', String(vmodel || effProvider));
+    if (width) args.push('--width', String(width));
+    if (height) args.push('--height', String(height));
+
+    if (video) {
+      if (videoGen.durationSeconds) args.push('--duration', String(videoGen.durationSeconds));
+      if (videoGen.resolution) args.push('--resolution', String(videoGen.resolution));
+      if (videoGen.fps) args.push('--fps', String(videoGen.fps));
+      if (videoGen.motionBucket) args.push('--motionBucket', String(videoGen.motionBucket));
+      if (videoGen.negativePrompt) args.push('--negativePrompt', String(videoGen.negativePrompt));
+    } else {
+      if (imageGen.steps) args.push('--steps', String(imageGen.steps));
+      if (imageGen.cfgScale) args.push('--cfgScale', String(imageGen.cfgScale));
+      if (imageGen.sampler && imageGen.sampler !== 'auto') args.push('--sampler', String(imageGen.sampler));
+      if (imageGen.negativePrompt) args.push('--negativePrompt', String(imageGen.negativePrompt));
+      if (imageGen.format) args.push('--format', String(imageGen.format));
+      if (imageGen.seed !== undefined && imageGen.seed !== -1) args.push('--seed', String(imageGen.seed));
+    }
+
     const childEnv = { ...process.env };
     if (cfSettings.apiToken) childEnv.CF_API_TOKEN = cfSettings.apiToken;
     if (cfSettings.accountId) childEnv.CF_ACCOUNT_ID = cfSettings.accountId;
+    if (geminiSettings.apiKey) childEnv.GEMINI_API_KEY = geminiSettings.apiKey;
+
+    // Support OpenAI-compatible & custom image endpoints
+    const resolvedBaseUrl = imageGen.apiBase || activeProv.baseUrl || customSettings.baseUrl || process.env.IMAGE_API_BASE;
+    const resolvedApiKey = imageGen.apiKey || activeProv.apiKey || customSettings.apiKey || process.env.IMAGE_API_KEY;
+    if (resolvedBaseUrl) childEnv.IMAGE_API_BASE = resolvedBaseUrl;
+    if (resolvedApiKey) childEnv.IMAGE_API_KEY = resolvedApiKey;
+    if (imageGen.customHeaders) {
+      childEnv.IMAGE_CUSTOM_HEADERS = typeof imageGen.customHeaders === 'object'
+        ? JSON.stringify(imageGen.customHeaders)
+        : imageGen.customHeaders;
+    }
+
+    // Video credentials
+    const resolvedVideoBaseUrl = videoGen.apiBase || customSettings.baseUrl || process.env.VIDEO_API_BASE;
+    const resolvedVideoApiKey = videoGen.apiKey || customSettings.apiKey || process.env.VIDEO_API_KEY;
+    if (resolvedVideoBaseUrl) childEnv.VIDEO_API_BASE = resolvedVideoBaseUrl;
+    if (resolvedVideoApiKey) childEnv.VIDEO_API_KEY = resolvedVideoApiKey;
+    if (videoGen.customHeaders) {
+      childEnv.VIDEO_CUSTOM_HEADERS = typeof videoGen.customHeaders === 'object'
+        ? JSON.stringify(videoGen.customHeaders)
+        : videoGen.customHeaders;
+    }
+    if (videoGen.apiKey || process.env.FAL_KEY) childEnv.FAL_KEY = videoGen.apiKey || process.env.FAL_KEY;
+    if (imageGen.hfToken || process.env.HF_TOKEN) childEnv.HF_TOKEN = imageGen.hfToken || process.env.HF_TOKEN;
+    childEnv.MAI_FOUNDRY_ENDPOINT = settings.mai?.endpoint || process.env.MAI_FOUNDRY_ENDPOINT || '';
+    childEnv.MAI_FOUNDRY_KEY = settings.mai?.apiKey || process.env.MAI_FOUNDRY_KEY || '';
     const out = await new Promise((resolve, reject) => {
       const p = spawn(process.execPath, args, { cwd, windowsHide: true, env: childEnv });
       let stdout = '';
@@ -373,10 +907,88 @@ app.post('/api/generate-image', async (req, res) => {
         abs: parsed.abs,
         provider: parsed.provider,
         model: parsed.model,
+        kind: parsed.kind || (video ? 'video' : 'image'),
         note: parsed.note,
       });
     }
-    res.status(500).json({ error: stderr.trim() || out.slice(0, 300) });
+    res.status(500).json({ error: out.slice(0, 300) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Dedicated video generation endpoint
+app.post('/api/generate-video', async (req, res) => {
+  const { prompt, provider, model, vmodel } = req.body || {};
+  if (!prompt || !String(prompt).trim()) {
+    return res.status(400).json({ error: 'prompt is required' });
+  }
+  try {
+    const { spawn } = await import('node:child_process');
+    const cwd = (toolRegistry && toolRegistry.workspaceRoot) || process.cwd();
+    const args = ['scripts/generate-image.mjs', '--prompt', String(prompt).slice(0, 4000), '--video'];
+
+    const allSettings = configManager.getSettings();
+    const settings = allSettings.providers || {};
+    const cfSettings = settings.cloudflare || {};
+    const geminiSettings = settings.gemini || {};
+    const customSettings = settings.custom || {};
+    const videoGen = allSettings.videoGen || {};
+
+    const effProvider = provider || videoGen.provider || 'auto';
+    if (effProvider) args.push('--provider', String(effProvider));
+    if (model) args.push('--model', String(model));
+    if (vmodel || effProvider) args.push('--vmodel', String(vmodel || effProvider));
+
+    if (videoGen.durationSeconds) args.push('--duration', String(videoGen.durationSeconds));
+    if (videoGen.resolution) args.push('--resolution', String(videoGen.resolution));
+    if (videoGen.fps) args.push('--fps', String(videoGen.fps));
+    if (videoGen.motionBucket) args.push('--motionBucket', String(videoGen.motionBucket));
+    if (videoGen.negativePrompt) args.push('--negativePrompt', String(videoGen.negativePrompt));
+
+    const childEnv = { ...process.env };
+    if (cfSettings.apiToken) childEnv.CF_API_TOKEN = cfSettings.apiToken;
+    if (cfSettings.accountId) childEnv.CF_ACCOUNT_ID = cfSettings.accountId;
+    if (geminiSettings.apiKey) childEnv.GEMINI_API_KEY = geminiSettings.apiKey;
+
+    const resolvedVideoBaseUrl = videoGen.apiBase || customSettings.baseUrl || process.env.VIDEO_API_BASE;
+    const resolvedVideoApiKey = videoGen.apiKey || customSettings.apiKey || process.env.VIDEO_API_KEY;
+    if (resolvedVideoBaseUrl) childEnv.VIDEO_API_BASE = resolvedVideoBaseUrl;
+    if (resolvedVideoApiKey) childEnv.VIDEO_API_KEY = resolvedVideoApiKey;
+    if (videoGen.customHeaders) {
+      childEnv.VIDEO_CUSTOM_HEADERS = typeof videoGen.customHeaders === 'object'
+        ? JSON.stringify(videoGen.customHeaders)
+        : videoGen.customHeaders;
+    }
+    if (videoGen.apiKey || process.env.FAL_KEY) childEnv.FAL_KEY = videoGen.apiKey || process.env.FAL_KEY;
+
+    const out = await new Promise((resolve, reject) => {
+      const p = spawn(process.execPath, args, { cwd, windowsHide: true, env: childEnv });
+      let stdout = '';
+      let stderr = '';
+      p.stdout.on('data', d => (stdout += d));
+      p.stderr.on('data', d => (stderr += d));
+      p.on('error', reject);
+      p.on('close', code =>
+        code === 0 ? resolve(stdout) : reject(new Error(stderr.trim() || `generator exited ${code}`)),
+      );
+    });
+    let parsed = null;
+    try {
+      parsed = JSON.parse(out);
+    } catch {}
+    if (parsed && parsed.ok) {
+      return res.json({
+        ok: true,
+        file: parsed.file,
+        abs: parsed.abs,
+        provider: parsed.provider,
+        model: parsed.model,
+        kind: 'video',
+        note: parsed.note,
+      });
+    }
+    res.status(500).json({ error: out.slice(0, 300) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -488,7 +1100,7 @@ async function getWindowsDrives() {
       path: d.DeviceID + '\\',
       label: `${d.VolumeName || 'Local Disk'} (${d.DeviceID})`,
     }));
-  } catch (e) {
+  } catch {
     return ['C:', 'D:', 'E:', 'F:']
       .filter(letter => fs.existsSync(letter + '\\'))
       .map(letter => ({ path: letter + '\\', label: `Disk (${letter})` }));
@@ -538,7 +1150,7 @@ app.get('/api/fs/dirs', async (req, res) => {
             name: ent.name,
             fullPath,
           });
-        } catch (e) {}
+        } catch {}
       }
     }
 
@@ -659,17 +1271,17 @@ app.get('/api/git/info', async (req, res) => {
     try {
       const b = await execPromise('git rev-parse --abbrev-ref HEAD', { cwd: toolRegistry.workspaceRoot });
       branch = b.stdout.trim();
-    } catch (e) {}
+    } catch {}
 
     try {
       const r = await execPromise('git remote get-url origin', { cwd: toolRegistry.workspaceRoot });
       remoteUrl = r.stdout.trim();
-    } catch (e) {}
+    } catch {}
 
     try {
       const s = await execPromise('git status --short', { cwd: toolRegistry.workspaceRoot });
       status = s.stdout.trim();
-    } catch (e) {}
+    } catch {}
 
     res.json({
       isGit: true,
@@ -720,6 +1332,59 @@ app.get('/api/files', (req, res) => {
   }
 });
 
+// Media Library — list all generated media on disk (images/videos/audio)
+app.get('/api/media/library', (req, res) => {
+  const MEDIA_EXT = {
+    image: ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg'],
+    video: ['.mp4', '.webm', '.mov', '.mkv'],
+    audio: ['.mp3', '.wav', '.ogg', '.m4a', '.aac'],
+  };
+  const classifyProvider = (name) => {
+    const n = String(name).toLowerCase();
+    if (n.includes('mai') || n.includes('microsoft')) return 'MAI';
+    if (n.includes('flux')) return 'FLUX';
+    if (n.includes('dall') || n.includes('openai')) return 'OpenAI';
+    if (n.includes('agnes')) return 'Agnes';
+    if (n.includes('imagen') || n.includes('gemini')) return 'Gemini';
+    if (n.includes('sdxl')) return 'SDXL';
+    if (n.includes('veo')) return 'Veo';
+    if (n.includes('fal') || n.includes('ltx')) return 'fal.ai';
+    return 'Other';
+  };
+  const root = path.join(toolRegistry.workspaceRoot, 'generated-images');
+  const items = [];
+  const walk = (dir) => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { walk(full); continue; }
+      const ext = path.extname(e.name).toLowerCase();
+      let type = null;
+      for (const [t, exts] of Object.entries(MEDIA_EXT)) {
+        if (exts.includes(ext)) { type = t; break; }
+      }
+      if (!type) continue;
+      let st;
+      try { st = fs.statSync(full); } catch { continue; }
+      const rel = path.relative(root, full).replace(/\\/g, '/');
+      items.push({
+        name: e.name,
+        path: rel,
+        url: '/generated-images/' + encodeURIComponent(rel),
+        type,
+        ext,
+        size: st.size,
+        mtime: st.mtimeMs,
+        provider: classifyProvider(e.name),
+      });
+    }
+  };
+  walk(root);
+  items.sort((a, b) => b.mtime - a.mtime);
+  res.json({ ok: true, root, count: items.length, items });
+});
+
 app.get('/api/file', async (req, res) => {
   const filePath = req.query.path;
   if (!filePath) return res.status(400).json({ error: 'Path is required' });
@@ -745,7 +1410,7 @@ app.get('/api/file/raw', async (req, res) => {
     }
     try {
       filePath = decodeURIComponent(filePath);
-    } catch (_) {}
+    } catch {}
 
     const full = toolRegistry.resolvePath(filePath);
     if (!fs.existsSync(full)) return res.status(404).json({ error: 'File not found' });
@@ -876,14 +1541,14 @@ app.get('/api/diagnostics/overview', async (req, res) => {
       timeout: 5000,
     });
     gitBranch = (b.stdout || '').trim();
-  } catch (e) {}
+  } catch {}
   try {
     const s = await execPromise('git status --porcelain', {
       cwd: toolRegistry.workspaceRoot,
       timeout: 5000,
     });
     gitClean = (s.stdout || '').trim().length === 0;
-  } catch (e) {}
+  } catch {}
   if (gitInfo && typeof gitInfo === 'object') {
     gitInfo.branch = gitBranch;
     gitInfo.clean = gitClean;
@@ -907,7 +1572,7 @@ app.get('/api/diagnostics/overview', async (req, res) => {
     sessionsCount: (() => {
       try {
         return req.scope?.dataDir ? loadAllSessions(req.scope.dataDir).length : 0;
-      } catch (e) {
+      } catch {
         return 0;
       }
     })(),
@@ -953,14 +1618,14 @@ function loadAllSessions(dataDir) {
         );
       }
     }
-  } catch (e) {}
+  } catch {}
   return [];
 }
 
 function saveAllSessions(dataDir, sessions) {
   try {
     fs.writeFileSync(sessionsFile(dataDir), JSON.stringify(sessions, null, 2), 'utf-8');
-  } catch (e) {}
+  } catch {}
 }
 
 app.get('/api/sessions', (req, res) => {
@@ -1044,7 +1709,7 @@ app.get('/api/history', (req, res) => {
       const data = JSON.parse(fs.readFileSync(f, 'utf-8'));
       return res.json(data);
     }
-  } catch (e) {}
+  } catch {}
   res.json({ messages: [] });
 });
 
@@ -1093,7 +1758,7 @@ app.post('/api/history/undo', (req, res) => {
           history.pop(); // remove user message too so turn is fully rolled back
         }
         fs.writeFileSync(f, JSON.stringify({ messages: history }, null, 2), 'utf-8');
-      } catch (e) {}
+      } catch {}
     }
 
     res.json({
@@ -1173,7 +1838,7 @@ app.post('/api/history/tiered/compact', async (req, res) => {
       try {
         const data = JSON.parse(fs.readFileSync(f, 'utf-8'));
         messages = data.messages || [];
-      } catch (e) {
+      } catch {
         /* ignore */
       }
     }
@@ -1239,7 +1904,7 @@ app.post('/api/agents/init', async (req, res) => {
     let files = [];
     try {
       files = fs.readdirSync(wsRoot);
-    } catch (e) {}
+    } catch {}
 
     let techStack = [];
     let runCommands = [];
@@ -1263,7 +1928,7 @@ app.post('/api/agents/init', async (req, res) => {
           if (pkg.scripts.test) testCommands.push(`- Test: \`npm test\``);
           if (pkg.scripts.lint) testCommands.push(`- Lint: \`npm run lint\``);
         }
-      } catch (e) {}
+      } catch {}
     }
     if (hasPy) {
       techStack.push('Python');
@@ -2274,10 +2939,188 @@ app.all('/api/providers/catalog', async (req, res) => {
             return res.json({ provider: providerId, models, count: models.length });
           }
         }
-      } catch (e) {
+      } catch {
         /* fall through to cached list */
       }
       return res.json({ provider: providerId, models: provider?.models || [] });
+    }
+
+    if (providerId === 'pollinations') {
+      const list = [
+        { id: 'openai-fast', name: 'Pollinations Fast (OpenAI-compatible)', category: 'Fast', note: 'Pollinations · 100% Free & Keyless' },
+        { id: 'openai', name: 'OpenAI GPT-4o-Mini (Keyless)', category: 'General', note: 'Pollinations · Free' },
+        { id: 'mistral', name: 'Mistral Nemo (Keyless)', category: 'General', note: 'Pollinations · Free' },
+        { id: 'deepseek', name: 'DeepSeek V3 (Keyless)', category: 'General', note: 'Pollinations · Free' },
+        { id: 'qwen-coder', name: 'Qwen 2.5 Coder 32B (Keyless)', category: 'Coding', note: 'Pollinations · Free' },
+      ];
+      return res.json({ provider: providerId, models: list });
+    }
+
+    if (providerId === 'gemini') {
+      const apiKey = effectiveApiKey || process.env.GEMINI_API_KEY || '';
+      let discovered = [];
+      if (apiKey && apiKey !== REDACTED_SECRET) {
+        try {
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
+            signal: AbortSignal.timeout(8000),
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            discovered = (data.models || [])
+              .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+              .map(m => {
+                const id = (m.name || '').replace(/^models\//, '');
+                let category = 'General';
+                if (/flash|lite/i.test(id)) category = 'Fast';
+                else if (/pro|ultra/i.test(id)) category = 'Reasoning';
+                return {
+                  id,
+                  name: m.displayName || id,
+                  category,
+                  note: `Google Gemini · ${category}`,
+                };
+              });
+          }
+        } catch {}
+      }
+
+      const defaultGemini = [
+        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', category: 'Fast', note: 'Google · 1M Context (Recommended)' },
+        { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', category: 'Reasoning', note: 'Google · Advanced Reasoning' },
+        { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', category: 'Fast', note: 'Google · Multimodal Live' },
+        { id: 'gemini-2.0-flash-lite', name: 'Gemini 2.0 Flash Lite', category: 'Fast', note: 'Google · Ultra-Lightweight' },
+        { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', category: 'General', note: 'Google · 2M Context' },
+      ];
+
+      const models = discovered.length > 0 ? discovered : defaultGemini;
+      return res.json({ provider: providerId, models, count: models.length });
+    }
+
+    if (providerId === 'groq') {
+      const apiKey = effectiveApiKey || process.env.GROQ_API_KEY || '';
+      let discovered = [];
+      if (apiKey && apiKey !== REDACTED_SECRET) {
+        try {
+          const resp = await fetch('https://api.groq.com/openai/v1/models', {
+            headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': 'WindowsHarness/1.0' },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            discovered = (data.data || []).map(m => {
+              const id = m.id;
+              let category = 'General';
+              if (/8b|instant/i.test(id)) category = 'Fast';
+              else if (/r1|reason/i.test(id)) category = 'Reasoning';
+              else if (/code/i.test(id)) category = 'Coding';
+              return { id, name: id, category, note: `Groq · ${category}` };
+            });
+          }
+        } catch {}
+      }
+
+      const defaultGroq = [
+        { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B Versatile', category: 'General', note: 'Groq · Fast 70B' },
+        { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B Instant', category: 'Fast', note: 'Groq · Ultra-Fast' },
+        { id: 'deepseek-r1-distill-llama-70b', name: 'DeepSeek R1 Distill Llama 70B', category: 'Reasoning', note: 'Groq · Distilled R1' },
+        { id: 'mixtral-8x7b-32768', name: 'Mixtral 8x7B 32k', category: 'General', note: 'Groq · High Throughput' },
+      ];
+
+      const models = discovered.length > 0 ? discovered : defaultGroq;
+      return res.json({ provider: providerId, models, count: models.length });
+    }
+
+    if (providerId === 'openai') {
+      const apiKey = effectiveApiKey || process.env.OPENAI_API_KEY || '';
+      let discovered = [];
+      if (apiKey && apiKey !== REDACTED_SECRET) {
+        try {
+          const resp = await fetch('https://api.openai.com/v1/models', {
+            headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': 'WindowsHarness/1.0' },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            discovered = (data.data || [])
+              .filter(m => /gpt|o1|o3/i.test(m.id) && !/realtime|audio|embedding|tts|whisper/i.test(m.id))
+              .map(m => {
+                const id = m.id;
+                let category = 'General';
+                if (/mini/i.test(id)) category = 'Fast';
+                else if (/o1|o3/i.test(id)) category = 'Reasoning';
+                return { id, name: id, category, note: `OpenAI · ${category}` };
+              });
+          }
+        } catch {}
+      }
+
+      const defaultOpenAI = [
+        { id: 'gpt-4o', name: 'GPT-4o (Omni Flagship)', category: 'General', note: 'OpenAI · Flagship' },
+        { id: 'gpt-4o-mini', name: 'GPT-4o Mini', category: 'Fast', note: 'OpenAI · Fast & Efficient' },
+        { id: 'o3-mini', name: 'o3-mini', category: 'Reasoning', note: 'OpenAI · STEM Reasoning' },
+        { id: 'o1', name: 'o1', category: 'Reasoning', note: 'OpenAI · Deep Reasoning' },
+        { id: 'gpt-4-turbo', name: 'GPT-4 Turbo', category: 'General', note: 'OpenAI · 128k Context' },
+      ];
+
+      const models = discovered.length > 0 ? discovered : defaultOpenAI;
+      return res.json({ provider: providerId, models, count: models.length });
+    }
+
+    if (providerId === 'deepseek') {
+      const apiKey = effectiveApiKey || process.env.DEEPSEEK_API_KEY || '';
+      let discovered = [];
+      if (apiKey && apiKey !== REDACTED_SECRET) {
+        try {
+          const resp = await fetch('https://api.deepseek.com/models', {
+            headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': 'WindowsHarness/1.0' },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (resp.ok) {
+            const data = await resp.json();
+            discovered = (data.data || []).map(m => {
+              const id = m.id;
+              const isReason = /reason/i.test(id);
+              return {
+                id,
+                name: id,
+                category: isReason ? 'Reasoning' : 'General',
+                note: `DeepSeek · ${isReason ? 'Chain of Thought' : 'General & Code'}`,
+              };
+            });
+          }
+        } catch {}
+      }
+
+      const defaultDeepSeek = [
+        { id: 'deepseek-chat', name: 'DeepSeek-V3 (Chat)', category: 'General', note: 'DeepSeek · General & Code' },
+        { id: 'deepseek-reasoner', name: 'DeepSeek-R1 (Reasoner)', category: 'Reasoning', note: 'DeepSeek · Chain of Thought' },
+      ];
+
+      const models = discovered.length > 0 ? discovered : defaultDeepSeek;
+      return res.json({ provider: providerId, models, count: models.length });
+    }
+
+    if (providerId === 'anthropic') {
+      const defaultAnthropic = [
+        { id: 'claude-3-7-sonnet-20250219', name: 'Claude 3.7 Sonnet', category: 'Reasoning', note: 'Anthropic · Hybrid Reasoning & Coding' },
+        { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet', category: 'Coding', note: 'Anthropic · Coding Standard' },
+        { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', category: 'Fast', note: 'Anthropic · Ultra-Fast' },
+        { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus', category: 'General', note: 'Anthropic · Deep Analysis' },
+      ];
+      return res.json({ provider: providerId, models: defaultAnthropic });
+    }
+
+    if (providerId === 'lmstudio') {
+      const resp = await fetch('http://localhost:1234/v1/models').catch(() => null);
+      if (resp && resp.ok) {
+        const data = await resp.json();
+        const models = (data.data || []).map(m => ({
+          id: m.id,
+          name: m.id,
+          note: 'LM Studio · Local Offline',
+        }));
+        if (models.length > 0) return res.json({ provider: 'lmstudio', models });
+      }
     }
 
     const isCustomProvider =
@@ -2330,7 +3173,7 @@ app.all('/api/providers/catalog', async (req, res) => {
         if (typeof extra === 'string') {
           try {
             extra = JSON.parse(extra);
-          } catch (e) {}
+          } catch {}
         }
         if (typeof extra === 'object' && extra !== null) {
           Object.assign(headers, extra);
@@ -2385,6 +3228,465 @@ app.all('/api/providers/catalog', async (req, res) => {
   } catch (err) {
     console.warn(`Catalog refresh fallback for ${providerId}:`, err.message);
     res.json({ provider: providerId, models: provider?.models || [], note: 'Using cached models' });
+  }
+});
+
+// Test LLM / Image / Video / Audio endpoint connectivity and latency
+app.post('/api/providers/test', async (req, res) => {
+  try {
+    const { provider: provId, baseUrl, apiKey, customHeaders, model, accountId, apiToken } = req.body || {};
+    const allSettings = configManager.getSettings();
+    const provider = (allSettings.providers && allSettings.providers[provId]) || {};
+    const imageGen = allSettings.imageGen || {};
+    const videoGen = allSettings.videoGen || {};
+    const audioGen = allSettings.audioGen || {};
+
+    let effectiveBaseUrl = (baseUrl || '').trim();
+    let effectiveApiKey = (apiKey || '').trim();
+    if (effectiveApiKey === REDACTED_SECRET) effectiveApiKey = '';
+
+    if (!effectiveBaseUrl) {
+      if (provId === 'custom' || String(provId).startsWith('custom')) {
+        effectiveBaseUrl = provider.baseUrl || imageGen.apiBase || videoGen.apiBase || audioGen.apiBase || '';
+      } else if (provId === 'ollama') {
+        effectiveBaseUrl = provider.baseUrl || 'http://localhost:11434';
+      } else if (provId === 'lmstudio') {
+        effectiveBaseUrl = provider.baseUrl || 'http://localhost:1234';
+      } else if (provId === 'groq') {
+        effectiveBaseUrl = 'https://api.groq.com/openai/v1';
+      } else if (provId === 'deepseek') {
+        effectiveBaseUrl = 'https://api.deepseek.com';
+      } else if (provId === 'openai') {
+        effectiveBaseUrl = 'https://api.openai.com/v1';
+      } else if (provId === 'anthropic') {
+        effectiveBaseUrl = 'https://api.anthropic.com/v1';
+      }
+    }
+
+    if (!effectiveApiKey) {
+      if (provId === 'openai') effectiveApiKey = provider.apiKey || process.env.OPENAI_API_KEY || '';
+      else if (provId === 'groq') effectiveApiKey = provider.apiKey || process.env.GROQ_API_KEY || '';
+      else if (provId === 'deepseek') effectiveApiKey = provider.apiKey || process.env.DEEPSEEK_API_KEY || '';
+      else if (provId === 'anthropic') effectiveApiKey = provider.apiKey || process.env.ANTHROPIC_API_KEY || '';
+      else if (provider.apiKey && provider.apiKey !== REDACTED_SECRET) effectiveApiKey = provider.apiKey;
+      else if (imageGen.apiKey && imageGen.apiKey !== REDACTED_SECRET) effectiveApiKey = imageGen.apiKey;
+      else if (videoGen.apiKey && videoGen.apiKey !== REDACTED_SECRET) effectiveApiKey = videoGen.apiKey;
+      else if (audioGen.apiKey && audioGen.apiKey !== REDACTED_SECRET) effectiveApiKey = audioGen.apiKey;
+    }
+
+    if (provId === 'browser') {
+      return res.json({ ok: true, latencyMs: 0, message: 'Browser Speech Synthesis API ready' });
+    }
+    if (provId === 'harness') {
+      return res.json({ ok: true, latencyMs: 25, message: 'Windows Harness default provider active' });
+    }
+    if (provId === 'cloudflare') {
+      const acc = accountId || provider.accountId || process.env.CLOUDFLARE_ACCOUNT_ID;
+      const tok = apiToken || provider.apiToken || process.env.CLOUDFLARE_API_TOKEN;
+      if (!acc || !tok) {
+        return res.json({ ok: false, error: 'Missing Cloudflare Account ID or API Token' });
+      }
+      const start = Date.now();
+      try {
+        const cfResp = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acc}/ai/models/search`, {
+          headers: { Authorization: `Bearer ${tok}` },
+          signal: AbortSignal.timeout(6000),
+        });
+        const latencyMs = Date.now() - start;
+        if (cfResp.ok) {
+          return res.json({ ok: true, latencyMs, message: 'Connected to Cloudflare Workers AI successfully' });
+        }
+        return res.json({ ok: false, latencyMs, error: `Cloudflare API returned HTTP ${cfResp.status}` });
+      } catch (e) {
+        return res.json({ ok: false, error: `Cloudflare connection failed: ${e.message}` });
+      }
+    }
+
+    if (!effectiveBaseUrl) {
+      return res.json({ ok: false, error: 'Base URL is required to test custom endpoint' });
+    }
+
+    const cleanBase = effectiveBaseUrl.replace(/\/+$/, '');
+    const headers = {
+      'User-Agent': 'WindowsHarness/1.0',
+      Accept: 'application/json',
+    };
+    if (effectiveApiKey) {
+      headers['Authorization'] = effectiveApiKey.startsWith('Bearer ')
+        ? effectiveApiKey
+        : `Bearer ${effectiveApiKey}`;
+    }
+
+    const rawHeaders = customHeaders !== undefined ? customHeaders : provider.customHeaders;
+    if (rawHeaders) {
+      let extra = rawHeaders;
+      if (typeof extra === 'string') {
+        try { extra = JSON.parse(extra); } catch {}
+      }
+      if (typeof extra === 'object' && extra !== null) {
+        Object.assign(headers, extra);
+      }
+    }
+
+    const endpointsToTry = [];
+    if (cleanBase.endsWith('/v1')) {
+      endpointsToTry.push(`${cleanBase}/models`);
+      endpointsToTry.push(`${cleanBase.slice(0, -3)}/models`);
+      endpointsToTry.push(cleanBase);
+    } else {
+      endpointsToTry.push(`${cleanBase}/v1/models`);
+      endpointsToTry.push(`${cleanBase}/models`);
+      endpointsToTry.push(`${cleanBase}/api/tags`);
+      endpointsToTry.push(cleanBase);
+    }
+
+    let lastError = null;
+    let fastestLatency = 9999;
+    for (const url of endpointsToTry) {
+      const start = Date.now();
+      try {
+        const resp = await fetch(url, { headers, signal: AbortSignal.timeout(6000) });
+        const latencyMs = Date.now() - start;
+        if (resp.ok) {
+          let pathname = '';
+          try { pathname = new URL(url).pathname; } catch {}
+          return res.json({
+            ok: true,
+            latencyMs,
+            message: `Connected successfully (${resp.status} ${resp.statusText}) via ${pathname || url}`,
+            status: resp.status,
+            endpoint: url,
+          });
+        }
+        if (resp.status === 401 || resp.status === 403) {
+          return res.json({
+            ok: false,
+            latencyMs,
+            error: `Authentication failed (HTTP ${resp.status}): Invalid API Key or Unauthorized`,
+          });
+        }
+        lastError = `HTTP ${resp.status}: ${resp.statusText}`;
+        if (latencyMs < fastestLatency) fastestLatency = latencyMs;
+      } catch (e) {
+        lastError = e.message;
+      }
+    }
+
+    return res.json({
+      ok: false,
+      latencyMs: fastestLatency < 9999 ? fastestLatency : undefined,
+      error: lastError || 'Unable to connect to endpoint',
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Audio / Voice Synthesis Generation (TTS)
+app.post('/api/generate-audio', async (req, res) => {
+  try {
+    const { text, provider: inputProv, voice: inputVoice, model: inputModel, apiBase, apiKey, customHeaders, speed: inputSpeed, format: inputFormat } = req.body || {};
+    const allSettings = configManager.getSettings();
+    const audioGen = allSettings.audioGen || {};
+
+    const provider = (inputProv || audioGen.provider || 'browser').toLowerCase().trim();
+    const voice = inputVoice || audioGen.voice || 'alloy';
+    const model = inputModel || audioGen.model || 'tts-1';
+    const format = inputFormat || audioGen.format || 'mp3';
+    const speed = parseFloat(inputSpeed) || audioGen.speed || 1.0;
+    const promptText = (text || 'Windows Harness audio synthesis test: Voice connection operational.').trim();
+
+    if (provider === 'browser') {
+      return res.json({ ok: true, note: 'Synthesized via client SpeechSynthesis API', text: promptText });
+    }
+
+    let effectiveBaseUrl = (apiBase || audioGen.apiBase || allSettings.providers?.custom?.baseUrl || '').trim();
+    let effectiveApiKey = (apiKey || audioGen.apiKey || allSettings.providers?.custom?.apiKey || '').trim();
+    if (effectiveApiKey === REDACTED_SECRET) effectiveApiKey = '';
+
+    if (provider === 'openai') {
+      effectiveBaseUrl = effectiveBaseUrl || 'https://api.openai.com/v1';
+      effectiveApiKey = effectiveApiKey || process.env.OPENAI_API_KEY || '';
+    } else if (provider === 'elevenlabs') {
+      effectiveApiKey = effectiveApiKey || process.env.ELEVENLABS_API_KEY || '';
+      if (!effectiveApiKey) {
+        return res.status(400).json({ ok: false, error: 'ElevenLabs API Key is required' });
+      }
+      const voiceId = voice || '21m00Tcm4TlvDq8ikWAM';
+      const elResp = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+        method: 'POST',
+        headers: {
+          'xi-api-key': effectiveApiKey,
+          'Content-Type': 'application/json',
+          Accept: 'audio/mpeg',
+        },
+        body: JSON.stringify({
+          text: promptText,
+          model_id: model || 'eleven_monolingual_v1',
+          voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+
+      if (!elResp.ok) {
+        const errText = await elResp.text().catch(() => '');
+        return res.status(elResp.status).json({ ok: false, error: `ElevenLabs error (${elResp.status}): ${errText.slice(0, 200)}` });
+      }
+
+      const audioBuffer = Buffer.from(await elResp.arrayBuffer());
+      const cwd = (toolRegistry && toolRegistry.workspaceRoot) || process.cwd();
+      const outputDir = path.join(cwd, 'generated-images');
+      if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
+      const filename = `audio-${Date.now()}.mp3`;
+      fs.writeFileSync(path.join(outputDir, filename), audioBuffer);
+
+      return res.json({
+        ok: true,
+        audioBase64: `data:audio/mp3;base64,${audioBuffer.toString('base64')}`,
+        url: `/generated-images/${filename}`,
+        provider: 'elevenlabs',
+        voice: voiceId,
+      });
+    }
+
+    // Default to OpenAI-compatible TTS (vLLM, Kokoro, XTTS, Piper, LocalAI, OpenAI)
+    if (!effectiveBaseUrl) {
+      effectiveBaseUrl = 'https://api.openai.com/v1';
+    }
+    const cleanBase = effectiveBaseUrl.replace(/\/+$/, '');
+    const ttsUrl = cleanBase.endsWith('/v1') ? `${cleanBase}/audio/speech` : `${cleanBase}/v1/audio/speech`;
+
+    const headers = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'WindowsHarness/1.0',
+    };
+    if (effectiveApiKey) {
+      headers['Authorization'] = effectiveApiKey.startsWith('Bearer ')
+        ? effectiveApiKey
+        : `Bearer ${effectiveApiKey}`;
+    }
+
+    const rawHeaders = customHeaders !== undefined ? customHeaders : audioGen.customHeaders;
+    if (rawHeaders) {
+      let extra = rawHeaders;
+      if (typeof extra === 'string') {
+        try { extra = JSON.parse(extra); } catch {}
+      }
+      if (typeof extra === 'object' && extra !== null) {
+        Object.assign(headers, extra);
+      }
+    }
+
+    const ttsResp = await fetch(ttsUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: model || 'tts-1',
+        input: promptText,
+        voice: voice || 'alloy',
+        speed: speed || 1.0,
+        response_format: format || 'mp3',
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+
+    if (!ttsResp.ok) {
+      const errText = await ttsResp.text().catch(() => '');
+      return res.status(ttsResp.status).json({
+        ok: false,
+        error: `TTS Endpoint error (${ttsResp.status}): ${errText.slice(0, 250)}`,
+      });
+    }
+
+    const audioBuffer = Buffer.from(await ttsResp.arrayBuffer());
+    const cwd = (toolRegistry && toolRegistry.workspaceRoot) || process.cwd();
+    const outputDir = path.join(cwd, 'generated-images');
+    if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
+    const filename = `audio-${Date.now()}.${format || 'mp3'}`;
+    fs.writeFileSync(path.join(outputDir, filename), audioBuffer);
+
+    return res.json({
+      ok: true,
+      audioBase64: `data:audio/${format || 'mp3'};base64,${audioBuffer.toString('base64')}`,
+      url: `/generated-images/${filename}`,
+      provider,
+      model,
+      voice,
+    });
+  } catch (err) {
+    console.error('generate-audio error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Speech-to-Text Transcription (STT)
+app.post('/api/transcribe-audio', async (req, res) => {
+  try {
+    const { audioBase64, language, provider: inputProv, model: inputModel, apiBase, apiKey, customHeaders } = req.body || {};
+    const allSettings = configManager.getSettings();
+    const audioGen = allSettings.audioGen || {};
+
+    const provider = (inputProv || audioGen.sttProvider || 'browser').toLowerCase().trim();
+    const model = inputModel || audioGen.sttModel || 'whisper-1';
+
+    if (provider === 'browser') {
+      return res.json({ ok: true, note: 'Transcribed via client Web Speech API' });
+    }
+
+    if (!audioBase64) {
+      return res.status(400).json({ ok: false, error: 'audioBase64 payload required for server STT' });
+    }
+
+    const matches = audioBase64.match(/^data:([^;]+);base64,(.+)$/);
+    const mimeType = matches ? matches[1] : 'audio/wav';
+    const base64Data = matches ? matches[2] : audioBase64;
+    const buffer = Buffer.from(base64Data, 'base64');
+
+    let effectiveBaseUrl = (apiBase || audioGen.sttApiBase || allSettings.providers?.custom?.baseUrl || '').trim();
+    let effectiveApiKey = (apiKey || audioGen.sttApiKey || allSettings.providers?.custom?.apiKey || '').trim();
+    if (effectiveApiKey === REDACTED_SECRET) effectiveApiKey = '';
+
+    if (provider === 'openai') {
+      effectiveBaseUrl = effectiveBaseUrl || 'https://api.openai.com/v1';
+      effectiveApiKey = effectiveApiKey || process.env.OPENAI_API_KEY || '';
+    }
+
+    if (!effectiveBaseUrl) {
+      effectiveBaseUrl = 'https://api.openai.com/v1';
+    }
+
+    const cleanBase = effectiveBaseUrl.replace(/\/+$/, '');
+    const sttUrl = cleanBase.endsWith('/v1') ? `${cleanBase}/audio/transcriptions` : `${cleanBase}/v1/audio/transcriptions`;
+
+    const ext = mimeType.includes('mp3') ? 'mp3' : mimeType.includes('webm') ? 'webm' : 'wav';
+    const blob = new Blob([buffer], { type: mimeType });
+    const formData = new FormData();
+    formData.append('file', blob, `audio.${ext}`);
+    formData.append('model', model || 'whisper-1');
+    if (language) formData.append('language', language);
+
+    const headers = {
+      'User-Agent': 'WindowsHarness/1.0',
+    };
+    if (effectiveApiKey) {
+      headers['Authorization'] = effectiveApiKey.startsWith('Bearer ')
+        ? effectiveApiKey
+        : `Bearer ${effectiveApiKey}`;
+    }
+
+    const rawHeaders = customHeaders !== undefined ? customHeaders : audioGen.customHeaders;
+    if (rawHeaders) {
+      let extra = rawHeaders;
+      if (typeof extra === 'string') {
+        try { extra = JSON.parse(extra); } catch {}
+      }
+      if (typeof extra === 'object' && extra !== null) {
+        Object.assign(headers, extra);
+      }
+    }
+
+    const sttResp = await fetch(sttUrl, {
+      method: 'POST',
+      headers,
+      body: formData,
+      signal: AbortSignal.timeout(30000),
+    });
+
+    if (!sttResp.ok) {
+      const errText = await sttResp.text().catch(() => '');
+      return res.status(sttResp.status).json({ ok: false, error: `STT Error (${sttResp.status}): ${errText.slice(0, 200)}` });
+    }
+
+    const data = await sttResp.json();
+    return res.json({ ok: true, text: data.text || '', provider, model });
+  } catch (err) {
+    console.error('transcribe-audio error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Fast / Router Model Execution (Adaptive Routing)
+app.post('/api/models/fast-route', async (req, res) => {
+  try {
+    const { prompt, messages, systemPrompt, maxTokens, temperature } = req.body || {};
+    const allSettings = configManager.getSettings();
+    const adaptive = allSettings.adaptiveMediaRouting || {};
+    const routerModel = (adaptive.fastRouterModel || '').trim() || 'kilo-auto/free';
+
+    const msgs = Array.isArray(messages) ? messages : [{ role: 'user', content: prompt || 'ping' }];
+    const sys = systemPrompt || 'You are an ultra-fast routing model. Return concise analysis or routing decision.';
+
+    const provId = allSettings.activeProvider || 'harness';
+    const pConfig = allSettings.providers?.[provId] || allSettings.providers?.harness || {};
+
+    const providerInstance = pConfig.id === 'harness' ? new HarnessKeylessProvider() : getProviderInstance(pConfig.type);
+    let fullText = '';
+    await providerInstance.streamChat(
+      {
+        config: pConfig,
+        systemPrompt: sys,
+        messages: msgs,
+        tools: [],
+        options: {
+          model: routerModel,
+          maxTokens: maxTokens || 512,
+          temperature: temperature !== undefined ? temperature : 0.2,
+        },
+      },
+      evt => {
+        if (evt.type === 'text') fullText += evt.delta;
+      },
+    );
+
+    res.json({ ok: true, text: fullText, model: routerModel, provider: pConfig.id });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Embedding Model Query (Adaptive Routing)
+app.post('/api/embeddings', async (req, res) => {
+  try {
+    const { input, model: inputModel } = req.body || {};
+    if (!input) return res.status(400).json({ ok: false, error: 'input string or array required' });
+
+    const allSettings = configManager.getSettings();
+    const adaptive = allSettings.adaptiveMediaRouting || {};
+    const embedModel = (inputModel || adaptive.embeddingModel || 'text-embedding-3-small').trim();
+
+    const provId = allSettings.activeProvider || 'custom';
+    const pConfig = allSettings.providers?.[provId] || allSettings.providers?.custom || {};
+    const baseUrl = pConfig.baseUrl || 'https://api.openai.com/v1';
+    const apiKey = pConfig.apiKey && pConfig.apiKey !== REDACTED_SECRET ? pConfig.apiKey : process.env.OPENAI_API_KEY || '';
+
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const embedUrl = cleanBase.endsWith('/v1') ? `${cleanBase}/embeddings` : `${cleanBase}/v1/embeddings`;
+
+    const headers = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'WindowsHarness/1.0',
+    };
+    if (apiKey) headers['Authorization'] = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+
+    const resp = await fetch(embedUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: embedModel,
+        input,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      return res.status(resp.status).json({ ok: false, error: `Embedding Error (${resp.status}): ${errText.slice(0, 200)}` });
+    }
+
+    const data = await resp.json();
+    res.json({ ok: true, model: embedModel, data: data.data || [] });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 
@@ -2521,6 +3823,11 @@ wss.on('connection', ws => {
             ws.send(JSON.stringify({ type: 'agent_run_finished', payload: e }));
           }
         };
+        const onCancelled = e => {
+          if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'cancelled', payload: e }));
+          }
+        };
         const onError = e => {
           if ((!e.sessionId || e.sessionId === runSessionId) && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'agent_error', payload: e }));
@@ -2554,6 +3861,7 @@ wss.on('connection', ws => {
         agentEngine.on('approval_needed', onApproval);
         agentEngine.on('question_needed', onQuestion);
         agentEngine.on('run_finished', onFinished);
+        agentEngine.on('cancelled', onCancelled);
         agentEngine.on('error', onError);
         agentEngine.on('message_injected', onInjected);
         agentEngine.on('context_compacted', onCompacted);
@@ -2566,6 +3874,7 @@ wss.on('connection', ws => {
           agentEngine.off('approval_needed', onApproval);
           agentEngine.off('question_needed', onQuestion);
           agentEngine.off('run_finished', onFinished);
+          agentEngine.off('cancelled', onCancelled);
           agentEngine.off('error', onError);
           agentEngine.off('message_injected', onInjected);
           agentEngine.off('context_compacted', onCompacted);
@@ -2606,7 +3915,11 @@ wss.on('connection', ws => {
           );
         }
       } else if (type === 'cancel_run') {
-        agentEngine.cancel(payload?.sessionId);
+        const targetSid =
+          typeof payload?.sessionId === 'string' && payload.sessionId.trim()
+            ? payload.sessionId.trim()
+            : null;
+        agentEngine.cancel(targetSid);
       } else if (type === 'resolve_approval') {
         agentEngine.resolveApproval(payload.approved, payload?.sessionId);
       } else if (type === 'resolve_question') {
@@ -2749,7 +4062,7 @@ async function gracefulShutdown(signal) {
     new Promise(resolve => {
       try {
         wss.close(() => resolve());
-      } catch (e) {
+      } catch {
         resolve();
       }
     }),
@@ -2759,7 +4072,7 @@ async function gracefulShutdown(signal) {
     new Promise(resolve => {
       try {
         server.close(() => resolve());
-      } catch (e) {
+      } catch {
         resolve();
       }
     }),
@@ -2769,7 +4082,7 @@ async function gracefulShutdown(signal) {
     new Promise(resolve => {
       try {
         terminalSession.destroy();
-      } catch (e) {}
+      } catch {}
       resolve();
     }),
   );
@@ -2779,7 +4092,7 @@ async function gracefulShutdown(signal) {
       (async () => {
         try {
           await browserController.close?.();
-        } catch (e) {}
+        } catch {}
         resolve();
       })();
     }),
@@ -2787,14 +4100,14 @@ async function gracefulShutdown(signal) {
   // Stop upstream polling
   try {
     repoUpdater.stopAutoPolling?.();
-  } catch (e) {}
+  } catch {}
   // Close live MCP clients
   closeTasks.push(
     new Promise(resolve => {
       (async () => {
         try {
           await mcpManager.closeAll();
-        } catch (e) {}
+        } catch {}
         resolve();
       })();
     }),

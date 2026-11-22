@@ -27,6 +27,25 @@ jobs:
       - name: Dependency audit
         run: npm audit --audit-level=high || true
 
+  test-windows:
+    name: Lint & Test (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Tests (Win32)
+        shell: pwsh
+        run: npm test
+      - name: Route/DIAG integration test
+        shell: pwsh
+        run: node --test --test-force-exit tests/diagnose-browser-auth.test.js
+
   build-launcher:
     name: Build .NET launcher
     runs-on: windows-latest

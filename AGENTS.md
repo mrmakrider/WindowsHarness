@@ -1,35 +1,24 @@
-# Windows Harness — Agent Guide
+# AGENTS.md - Development Rules for Windows Harness
 
-Windows Harness is a native Windows application that runs an autonomous AI coding agent
-(ported from Sanuu7/AndroidHarness). It reads/edits files, runs PowerShell, manages git,
-tests, and streams the process into a desktop UI.
+> This file provides project context, build commands, and architectural rules for Windows Harness AI Agent.
 
-## Layout
+## 1. Project Overview
+- **Project Name:** Windows Harness
+- **Primary Environment:** Microsoft Windows (PowerShell)
+- **Tech Stack:** Node.js / JavaScript / TypeScript
 
-- `server/` — Node.js/Express + WebSocket backend (ESM, `"type": "module"`).
-  - `server/index.js` — HTTP server, REST API, WebSocket gateway, static hosting.
-  - `server/agentEngine.js` — autonomous agent loop, tool orchestration, permissions.
-  - `server/tools/index.js` — ToolRegistry: native Windows tools (PowerShell, files, git, web).
-  - `server/lib/` — helpers (context budget, security, dpapi, mcp client, activity).
-- `public/` — browser UI (vanilla JS, no build step).
-- `chatbridge/` — standalone continuity layer for multi-account LLM chat (separate npm pkg).
-- `tests/` — Node test-runner tests (`node --test`).
-- `docs/` — architecture, capability review/report, handoff.
-- `MakProject/` — nested demo subproject.
+## 2. Common Commands
+- Start: `npm start` or `npm run start`
+- Test: `npm test`
+- Lint: `npm run lint`
 
-## Commands
+## 3. Code & Architecture Guidelines
+- Always explore files using `search_files` or `grep` before making changes.
+- Prefer `edit_file` for targeted updates; use `write_file` when creating new components.
+- Run tests or builds via `shell` to verify changes before completing tasks.
+- Keep components modular and maintainable.
+- Respect existing code formatting and styling conventions.
 
-- `npm start` / `npm run app` — launch the harness server (default port 38888).
-- `npm test` — run test suite. `npm run verify` — lint + test.
-- `npm run lint` / `npm run format` — ESLint / Prettier.
-- `npm run assess` — regenerate `docs/CAPABILITY_REPORT.md`.
-
-## Conventions
-
-- ESM everywhere. Use relative imports.
-- New tool: add schema in `server/tools/index.js` (getToolSchemas) **and** a `case`
-  in `executeTool`.
-- Workspace root = `toolRegistry.workspaceRoot`; file tools enforce workspace bounds unless
-  "Full Access" is enabled.
-- Server default port `38888` (`process.env.PORT` override).
-- Do not commit real secrets; provider keys are encrypted with DPAPI at runtime.
+## 4. Windows Development Specifics
+- Shell commands run in `powershell.exe`. Use valid PowerShell syntax.
+- Paths should use forward slashes or standard Windows relative paths.

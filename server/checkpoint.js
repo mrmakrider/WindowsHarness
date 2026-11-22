@@ -12,8 +12,24 @@ import path from 'path';
 export class CheckpointManager {
   constructor() {
     this.currentCheckpoint = null;
-    this.history = []; // Array of { timestamp, turnId, files: Map(filePath => originalContent) }
+    this.history = []; // Array of { timestamp, turnId, sessionId, files: Map(filePath => originalContent) }
     this.persistenceDir = null;
+    this.sessionScope = null; // sessionId currently being recorded (stack-safe)
+    this._scopeStack = [];
+  }
+
+  /**
+   * Scope checkpoint recording to a session. Use a stack so nested runs
+   * (or concurrent sessions) don't clobber each other's scope. Returns a
+   * function that restores the previous scope.
+   * @param {string|null} sessionId
+   */
+  scopeTo(sessionId) {
+    this._scopeStack.push(this.sessionScope);
+    this.sessionScope = sessionId || null;
+    return () => {
+      this.sessionScope = this._scopeStack.pop() ?? null;
+    };
   }
 
   /**
@@ -47,7 +63,12 @@ export class CheckpointManager {
             for (const [fp, content] of Object.entries(data.files)) {
               filesMap.set(fp, content);
             }
-            this.history.push({ turnId: data.turnId, timestamp: data.timestamp, files: filesMap });
+            this.history.push({
+              turnId: data.turnId,
+              timestamp: data.timestamp,
+              sessionId: data.sessionId || null,
+              files: filesMap,
+            });
           }
         } catch (e) {}
       }
@@ -61,6 +82,7 @@ export class CheckpointManager {
     this.currentCheckpoint = {
       turnId,
       timestamp: new Date().toISOString(),
+      sessionId: this.sessionScope || null,
       files: new Map(),
     };
   }
@@ -120,11 +142,24 @@ export class CheckpointManager {
     return Array.from(last.files.keys());
   }
 
-  rollbackLastTurn() {
-    const last = this.history.pop();
+  rollbackLastTurn(sessionId = null) {
+    // Find the most recent turn belonging to the session (or any turn when no
+    // session is given). Undoing is scoped so one run never reverts another
+    // run's edits.
+    let idx = this.history.length - 1;
+    while (idx >= 0) {
+      const t = this.history[idx];
+      if (!sessionId || !t.sessionId || t.sessionId === sessionId) break;
+      idx--;
+    }
+    if (idx < 0) {
+      return { success: false, message: 'No file modifications recorded to undo' };
+    }
+    const last = this.history[idx];
     if (!last || last.files.size === 0) {
       return { success: false, message: 'No file modifications recorded to undo' };
     }
+    this.history.splice(idx, 1);
 
     const reverted = [];
     for (const [filePath, originalContent] of last.files.entries()) {

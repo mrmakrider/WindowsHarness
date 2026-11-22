@@ -72,7 +72,9 @@ export function verifyPassword(password, stored) {
 }
 
 function sanitizeUsername(username) {
-  const name = String(username || '').trim().replace(/[^a-zA-Z0-9._-]/g, '_');
+  const name = String(username || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]/g, '_');
   return name || 'user';
 }
 
@@ -86,8 +88,8 @@ function publicUser(acc) {
 
 export function registerAccount(rootDir, { username, password }) {
   const name = sanitizeUsername(username);
-  if (!password || String(password).length < 4) {
-    return { error: 'Password must be at least 4 characters' };
+  if (!password || String(password).length < 8) {
+    return { error: 'Password must be at least 8 characters' };
   }
   const accs = listAccounts(rootDir);
   if (accs.some(a => a.username.toLowerCase() === name.toLowerCase())) {
@@ -161,10 +163,32 @@ export function destroySession(rootDir, token) {
 export function setAuthCookie(res, token) {
   res.cookie(AUTH_COOKIE, token, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: 'strict',
     path: '/',
     maxAge: SESSION_TTL_MS,
+    secure: process.env.NODE_ENV === 'production' || false,
   });
+}
+
+export function setCsrfCookie(res) {
+  const token = crypto.randomBytes(16).toString('hex');
+  res.cookie('XSRF-TOKEN', token, {
+    httpOnly: false, // readable by client JS to copy into X-XSRF-TOKEN header
+    sameSite: 'strict',
+    path: '/',
+    maxAge: SESSION_TTL_MS,
+    secure: process.env.NODE_ENV === 'production' || false,
+  });
+  return token;
+}
+
+export function clearCsrfCookie(res) {
+  res.clearCookie('XSRF-TOKEN', { path: '/' });
+}
+
+export function getCsrfToken(req) {
+  const hdr = req?.headers?.['x-xsrf-token'] || '';
+  return String(hdr);
 }
 
 export function clearAuthCookie(res) {
@@ -173,6 +197,7 @@ export function clearAuthCookie(res) {
 
 export default {
   AUTH_COOKIE,
+  SESSION_TTL_MS,
   getCookie,
   hashPassword,
   verifyPassword,
@@ -184,4 +209,7 @@ export default {
   destroySession,
   setAuthCookie,
   clearAuthCookie,
+  setCsrfCookie,
+  clearCsrfCookie,
+  getCsrfToken,
 };

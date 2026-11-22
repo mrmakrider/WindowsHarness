@@ -4,12 +4,12 @@ import http from 'node:http';
 import * as oauth from '../server/lib/mcpOAuth.js';
 
 function startMockAuthServer() {
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     let registeredUris = [];
     const server = http.createServer(async (req, res) => {
       const u = new URL(req.url, 'http://127.0.0.1');
       const base = `http://127.0.0.1:${server.address().port}`;
-      const json = (obj) => {
+      const json = obj => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(obj));
       };
@@ -115,7 +115,7 @@ test('e2e: 401-challenge -> discovery -> dynamic registration -> loopback browse
     const state = oauth.createState();
     const verifier = oauth.createVerifier();
     let caught = null;
-    receiver.onCallback((c) => {
+    receiver.onCallback(c => {
       caught = c;
     });
     const authorizeUrl = oauth.authorizationUrl(registered, state, oauth.codeChallenge(verifier), receiver.redirectUri);
@@ -139,6 +139,14 @@ test('e2e: 401-challenge -> discovery -> dynamic registration -> loopback browse
     assert.ok(tokens.expiresAtMs > Date.now());
   } finally {
     receiver.close();
+    // Drop keep-alive connections so no lingering socket handles survive into
+    // process teardown (avoids a libuv UV_HANDLE_CLOSING abort under
+    // --test-force-exit on Windows).
+    try {
+      if (typeof as.closeAllConnections === 'function') as.closeAllConnections();
+    } catch {
+      /* ignore */
+    }
     as.close();
   }
 });

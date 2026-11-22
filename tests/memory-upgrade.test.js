@@ -41,8 +41,11 @@ test('maxEntries evicts lowest-importance entries first', () => {
 
     assert.equal(mem.stats().total, 2);
     const items = mem.list();
-    assert.ok(items.some((e) => e.content.includes('high priority')));
-    assert.equal(items.some((e) => e.content.includes('low priority')), false);
+    assert.ok(items.some(e => e.content.includes('high priority')));
+    assert.equal(
+      items.some(e => e.content.includes('low priority')),
+      false,
+    );
 
     // Raising the cap back to unlimited should not evict anything new.
     mem.setMaxEntries(0);

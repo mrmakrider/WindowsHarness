@@ -6,21 +6,87 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
+const SUPPORT_DIRS = ['references', 'templates', 'scripts', 'assets'];
 
 export class SkillsManager {
-  constructor(workspaceRoot) {
+  constructor(workspaceRoot, configManager = null) {
     this.workspaceRoot = workspaceRoot || ROOT_DIR;
+    this.configManager = configManager;
+    this.disabledSkills = new Set();
     this.builtinSkills = new Map();
     this.cachedSkills = null;
+    this.cacheGeneration = 0;
     this.lastScanTime = 0;
-    this.cacheTTL = 3000;
+    this.cacheTTL = 1500; // shorter TTL to reduce stale-read window
     this.loadBuiltinSkills();
+    this.loadDisabledSkills();
+  }
+
+  bindConfig(configManager) {
+    this.configManager = configManager;
+    this.loadDisabledSkills();
+    this.cacheGeneration++;
+  }
+
+  loadDisabledSkills() {
+    if (this.configManager && typeof this.configManager.get === 'function') {
+      const list = this.configManager.get('disabledSkills') || [];
+      this.disabledSkills = new Set(Array.isArray(list) ? list.map(s => String(s).toLowerCase().trim()) : []);
+      this.cachedSkills = null;
+    }
+  }
+
+  isSkillEnabled(skillId) {
+    if (!skillId) return false;
+    return !this.disabledSkills.has(String(skillId).toLowerCase().trim());
+  }
+
+  setSkillEnabled(skillId, enabled) {
+    if (!skillId) return false;
+    const cleanId = String(skillId).toLowerCase().trim();
+    if (enabled) {
+      this.disabledSkills.delete(cleanId);
+    } else {
+      this.disabledSkills.add(cleanId);
+    }
+    if (this.configManager && typeof this.configManager.set === 'function') {
+      this.configManager.set('disabledSkills', Array.from(this.disabledSkills));
+    }
+    this.cacheGeneration++;
+    return enabled;
+  }
+
+  toggleSkill(skillId) {
+    const isCurrentlyEnabled = this.isSkillEnabled(skillId);
+    return this.setSkillEnabled(skillId, !isCurrentlyEnabled);
+  }
+
+  findSupportFiles(dir) {
+    if (!dir || !fs.existsSync(dir)) return [];
+    const files = [];
+    for (const sub of SUPPORT_DIRS) {
+      const subPath = path.join(dir, sub);
+      if (fs.existsSync(subPath)) {
+        try {
+          if (fs.statSync(subPath).isDirectory()) {
+            const entries = fs.readdirSync(subPath, { withFileTypes: true });
+            for (const ent of entries) {
+              if (ent.isFile() && !ent.name.startsWith('.')) {
+                files.push(`${sub}/${ent.name}`);
+                if (files.length >= 300) break;
+              }
+            }
+          }
+        } catch (e) {}
+      }
+    }
+    return files;
   }
 
   setWorkspace(newRoot) {
     if (this.workspaceRoot !== newRoot) {
       this.workspaceRoot = newRoot;
-      this.cachedSkills = null;
+      this.cacheGeneration++;
     }
   }
 
@@ -180,7 +246,18 @@ export class SkillsManager {
               skill.source = source;
               skill.origin = source === 'workspace' ? 'WORKSPACE' : source === 'custom' ? 'CUSTOM' : 'GLOBAL';
               skill.isCustom = true;
-              if (!foundMap.has(skill.id) || source === 'workspace') {
+              skill.rawMarkdown = raw;
+              skill.directoryPath = fullPath;
+              skill.filePath = targetMd;
+              skill.linkedFiles = this.findSupportFiles(fullPath);
+              skill.hasSupportFiles = skill.linkedFiles.length > 0;
+              skill.enabled = this.isSkillEnabled(skill.id);
+              const existing = foundMap.get(skill.id);
+              const shouldSet =
+                !existing ||
+                source === 'workspace' ||
+                (source === 'custom' && (existing.source === 'builtin' || existing.source === 'global'));
+              if (shouldSet) {
                 foundMap.set(skill.id, skill);
               }
             } catch (e) {}
@@ -197,8 +274,16 @@ export class SkillsManager {
                   source,
                   origin: source === 'workspace' ? 'WORKSPACE' : source === 'custom' ? 'CUSTOM' : 'GLOBAL',
                   filePath: fullPath,
+                  enabled: this.isSkillEnabled(data.id),
+                  linkedFiles: [],
+                  hasSupportFiles: false,
                 };
-                if (!foundMap.has(skill.id) || source === 'workspace') {
+                const existing = foundMap.get(skill.id);
+                const shouldSet =
+                  !existing ||
+                  source === 'workspace' ||
+                  (source === 'custom' && (existing.source === 'builtin' || existing.source === 'global'));
+                if (shouldSet) {
                   foundMap.set(skill.id, skill);
                 }
               }
@@ -210,7 +295,17 @@ export class SkillsManager {
               skill.source = source;
               skill.origin = source === 'workspace' ? 'WORKSPACE' : source === 'custom' ? 'CUSTOM' : 'GLOBAL';
               skill.isCustom = true;
-              if (!foundMap.has(skill.id) || source === 'workspace') {
+              skill.rawMarkdown = raw;
+              skill.filePath = fullPath;
+              skill.enabled = this.isSkillEnabled(skill.id);
+              skill.linkedFiles = [];
+              skill.hasSupportFiles = false;
+              const existing = foundMap.get(skill.id);
+              const shouldSet =
+                !existing ||
+                source === 'workspace' ||
+                (source === 'custom' && (existing.source === 'builtin' || existing.source === 'global'));
+              if (shouldSet) {
                 foundMap.set(skill.id, skill);
               }
             } catch (e) {}
@@ -222,7 +317,12 @@ export class SkillsManager {
 
   // Get all skills (builtin + workspace custom skills + global agent skills)
   getAllSkills() {
-    if (this.cachedSkills && Date.now() - this.lastScanTime < this.cacheTTL) {
+    // Use cacheGeneration to detect external invalidation; TTL bounds scan frequency.
+    if (
+      this.cachedSkills &&
+      this.cacheGeneration === this._cachedGeneration &&
+      Date.now() - this.lastScanTime < this.cacheTTL
+    ) {
       return this.cachedSkills;
     }
 
@@ -235,6 +335,9 @@ export class SkillsManager {
         origin: 'BUILT-IN',
         source: 'builtin',
         isCustom: false,
+        enabled: this.isSkillEnabled(id),
+        linkedFiles: [],
+        hasSupportFiles: false,
       });
     }
 
@@ -266,10 +369,20 @@ export class SkillsManager {
       this._discoverFromDir(path.join(this.workspaceRoot, '.claude', 'skills'), 'workspace', foundMap);
     }
 
-    const result = Array.from(foundMap.values());
+    const result = Array.from(foundMap.values()).map(s => ({
+      ...s,
+      enabled: this.isSkillEnabled(s.id),
+      linkedFiles: s.linkedFiles || [],
+      hasSupportFiles: (s.linkedFiles || []).length > 0,
+    }));
     this.cachedSkills = result;
+    this._cachedGeneration = this.cacheGeneration;
     this.lastScanTime = Date.now();
     return result;
+  }
+
+  getEnabledSkills() {
+    return this.getAllSkills().filter(s => s.enabled !== false);
   }
 
   listSkills() {
@@ -281,6 +394,189 @@ export class SkillsManager {
     const cleanId = String(skillId).toLowerCase().trim();
     const all = this.getAllSkills();
     return all.find(s => s.id === cleanId) || null;
+  }
+
+  viewSkill(name, filePath = null) {
+    if (!name || typeof name !== 'string') {
+      throw new Error('Missing required argument: name');
+    }
+    const cleanName = name.trim();
+    if (cleanName.includes('..') || cleanName.includes('/') || cleanName.includes('\\')) {
+      throw new Error(`Invalid skill name: ${cleanName}`);
+    }
+    const skill = this.getSkill(cleanName);
+    if (!skill) {
+      throw new Error(`Skill '${cleanName}' not found.`);
+    }
+    if (!this.isSkillEnabled(skill.id)) {
+      throw new Error(`Skill '${skill.name}' is currently disabled in Settings.`);
+    }
+
+    const origin =
+      skill.source === 'builtin'
+        ? 'bundled'
+        : skill.source === 'workspace'
+          ? 'this workspace'
+          : skill.source === 'custom'
+            ? 'your skills'
+            : 'global';
+
+    if (!filePath || !filePath.trim()) {
+      let content = skill.rawMarkdown;
+      if (!content) {
+        if (skill.promptTemplate) {
+          content = `---\nname: ${skill.id}\ndescription: ${skill.description || ''}\ncategory: ${skill.category || 'general'}\n---\n\n# ${skill.name}\n\n${skill.promptTemplate}\n`;
+        } else if (skill.filePath && fs.existsSync(skill.filePath)) {
+          content = fs.readFileSync(skill.filePath, 'utf-8');
+        } else {
+          content = skill.description || '';
+        }
+      }
+      return {
+        name: skill.name,
+        id: skill.id,
+        source: origin,
+        content: content.trimEnd(),
+        linkedFiles: skill.linkedFiles || [],
+      };
+    }
+
+    // Support file requested
+    const cleanFile = filePath.trim().replace(/\\/g, '/');
+    if (cleanFile.includes('..')) {
+      throw new Error(`Invalid file_path traversal: ${cleanFile}`);
+    }
+    if (!skill.directoryPath || !fs.existsSync(skill.directoryPath)) {
+      throw new Error(`Skill '${skill.name}' has no support directory.`);
+    }
+    const resolvedPath = path.resolve(skill.directoryPath, cleanFile);
+    if (!resolvedPath.startsWith(path.resolve(skill.directoryPath))) {
+      throw new Error('Access denied: file outside skill directory.');
+    }
+    if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+      throw new Error(`Supporting file '${cleanFile}' not found in skill '${skill.name}'.`);
+    }
+    const stat = fs.statSync(resolvedPath);
+    if (stat.size > 256 * 1024) {
+      throw new Error(`Supporting file '${cleanFile}' exceeds 256 KiB limit (${stat.size} bytes).`);
+    }
+    const fileContent = fs.readFileSync(resolvedPath, 'utf-8');
+    return {
+      name: skill.name,
+      id: skill.id,
+      filePath: cleanFile,
+      source: origin,
+      content: fileContent.trimEnd(),
+      linkedFiles: skill.linkedFiles || [],
+    };
+  }
+
+  listSkillsFormatted(category = null) {
+    let skills = this.getAllSkills();
+    if (category) {
+      const catLower = category.toLowerCase().trim();
+      skills = skills.filter(
+        s => (s.category || '').toLowerCase() === catLower || (s.category || '').toLowerCase().includes(catLower),
+      );
+    }
+    if (skills.length === 0) {
+      return `No skills found${category ? ` in '${category}'.` : '.'}`;
+    }
+    const grouped = new Map();
+    for (const s of skills) {
+      const cat = s.category || 'general';
+      if (!grouped.has(cat)) grouped.set(cat, []);
+      grouped.get(cat).push(s);
+    }
+    const lines = [];
+    for (const [cat, items] of grouped) {
+      lines.push(`${cat}:`);
+      for (const s of items) {
+        const src = s.source === 'builtin' ? 'bundled' : s.source === 'workspace' ? 'workspace' : 'user';
+        const flag = s.enabled ? '' : ' [disabled]';
+        lines.push(`- ${s.id} (${src}${flag}): ${s.description || ''}`);
+      }
+      lines.push('');
+    }
+    lines.push('Use skill_view(name) to load one.');
+    return lines.join('\n').trimEnd();
+  }
+
+  saveUserSkill(content, target = 'user') {
+    if (!content || typeof content !== 'string') {
+      throw new Error('create requires content (a full SKILL.md with frontmatter).');
+    }
+    if (content.length > 20000) {
+      throw new Error(`Skill content exceeds maximum limit of 20,000 characters (${content.length} chars).`);
+    }
+    const parsed = this.parseSkillMarkdown(content);
+    if (!parsed || !parsed.name || !parsed.description) {
+      throw new Error('Skill frontmatter must include name and description.');
+    }
+    const rawIdent = parsed.rawId || parsed.rawName || parsed.id;
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(rawIdent)) {
+      throw new Error(`Invalid skill identifier: '${rawIdent}'. Must match ^[a-z0-9][a-z0-9_-]{0,63}$.`);
+    }
+
+    const baseDir =
+      target === 'workspace' && this.workspaceRoot
+        ? path.join(this.workspaceRoot, '.harness', 'skills')
+        : path.join(ROOT_DIR, '.harness-data', 'skills');
+
+    const skillDir = path.join(baseDir, parsed.id);
+    if (!fs.existsSync(skillDir)) {
+      fs.mkdirSync(skillDir, { recursive: true });
+    }
+    const targetFile = path.join(skillDir, 'SKILL.md');
+    fs.writeFileSync(targetFile, content.trim() + '\n', 'utf-8');
+    this.cacheGeneration++;
+    return {
+      ...parsed,
+      filePath: targetFile,
+      directoryPath: skillDir,
+      source: target === 'workspace' ? 'workspace' : 'custom',
+      origin: target === 'workspace' ? 'WORKSPACE' : 'CUSTOM',
+      isCustom: true,
+      enabled: this.isSkillEnabled(parsed.id),
+      linkedFiles: [],
+    };
+  }
+
+  patchUserSkill(name, oldString, newString) {
+    if (!name) throw new Error('patch requires name.');
+    if (oldString === undefined || oldString === null || newString === undefined || newString === null) {
+      throw new Error('patch requires old_string and new_string.');
+    }
+    if (oldString === newString) {
+      throw new Error('old_string and new_string must be different.');
+    }
+    const skill = this.getSkill(name);
+    if (!skill) throw new Error(`Skill '${name}' not found.`);
+
+    let currentContent = '';
+    if (skill.filePath && fs.existsSync(skill.filePath)) {
+      currentContent = fs.readFileSync(skill.filePath, 'utf-8');
+    } else if (skill.promptTemplate) {
+      currentContent = `---\nname: ${skill.id}\ndescription: ${skill.description || ''}\ncategory: ${skill.category || 'general'}\n---\n\n# ${skill.name}\n\n${skill.promptTemplate}\n`;
+    } else {
+      throw new Error(`Cannot patch skill '${name}': source content not available.`);
+    }
+
+    const matches = currentContent.split(oldString).length - 1;
+    if (matches === 0) {
+      throw new Error(`old_string not found in skill '${name}'.`);
+    }
+    if (matches > 1) {
+      throw new Error(`Ambiguous patch: old_string matches ${matches} locations in skill '${name}'.`);
+    }
+
+    const patchedContent = currentContent.replace(oldString, newString);
+    if (patchedContent.length > 20000) {
+      throw new Error(`Patched skill exceeds 20,000 characters limit (${patchedContent.length} chars).`);
+    }
+
+    const saved = this.saveUserSkill(patchedContent, skill.source === 'workspace' ? 'workspace' : 'user');
+    return `Patched skill '${saved.id}' successfully.`;
   }
 
   createCustomSkill(skillData) {
@@ -313,7 +609,7 @@ export class SkillsManager {
 
     const targetFile = path.join(skillsDir, `${cleanId}.json`);
     fs.writeFileSync(targetFile, JSON.stringify(fullSkill, null, 2), 'utf-8');
-    this.cachedSkills = null;
+    this.cacheGeneration++;
     return { ...fullSkill, isCustom: true, source: 'custom', origin: 'CUSTOM', filePath: targetFile };
   }
 
@@ -455,6 +751,8 @@ export class SkillsManager {
     return {
       id,
       name,
+      rawName: frontmatter.name,
+      rawId: frontmatter.id,
       category,
       icon,
       description: desc.trim(),
@@ -463,18 +761,66 @@ export class SkillsManager {
       tags,
       promptTemplate,
       filePath,
+      rawMarkdown: markdown,
     };
   }
 
   deleteCustomSkill(skillId) {
-    const skillsDir = path.join(ROOT_DIR, '.harness-data', 'skills');
-    const targetFile = path.join(skillsDir, `${skillId}.json`);
-    if (fs.existsSync(targetFile)) {
-      fs.unlinkSync(targetFile);
-      this.cachedSkills = null;
-      return { success: true, id: skillId };
+    if (!skillId) throw new Error('Skill ID required.');
+    const cleanId = String(skillId).toLowerCase().trim();
+    const skill = this.getSkill(cleanId);
+    if (skill && skill.source === 'builtin') {
+      throw new Error(`Cannot delete built-in skill '${cleanId}'. Built-in skills are protected.`);
     }
-    throw new Error(`Custom skill ${skillId} not found.`);
+
+    const skillsDir = path.join(ROOT_DIR, '.harness-data', 'skills');
+    const targetJson = path.join(skillsDir, `${cleanId}.json`);
+    const targetMdDir = path.join(skillsDir, cleanId);
+    const targetMd = path.join(skillsDir, `${cleanId}.md`);
+    let deleted = false;
+
+    if (fs.existsSync(targetJson)) {
+      try {
+        fs.unlinkSync(targetJson);
+        deleted = true;
+      } catch (e) {}
+    }
+    if (fs.existsSync(targetMdDir) && fs.statSync(targetMdDir).isDirectory()) {
+      try {
+        fs.rmSync(targetMdDir, { recursive: true, force: true });
+        deleted = true;
+      } catch (e) {}
+    }
+    if (fs.existsSync(targetMd)) {
+      try {
+        fs.unlinkSync(targetMd);
+        deleted = true;
+      } catch (e) {}
+    }
+
+    // Also check workspace custom skills if filePath was provided and under workspace
+    if (!deleted && skill && skill.source === 'workspace' && skill.filePath) {
+      if (fs.existsSync(skill.filePath)) {
+        const parentDir = path.dirname(skill.filePath);
+        if (path.basename(parentDir) === cleanId) {
+          try {
+            fs.rmSync(parentDir, { recursive: true, force: true });
+            deleted = true;
+          } catch (e) {}
+        } else {
+          try {
+            fs.unlinkSync(skill.filePath);
+            deleted = true;
+          } catch (e) {}
+        }
+      }
+    }
+
+    if (deleted) {
+      this.cacheGeneration++;
+      return { success: true, id: cleanId };
+    }
+    throw new Error(`Custom skill '${cleanId}' not found.`);
   }
 }
 

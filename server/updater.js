@@ -194,12 +194,16 @@ export class RepoUpdater extends EventEmitter {
       });
       const ref = stdout.trim();
       if (ref) return ref;
-    } catch { /* fall through */ }
+    } catch {
+      /* fall through */
+    }
     for (const cand of ['origin/main', 'origin/master']) {
       try {
         await execPromise(`git rev-parse --verify ${cand}`, { cwd: this.localRepoPath });
         return cand;
-      } catch { /* try next */ }
+      } catch {
+        /* try next */
+      }
     }
     return 'origin/main';
   }
@@ -207,10 +211,9 @@ export class RepoUpdater extends EventEmitter {
   // Fresh ahead/behind counts vs the remote ref (must run after a fetch).
   async getDiverge(remoteRef) {
     try {
-      const { stdout } = await execPromise(
-        `git rev-list --left-right --count "${remoteRef}"...HEAD`,
-        { cwd: this.localRepoPath },
-      );
+      const { stdout } = await execPromise(`git rev-list --left-right --count "${remoteRef}"...HEAD`, {
+        cwd: this.localRepoPath,
+      });
       const [left, right] = stdout.trim().split(/\s+/).map(Number);
       // left = commits only upstream (we don't have) => behind
       // right = commits only in HEAD (local-only) => ahead
@@ -235,10 +238,7 @@ export class RepoUpdater extends EventEmitter {
 
   async fetchIncomingCommits(remoteRef) {
     try {
-      const { stdout } = await execPromise(
-        `git log --oneline -n 20 HEAD.."${remoteRef}"`,
-        { cwd: this.localRepoPath },
-      );
+      const { stdout } = await execPromise(`git log --oneline -n 20 HEAD.."${remoteRef}"`, { cwd: this.localRepoPath });
       return stdout
         .split('\n')
         .filter(Boolean)

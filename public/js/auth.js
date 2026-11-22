@@ -17,12 +17,37 @@
     }
   }
 
+  function getCsrfCookie() {
+    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+  }
+
   function installAuthInterceptor() {
     if (authInterceptorInstalled) return;
     authInterceptorInstalled = true;
     const originalFetch = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const res = await originalFetch(...args);
+    window.fetch = async (input, init = {}) => {
+      // Auto-inject X-XSRF-TOKEN for state-changing requests
+      const method = (init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+        const csrfToken = getCsrfCookie();
+        if (csrfToken) {
+          if (input instanceof Request) {
+            input.headers.set('X-XSRF-TOKEN', csrfToken);
+          } else {
+            init.headers = init.headers || {};
+            if (init.headers instanceof Headers) {
+              init.headers.set('X-XSRF-TOKEN', csrfToken);
+            } else if (Array.isArray(init.headers)) {
+              init.headers.push(['X-XSRF-TOKEN', csrfToken]);
+            } else {
+              init.headers['X-XSRF-TOKEN'] = csrfToken;
+            }
+          }
+        }
+      }
+
+      const res = await originalFetch(input, init);
       if (res.status === 401 && res.url && !/\/api\/auth\/(login|register|logout)/.test(res.url)) {
         const body = await safeJson(res);
         if (body && body.error === 'login_required') {
@@ -68,6 +93,11 @@
       ov.classList.remove('hidden');
       setMode(document.querySelector('.auth-tab.active')?.dataset.authmode || 'login');
     }
+  }
+
+  function closeAuthModal() {
+    const ov = document.getElementById('authOverlay');
+    if (ov) ov.classList.add('hidden');
   }
 
   function setMode(mode) {
@@ -120,6 +150,9 @@
   }
 
   function setupAuth() {
+    if (window.ModalManager) {
+      window.ModalManager.registerModal('authOverlay', closeAuthModal);
+    }
     installAuthInterceptor();
     const form = document.getElementById('authForm');
     if (form) form.addEventListener('submit', submitAuth);

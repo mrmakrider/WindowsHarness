@@ -1,0 +1,291 @@
+openapi: 3.0.3
+info:
+  title: Windows Harness API
+  version: 1.1.0
+  description: |
+    Local-only HTTP API for the Windows Harness autonomous coding agent.
+    All endpoints are bound to loopback (127.0.0.1/::1) only.
+servers:
+  - url: http://127.0.0.1:4174
+    description: Local harness server
+security:
+  - cookieAuth: []
+  - xsrfHeader: []
+
+tags:
+  - name: auth
+    description: Authentication (register, login, logout, me)
+  - name: settings
+    description: Get/update harness settings
+  - name: chatbridge
+    description: ChatBridge dashboard endpoints (mounted at /chatbridge)
+  - name: health
+    description: Liveness / readiness
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: wh_auth
+      description: HTTP-only session cookie issued on login/register
+    xsrfHeader:
+      type: apiKey
+      in: header
+      name: X-XSRF-TOKEN
+      description: CSRF token copied from the XSRF-TOKEN cookie
+
+paths:
+  /healthz:
+    get:
+      summary: Health / liveness check
+      tags: [health]
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  uptime:
+                    type: number
+                  version:
+                    type: string
+                  time:
+                    type: string
+                    format: date-time
+
+  /api/auth/register:
+    post:
+      summary: Register a new account
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                password:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: Account created, session cookie set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  user:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      username: { type: string }
+                      dataDir: { type: string }
+                      claimedLegacy: { type: boolean }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/auth/login:
+    post:
+      summary: Log in with username + password
+      tags: [auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Authenticated, session cookie set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  user:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      username: { type: string }
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/auth/logout:
+    post:
+      summary: Log out and clear session cookies
+      tags: [auth]
+      responses:
+        '200':
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+
+  /api/auth/me:
+    get:
+      summary: Return the current authenticated user (or null)
+      tags: [auth]
+      responses:
+        '200':
+          description: Current user info
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    type: object
+                    nullable: true
+                    properties:
+                      id: { type: string }
+                      username: { type: string }
+
+  /api/settings:
+    get:
+      summary: Get redacted settings
+      tags: [settings]
+      responses:
+        '200':
+          description: Settings object
+          content:
+            application/json:
+              schema:
+                type: object
+
+    post:
+      summary: Update settings
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/img-models:
+    get:
+      summary: List available image models
+      tags: [chatbridge]
+      parameters:
+        - in: query
+          name: refresh
+          schema:
+            type: string
+            enum: ['1']
+          description: Force refresh from provider
+      responses:
+        '200':
+          description: Image model list
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /api/generate-image:
+    post:
+      summary: Generate an image or video
+      tags: [chatbridge]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                model:
+                  type: string
+                width:
+                  type: integer
+                  minimum: 256
+                  maximum: 2048
+                height:
+                  type: integer
+                  minimum: 256
+                  maximum: 2048
+      responses:
+        '200':
+          description: Generation result
+          content:
+            application/json:
+              schema:
+                type: object
+
+components:
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              issues:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+                    message:
+                      type: string
+    RateLimited:
+      description: Too many requests
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string

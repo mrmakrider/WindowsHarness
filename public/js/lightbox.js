@@ -27,6 +27,9 @@ function closeImageLightbox() {
   if (modal) modal.classList.add('hidden');
   document.body.style.overflow = '';
 }
+if (window.ModalManager) {
+  window.ModalManager.registerModal('imageLightboxModal', closeImageLightbox);
+}
 
 function zoomLightbox(delta) {
   currentLightboxZoom = Math.max(0.4, Math.min(4, currentLightboxZoom + delta));
@@ -39,6 +42,13 @@ function resetLightboxZoom() {
   const img = document.getElementById('lightboxImg');
   if (img) img.style.transform = 'scale(1)';
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('lightboxZoomInBtn')?.addEventListener('click', () => zoomLightbox(0.2));
+  document.getElementById('lightboxZoomOutBtn')?.addEventListener('click', () => zoomLightbox(-0.2));
+  document.getElementById('lightboxZoomResetBtn')?.addEventListener('click', () => resetLightboxZoom());
+  document.getElementById('lightboxCloseBtn')?.addEventListener('click', () => closeImageLightbox());
+});
 
 // ==========================================================================
 // CONVERSATION IMAGE GALLERY
@@ -224,6 +234,9 @@ function closeImageGallery() {
   if (modal) modal.classList.add('hidden');
   galleryOpen = false;
 }
+if (window.ModalManager) {
+  window.ModalManager.registerModal('imageGalleryModal', closeImageGallery);
+}
 
 function setupImageGallery() {
   const openBtn = document.getElementById('openImageGalleryBtn');
@@ -351,4 +364,3 @@ function copyChartData(btn) {
     });
   }
 }
-

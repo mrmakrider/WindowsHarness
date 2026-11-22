@@ -10,8 +10,14 @@ function parseGitDiff(raw) {
     const m = block.match(/^diff --git a\/\S+ b\/(.+)$/m);
     if (!m) continue;
     const file = { path: m[1], added: 0, deleted: 0, groups: [] };
-    const lines = block.split('\n')
-      .filter(l => !/^(diff --git|index |new file mode|deleted file mode|rename from|rename to|similarity|dissimilarity|old mode|new mode)\b/.test(l));
+    const lines = block
+      .split('\n')
+      .filter(
+        l =>
+          !/^(diff --git|index |new file mode|deleted file mode|rename from|rename to|similarity|dissimilarity|old mode|new mode)\b/.test(
+            l,
+          ),
+      );
     let cur = null;
     for (const line of lines) {
       if (/^@@ /.test(line)) {
@@ -39,15 +45,19 @@ function renderDiffLine(line) {
 function renderDiffHTML(raw) {
   const files = parseGitDiff(raw);
   if (!files.length) return `<div class="diff-empty-state">${escapeHtml(raw)}</div>`;
-  const cards = files.map(f => {
-    const stat = `<span class="diff-stat"><span class="stat-add">+${f.added}</span> <span class="stat-del">−${f.deleted}</span></span>`;
-    const body = f.groups.map(g =>
-      `<div class="diff-hunk-group">` +
-      `<div class="diff-hunk-header">${escapeHtml(g.header)}</div>` +
-      g.lines.map(renderDiffLine).join('') +
-      `</div>`
-    ).join('');
-    return `
+  const cards = files
+    .map(f => {
+      const stat = `<span class="diff-stat"><span class="stat-add">+${f.added}</span> <span class="stat-del">−${f.deleted}</span></span>`;
+      const body = f.groups
+        .map(
+          g =>
+            `<div class="diff-hunk-group">` +
+            `<div class="diff-hunk-header">${escapeHtml(g.header)}</div>` +
+            g.lines.map(renderDiffLine).join('') +
+            `</div>`,
+        )
+        .join('');
+      return `
       <div class="diff-file-card">
         <div class="diff-file-header" data-toggle-diff>
           <span class="diff-file-caret">▸</span>
@@ -56,7 +66,8 @@ function renderDiffHTML(raw) {
         </div>
         <div class="diff-file-body">${body}</div>
       </div>`;
-  }).join('');
+    })
+    .join('');
   setTimeout(() => {
     const c = document.getElementById('diffViewer');
     if (!c) return;
@@ -91,4 +102,3 @@ async function loadWorkspaceDiff() {
     viewer.innerHTML = `<div class="diff-empty-state">Error loading diff: ${escapeHtml(err.message)}</div>`;
   }
 }
-

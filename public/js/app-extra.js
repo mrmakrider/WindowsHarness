@@ -133,24 +133,63 @@ function updateSoundButtonUI() {
 // ==========================================================================
 // SKILLS & TOOLS HUB MODULE
 // ==========================================================================
+// SKILLS & TOOLS HUB MODULE (Upstream AndroidHarness 3.3 Parity)
+// ==========================================================================
 let cachedSkills = [];
 let activeSkillCategory = 'all';
+let activeSkillSource = 'all';
+let activeSkillStatus = 'all';
+let activeEditingSkillId = null;
 
 function setupSkillsTab() {
   const refreshBtn = document.getElementById('btnRefreshSkills');
   if (refreshBtn) refreshBtn.addEventListener('click', loadSkillsHub);
 
   const newSkillBtn = document.getElementById('btnCreateSkillModal');
-  if (newSkillBtn) newSkillBtn.addEventListener('click', openCreateSkillModal);
+  if (newSkillBtn) newSkillBtn.addEventListener('click', () => openSkillEditorModal(null));
 
   const closeCreateSkillBtn = document.getElementById('closeCreateSkillModalBtn');
-  if (closeCreateSkillBtn) closeCreateSkillBtn.addEventListener('click', closeCreateSkillModal);
+  if (closeCreateSkillBtn) closeCreateSkillBtn.addEventListener('click', closeSkillEditorModal);
 
   const cancelCreateSkillBtn = document.getElementById('cancelCreateSkillBtn');
-  if (cancelCreateSkillBtn) cancelCreateSkillBtn.addEventListener('click', closeCreateSkillModal);
+  if (cancelCreateSkillBtn) cancelCreateSkillBtn.addEventListener('click', closeSkillEditorModal);
 
   const saveSkillBtn = document.getElementById('saveCustomSkillBtn');
-  if (saveSkillBtn) saveSkillBtn.addEventListener('click', handleSaveCustomSkill);
+  if (saveSkillBtn) saveSkillBtn.addEventListener('click', handleSaveSkillEditor);
+
+  const deleteModalBtn = document.getElementById('btnDeleteSkillModal');
+  if (deleteModalBtn) {
+    deleteModalBtn.addEventListener('click', () => {
+      if (activeEditingSkillId) {
+        handleDeleteSkill(activeEditingSkillId);
+        closeSkillEditorModal();
+      }
+    });
+  }
+
+  const runModalBtn = document.getElementById('btnRunSkillFromModal');
+  if (runModalBtn) {
+    runModalBtn.addEventListener('click', () => {
+      if (activeEditingSkillId) {
+        closeSkillEditorModal();
+        runSkillInAgent(activeEditingSkillId);
+      }
+    });
+  }
+
+  // Mode toggles (Preview vs Raw Editor)
+  const btnPreview = document.getElementById('btnSkillViewPreview');
+  const btnEditor = document.getElementById('btnSkillViewEditor');
+  if (btnPreview && btnEditor) {
+    btnPreview.addEventListener('click', () => switchSkillModalMode('preview'));
+    btnEditor.addEventListener('click', () => switchSkillModalMode('editor'));
+  }
+
+  // Raw editor live character counter and syntax indicator
+  const rawTextarea = document.getElementById('skillEditorRawText');
+  if (rawTextarea) {
+    rawTextarea.addEventListener('input', updateSkillEditorStats);
+  }
 
   // Search input
   const searchInput = document.getElementById('skillsSearchInput');
@@ -166,7 +205,29 @@ function setupSkillsTab() {
     pill.addEventListener('click', () => {
       catTabs.forEach(p => p.classList.remove('active'));
       pill.classList.add('active');
-      activeSkillCategory = pill.dataset.cat;
+      activeSkillCategory = pill.dataset.cat || 'all';
+      renderSkillsGrid();
+    });
+  });
+
+  // Source filter tabs
+  const sourceTabs = document.querySelectorAll('#skillsSourceTabs .cat-pill');
+  sourceTabs.forEach(pill => {
+    pill.addEventListener('click', () => {
+      sourceTabs.forEach(p => p.classList.remove('active'));
+      pill.classList.add('active');
+      activeSkillSource = pill.dataset.source || 'all';
+      renderSkillsGrid();
+    });
+  });
+
+  // Status filter tabs
+  const statusTabs = document.querySelectorAll('#skillsStatusTabs .cat-pill');
+  statusTabs.forEach(pill => {
+    pill.addEventListener('click', () => {
+      statusTabs.forEach(p => p.classList.remove('active'));
+      pill.classList.add('active');
+      activeSkillStatus = pill.dataset.status || 'all';
       renderSkillsGrid();
     });
   });
@@ -219,21 +280,47 @@ function renderSkillsGrid() {
   if (!container) return;
 
   const searchInput = document.getElementById('skillsSearchInput');
-  const query = (searchInput ? searchInput.value : '').toLowerCase().trim();
+  const rawQuery = (searchInput ? searchInput.value : '').toLowerCase().trim();
+  const searchTerms = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
 
   let filtered = cachedSkills.filter(skill => {
-    const matchCat = activeSkillCategory === 'all' || (skill.category || '').toLowerCase() === activeSkillCategory;
+    // Category match
+    const matchCat =
+      activeSkillCategory === 'all' || (skill.category || '').toLowerCase() === activeSkillCategory.toLowerCase();
     if (!matchCat) return false;
-    if (!query) return true;
-    const matchName = (skill.name || '').toLowerCase().includes(query);
-    const matchDesc = (skill.description || '').toLowerCase().includes(query);
-    const matchId = (skill.id || '').toLowerCase().includes(query);
-    const matchTags = (skill.tags || []).some(t => t.toLowerCase().includes(query));
-    return matchName || matchDesc || matchId || matchTags;
+
+    // Source match
+    const skillSource = (skill.source || (skill.origin === 'BUILT-IN' ? 'builtin' : 'custom')).toLowerCase();
+    const matchSource = activeSkillSource === 'all' || skillSource === activeSkillSource.toLowerCase();
+    if (!matchSource) return false;
+
+    // Status match
+    const isEnabled = skill.enabled !== false;
+    if (activeSkillStatus === 'enabled' && !isEnabled) return false;
+    if (activeSkillStatus === 'disabled' && isEnabled) return false;
+
+    // Query match (every whitespace-separated term must match somewhere)
+    if (searchTerms.length > 0) {
+      const haystack = [
+        skill.name || '',
+        skill.id || '',
+        skill.description || '',
+        skill.category || '',
+        ...(skill.tags || []),
+        skill.author || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      const allMatch = searchTerms.every(term => haystack.includes(term));
+      if (!allMatch) return false;
+    }
+
+    return true;
   });
 
   if (filtered.length === 0) {
-    container.innerHTML = `<div class="empty-hint" style="grid-column: 1 / -1; padding: 40px; text-align: center;">No matching skills found for category "${activeSkillCategory}".</div>`;
+    container.innerHTML = `<div class="empty-hint" style="grid-column: 1 / -1; padding: 40px; text-align: center;">No matching skills found.</div>`;
     return;
   }
 
@@ -250,12 +337,28 @@ function renderSkillsGrid() {
 
   container.innerHTML = filtered
     .map(skill => {
-      const icon = categoryIcons[skill.category] || '⚡';
+      const icon = categoryIcons[(skill.category || '').toLowerCase()] || skill.icon || '⚡';
       const tagsHtml = (skill.tags || []).map(t => `<span class="skill-tag">${escapeHtml(t)}</span>`).join('');
-      const isCustom = skill.origin === 'custom';
+      const isCustom = skill.origin === 'CUSTOM' || skill.source === 'custom';
+      const isWorkspace = skill.origin === 'WORKSPACE' || skill.source === 'workspace';
+      const isBuiltin = skill.source === 'builtin' || skill.origin === 'BUILT-IN';
+      const isGlobal = skill.source === 'global' || skill.origin === 'GLOBAL';
+
+      let originBadgeClass = 'builtin';
+      if (isWorkspace) originBadgeClass = 'workspace';
+      else if (isCustom) originBadgeClass = 'custom';
+      else if (isGlobal) originBadgeClass = 'global';
+
+      const originLabel = skill.origin || (isBuiltin ? 'BUILT-IN' : isWorkspace ? 'WORKSPACE' : 'CUSTOM');
+      const isEnabled = skill.enabled !== false;
+      const supportCount = (skill.linkedFiles || []).length;
+      const supportBadge =
+        supportCount > 0
+          ? `<div style="font-size: 11px; color: var(--accent-2); display: flex; align-items: center; gap: 4px;"><span>📁</span> <span>${supportCount} supporting file${supportCount > 1 ? 's' : ''}</span></div>`
+          : '';
 
       return `
-      <div class="skill-card" data-skill-id="${escapeHtml(skill.id)}">
+      <div class="skill-card ${isEnabled ? '' : 'disabled'}" data-skill-id="${escapeHtml(skill.id)}">
         <div class="skill-card-top">
           <div class="skill-card-title-group">
             <div class="skill-card-icon">${icon}</div>
@@ -264,16 +367,30 @@ function renderSkillsGrid() {
               <div class="skill-card-id">${escapeHtml(skill.id)}</div>
             </div>
           </div>
-          <span class="skill-origin-badge ${isCustom ? 'custom' : ''}">${escapeHtml(skill.origin || 'BUILT-IN')}</span>
+          <div class="skill-card-top-right">
+            <span class="skill-origin-badge ${originBadgeClass}">${escapeHtml(originLabel)}</span>
+            <label class="skill-switch" title="${isEnabled ? 'Disable skill' : 'Enable skill'}">
+              <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="handleToggleSkillEnabled('${escapeHtml(skill.id)}')">
+              <span class="skill-switch-slider"></span>
+            </label>
+          </div>
         </div>
         <p class="skill-card-desc">${escapeHtml(skill.description)}</p>
+        ${supportBadge}
         <div class="skill-card-tags">${tagsHtml}</div>
         <div class="skill-card-footer">
           <span class="skill-category-label">${escapeHtml(skill.category || 'General')}</span>
           <div class="skill-card-actions">
+            <button class="btn-card-action" title="View or Edit Skill" onclick="openSkillEditorModal('${escapeHtml(skill.id)}')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+              </svg>
+              <span>View/Edit</span>
+            </button>
             ${isCustom ? `<button class="btn-delete-skill" title="Delete custom skill" onclick="handleDeleteSkill('${escapeHtml(skill.id)}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg></button>` : ''}
             <button class="btn-run-skill" onclick="runSkillInAgent('${escapeHtml(skill.id)}')">
-              <span>Run Skill</span>
+              <span>Run</span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
                 <polygon points="5 3 19 12 5 21 5 3"/>
               </svg>
@@ -286,8 +403,280 @@ function renderSkillsGrid() {
     .join('');
 }
 
+async function handleToggleSkillEnabled(skillId) {
+  try {
+    const res = await fetch(`/api/skills/${encodeURIComponent(skillId)}/toggle`, { method: 'POST' });
+    const data = await res.json();
+    if (data.success) {
+      const idx = cachedSkills.findIndex(s => s.id === skillId);
+      if (idx !== -1) {
+        cachedSkills[idx].enabled = data.enabled;
+      }
+      renderSkillsGrid();
+      if (audioEngine) audioEngine.playBlip();
+      showToast(`Skill '${skillId}' is now ${data.enabled ? 'enabled' : 'disabled'}.`, 'info');
+    } else {
+      showToast(`Failed to toggle skill: ${data.error}`, 'error');
+    }
+  } catch (err) {
+    showToast(`Error toggling skill: ${err.message}`, 'error');
+  }
+}
+
+async function openSkillEditorModal(skillId = null) {
+  activeEditingSkillId = skillId;
+  const modal = document.getElementById('createSkillModal');
+  if (!modal) return;
+
+  const titleEl = document.getElementById('skillModalTitle');
+  const badgeEl = document.getElementById('skillModalOriginBadge');
+  const copyNoticeEl = document.getElementById('skillCopyNotice');
+  const deleteBtn = document.getElementById('btnDeleteSkillModal');
+  const runBtn = document.getElementById('btnRunSkillFromModal');
+  const rawTextarea = document.getElementById('skillEditorRawText');
+
+  // Preview elements
+  const prevId = document.getElementById('skillPreviewId');
+  const prevCategory = document.getElementById('skillPreviewCategory');
+  const prevStatus = document.getElementById('skillPreviewStatusBadge');
+  const prevDesc = document.getElementById('skillPreviewDesc');
+  const prevBody = document.getElementById('skillPreviewRenderedBody');
+  const prevSupportRow = document.getElementById('skillPreviewSupportRow');
+  const prevSupportFiles = document.getElementById('skillPreviewSupportFiles');
+
+  if (!skillId) {
+    // New Skill Creation
+    if (titleEl) titleEl.textContent = 'Create Custom Skill';
+    if (badgeEl) {
+      badgeEl.textContent = 'CUSTOM';
+      badgeEl.className = 'skill-origin-badge custom';
+    }
+    if (copyNoticeEl) copyNoticeEl.classList.add('hidden');
+    if (deleteBtn) deleteBtn.classList.add('hidden');
+    if (runBtn) runBtn.classList.add('hidden');
+
+    const defaultTemplate = `---
+name: my-workflow
+description: When to load this skill, as a clear situation or trigger.
+category: custom
+tags: [workflow, automation]
+---
+
+# My Workflow
+
+## When to use
+- Use when the user requests...
+
+## Procedure
+1. Step 1: Inspect...
+2. Step 2: Implement minimal changes...
+3. Step 3: Verify and run tests...
+
+## Verification
+- Confirm 100% test pass rate with zero regressions.
+`;
+    if (rawTextarea) rawTextarea.value = defaultTemplate;
+    if (prevId) prevId.textContent = 'my-workflow';
+    if (prevCategory) prevCategory.textContent = 'custom';
+    if (prevStatus) prevStatus.textContent = 'Enabled';
+    if (prevDesc) prevDesc.textContent = 'When to load this skill, as a clear situation or trigger.';
+    if (prevBody) prevBody.textContent = defaultTemplate;
+    if (prevSupportRow) prevSupportRow.classList.add('hidden');
+
+    switchSkillModalMode('editor');
+    updateSkillEditorStats();
+    modal.classList.remove('hidden');
+    return;
+  }
+
+  // Load existing skill details
+  try {
+    const res = await fetch(`/api/skills/${encodeURIComponent(skillId)}`);
+    const skill = await res.json();
+    if (skill.error) {
+      showToast(skill.error, 'error');
+      return;
+    }
+
+    if (titleEl) titleEl.textContent = skill.name || skill.id;
+    const isBuiltin = skill.source === 'builtin' || skill.origin === 'BUILT-IN';
+    const isWorkspace = skill.source === 'workspace' || skill.origin === 'WORKSPACE';
+    const isCustom = skill.source === 'custom' || skill.origin === 'CUSTOM';
+
+    let originClass = 'builtin';
+    if (isWorkspace) originClass = 'workspace';
+    else if (isCustom) originClass = 'custom';
+
+    if (badgeEl) {
+      badgeEl.textContent = skill.origin || (isBuiltin ? 'BUILT-IN' : isWorkspace ? 'WORKSPACE' : 'CUSTOM');
+      badgeEl.className = `skill-origin-badge ${originClass}`;
+    }
+
+    if (copyNoticeEl) {
+      if (isBuiltin) copyNoticeEl.classList.remove('hidden');
+      else copyNoticeEl.classList.add('hidden');
+    }
+
+    if (deleteBtn) {
+      if (isCustom) deleteBtn.classList.remove('hidden');
+      else deleteBtn.classList.add('hidden');
+    }
+    if (runBtn) runBtn.classList.remove('hidden');
+
+    // Populate preview pane
+    if (prevId) prevId.textContent = skill.id;
+    if (prevCategory) prevCategory.textContent = skill.category || 'General';
+    if (prevStatus) prevStatus.textContent = skill.enabled !== false ? 'Enabled' : 'Disabled';
+    if (prevDesc) prevDesc.textContent = skill.description || '';
+
+    const bodyText = skill.promptTemplate || skill.rawMarkdown || '';
+    if (prevBody) prevBody.textContent = bodyText;
+
+    // Support files list
+    if (prevSupportRow && prevSupportFiles) {
+      const files = skill.linkedFiles || [];
+      if (files.length > 0) {
+        prevSupportRow.classList.remove('hidden');
+        prevSupportFiles.innerHTML = files
+          .map(f => `<span class="skill-support-chip" title="Supporting file">${escapeHtml(f)}</span>`)
+          .join('');
+      } else {
+        prevSupportRow.classList.add('hidden');
+        prevSupportFiles.innerHTML = '';
+      }
+    }
+
+    // Populate raw editor pane
+    let rawContent = skill.rawMarkdown;
+    if (!rawContent) {
+      if (skill.promptTemplate) {
+        rawContent = `---\nname: ${skill.id}\ndescription: ${skill.description || ''}\ncategory: ${skill.category || 'general'}\n---\n\n# ${skill.name}\n\n${skill.promptTemplate}\n`;
+      } else {
+        rawContent = skill.description || '';
+      }
+    }
+    if (rawTextarea) rawTextarea.value = rawContent.trim() + '\n';
+
+    switchSkillModalMode('preview');
+    updateSkillEditorStats();
+    modal.classList.remove('hidden');
+  } catch (err) {
+    showToast(`Failed to load skill: ${err.message}`, 'error');
+  }
+}
+
+function switchSkillModalMode(mode) {
+  const btnPreview = document.getElementById('btnSkillViewPreview');
+  const btnEditor = document.getElementById('btnSkillViewEditor');
+  const previewPane = document.getElementById('skillEditorPreviewPane');
+  const rawPane = document.getElementById('skillEditorRawPane');
+
+  if (mode === 'editor') {
+    if (btnEditor) btnEditor.classList.add('active');
+    if (btnPreview) btnPreview.classList.remove('active');
+    if (rawPane) rawPane.classList.remove('hidden');
+    if (previewPane) previewPane.classList.add('hidden');
+  } else {
+    if (btnPreview) btnPreview.classList.add('active');
+    if (btnEditor) btnEditor.classList.remove('active');
+    if (previewPane) previewPane.classList.remove('hidden');
+    if (rawPane) rawPane.classList.add('hidden');
+
+    // Sync preview body from raw text
+    const rawTextarea = document.getElementById('skillEditorRawText');
+    const prevBody = document.getElementById('skillPreviewRenderedBody');
+    if (rawTextarea && prevBody && rawTextarea.value) {
+      prevBody.textContent = rawTextarea.value;
+    }
+  }
+}
+
+function updateSkillEditorStats() {
+  const rawTextarea = document.getElementById('skillEditorRawText');
+  const counterEl = document.getElementById('skillCharCounter');
+  const valMsg = document.getElementById('skillEditorValidationMsg');
+  const saveBtn = document.getElementById('saveCustomSkillBtn');
+  if (!rawTextarea) return;
+
+  const len = rawTextarea.value.length;
+  const MAX_USER_CHARS = 20000;
+  if (counterEl) {
+    counterEl.textContent = `${len.toLocaleString()} / ${MAX_USER_CHARS.toLocaleString()} characters`;
+    if (len > MAX_USER_CHARS) {
+      counterEl.classList.add('limit-exceeded');
+    } else {
+      counterEl.classList.remove('limit-exceeded');
+    }
+  }
+
+  // Quick frontmatter check
+  const text = rawTextarea.value.trim();
+  const startsWithFm = text.startsWith('---');
+  const hasClosingFm = text.slice(3).includes('---');
+  const validFm = startsWithFm && hasClosingFm;
+
+  if (valMsg) {
+    if (!validFm) {
+      valMsg.textContent = 'Warning: Missing opening or closing --- frontmatter block';
+      valMsg.style.color = '#f59e0b';
+    } else {
+      valMsg.textContent = 'Valid YAML frontmatter';
+      valMsg.style.color = '#10b981';
+    }
+  }
+
+  if (saveBtn) {
+    saveBtn.disabled = len > MAX_USER_CHARS || !validFm;
+  }
+}
+
+function closeSkillEditorModal() {
+  const modal = document.getElementById('createSkillModal');
+  if (modal) modal.classList.add('hidden');
+  activeEditingSkillId = null;
+}
+if (window.ModalManager) {
+  window.ModalManager.registerModal('createSkillModal', closeSkillEditorModal);
+}
+
+async function handleSaveSkillEditor() {
+  const rawTextarea = document.getElementById('skillEditorRawText');
+  const targetSelect = document.getElementById('skillSaveTarget');
+  if (!rawTextarea) return;
+
+  const content = rawTextarea.value.trim();
+  if (!content) {
+    showToast('Skill content cannot be empty.', 'warning');
+    return;
+  }
+  if (content.length > 20000) {
+    showToast('Skill exceeds maximum 20,000 character limit.', 'warning');
+    return;
+  }
+
+  const target = targetSelect ? targetSelect.value : 'user';
+
+  try {
+    const res = await fetch('/api/skills', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, target }),
+    });
+    const data = await res.json();
+    if (data.success) {
+      closeSkillEditorModal();
+      await loadSkillsHub();
+      if (audioEngine) audioEngine.playSuccess();
+      showToast(`Skill '${data.skill.id}' saved successfully.`, 'success');
+    } else {
+      showToast(`Failed to save skill: ${data.error}`, 'error');
+    }
+  } catch (err) {
+    showToast(`Error saving skill: ${err.message}`, 'error');
+  }
+}
+
 function runSkillInAgent(skillId) {
-  // Switch to chat tab
   const chatTab = document.querySelector('.nav-tab[data-tab="chat"]');
   if (chatTab) chatTab.click();
 
@@ -313,59 +702,10 @@ async function handleDeleteSkill(skillId) {
     const data = await res.json();
     if (data.success) {
       await loadSkillsHub();
+      if (audioEngine) audioEngine.playSuccess();
       showToast('Skill deleted', 'info');
     } else {
       showToast(`Failed to delete skill: ${data.error}`, 'error');
-    }
-  } catch (err) {
-    showToast(`Error: ${err.message}`, 'error');
-  }
-}
-
-function openCreateSkillModal() {
-  const modal = document.getElementById('createSkillModal');
-  if (modal) modal.classList.remove('hidden');
-}
-
-function closeCreateSkillModal() {
-  const modal = document.getElementById('createSkillModal');
-  if (modal) modal.classList.add('hidden');
-  const form = document.getElementById('createSkillForm');
-  if (form) form.reset();
-}
-
-async function handleSaveCustomSkill() {
-  const id = document.getElementById('newSkillId').value.trim().toLowerCase();
-  const name = document.getElementById('newSkillName').value.trim();
-  const category = document.getElementById('newSkillCategory').value;
-  const description = document.getElementById('newSkillDesc').value.trim();
-  const tagsRaw = document.getElementById('newSkillTags').value;
-  const prompt = document.getElementById('newSkillPrompt').value.trim();
-
-  if (!id || !name || !description || !prompt) {
-    showToast('Please fill out all required fields.', 'warning');
-    return;
-  }
-
-  const tags = tagsRaw
-    .split(',')
-    .map(t => t.trim())
-    .filter(Boolean);
-
-  try {
-    const res = await fetch('/api/skills', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, name, category, description, tags, prompt }),
-    });
-    const data = await res.json();
-    if (data.success) {
-      closeCreateSkillModal();
-      await loadSkillsHub();
-      if (audioEngine) audioEngine.playSuccess();
-      showToast('Skill saved successfully', 'success');
-    } else {
-      showToast(`Failed to save skill: ${data.error}`, 'error');
     }
   } catch (err) {
     showToast(`Error: ${err.message}`, 'error');
@@ -853,6 +1193,9 @@ function closeCommandPalette() {
   const modal = document.getElementById('commandPaletteModal');
   if (modal) modal.classList.add('hidden');
   cmdPaletteState.visible = false;
+}
+if (window.ModalManager) {
+  window.ModalManager.registerModal('commandPaletteModal', closeCommandPalette);
 }
 
 function filterCommandPaletteItems() {

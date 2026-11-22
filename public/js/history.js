@@ -29,7 +29,10 @@ function renderSignInRequired(container, { inline = false } = {}) {
     </div>
   `;
   const btn = document.getElementById('authRequiredSignInBtn');
-  if (btn) btn.addEventListener('click', () => { if (typeof openAuthModal === 'function') openAuthModal(); });
+  if (btn)
+    btn.addEventListener('click', () => {
+      if (typeof openAuthModal === 'function') openAuthModal();
+    });
 }
 
 async function updateHistoryCountBadge() {
@@ -79,7 +82,7 @@ async function loadHistoryTab() {
 function historyBucketLabel(date) {
   const now = new Date();
   const d = new Date(date);
-  const startOfDay = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const startOfDay = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const dayMs = 86400000;
   const diffDays = Math.round((startOfDay(now) - startOfDay(d)) / dayMs);
   if (diffDays <= 0) return 'Today';
@@ -437,8 +440,8 @@ function setupHistoryTab() {
 function appendAssistantNotification(md) {
   const container = document.getElementById('chatMessages');
   const row = document.createElement('div');
-  row.className = 'message-row message-assistant';
-  row.innerHTML = `<div class="bubble-body"><div class="bubble-text">${renderMarkdown(md)}</div></div>`;
+  row.className = 'chatgpt-message assistant';
+  row.innerHTML = `<div class="chatgpt-bubble"><div class="chatgpt-bubble-content">${renderMarkdown(md)}</div></div>`;
   container.appendChild(row);
   attachBubbleCopyBtn(row);
   container.scrollTop = container.scrollHeight;
@@ -447,8 +450,8 @@ function appendAssistantNotification(md) {
 function renderMessageItem(m, container) {
   if (m.role === 'user') {
     const row = document.createElement('div');
-    row.className = 'message-row message-user';
-    row.innerHTML = `<div class="bubble-body">${escapeHtml(m.content)}</div>`;
+    row.className = 'chatgpt-message user';
+    row.innerHTML = `<div class="chatgpt-bubble">${escapeHtml(m.content)}</div>`;
     container.appendChild(row);
     attachBubbleCopyBtn(row);
   } else if (m.role === 'assistant') {
@@ -460,33 +463,30 @@ function renderMessageItem(m, container) {
     if (!hasThinking && !hasContent && !hasToolCalls) return;
 
     const row = document.createElement('div');
-    row.className = 'message-row message-assistant';
+    row.className = 'chatgpt-message assistant';
     const body = document.createElement('div');
-    body.className = 'bubble-body';
+    body.className = 'chatgpt-bubble';
 
     // 1. Thinking content
     if (hasThinking) {
       const thinkBox = document.createElement('div');
-      thinkBox.className = 'thinking-box collapsed';
+      thinkBox.className = 'chatgpt-thinking collapsed';
       thinkBox.innerHTML = `
-        <div class="thinking-header" title="Click to view agent thought process">
-          <div class="thinking-title">
-            <span class="thinking-brain-icon">🧠</span>
-            <span class="thinking-label">Thought Process</span>
-            <span class="thinking-timer done">Reasoning</span>
+        <div class="chatgpt-thinking-header" role="button" tabindex="0" aria-expanded="false" title="Click to view agent thought process">
+          <div class="chatgpt-thinking-title">
+            <span class="chatgpt-thinking-brain">🧠</span>
+            <span class="chatgpt-thinking-label">Thought Process</span>
+            <span class="chatgpt-thinking-timer done">Reasoning</span>
           </div>
-          <div class="thinking-toggle">
+          <div class="chatgpt-thinking-toggle">
             <span class="toggle-text">Show</span>
             <svg class="chevron-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="6 9 12 15 18 9"/>
             </svg>
           </div>
         </div>
-        <div class="thinking-content">${escapeHtml(m.thinking.trim())}</div>
+        <div class="chatgpt-thinking-content">${escapeHtml(m.thinking.trim())}</div>
       `;
-      thinkBox.querySelector('.thinking-header').addEventListener('click', () => {
-        toggleThinkingBox(thinkBox);
-      });
       body.appendChild(thinkBox);
     }
 
@@ -494,18 +494,18 @@ function renderMessageItem(m, container) {
     if (hasToolCalls) {
       m.toolCalls.forEach(call => {
         const card = document.createElement('div');
-        card.className = 'tool-card';
+        card.className = 'chatgpt-tool-card';
         const cardId = call.id || Math.random().toString(36).substring(2);
         card.id = `history-tool-${cardId}`;
         card.dataset.toolName = call.name || '';
         const paramDisplay = formatToolCallParams(call.name, call.arguments);
         card.innerHTML = `
-          <div class="tool-header">
-            <span><strong class="tool-name-badge">⚡ ${escapeHtml(call.name)}</strong></span>
-            <span class="tool-status success">Completed</span>
+          <div class="chatgpt-tool-header">
+            <span><strong class="chatgpt-tool-name">⚡ ${escapeHtml(call.name)}</strong></span>
+            <span class="chatgpt-tool-status success">Completed</span>
           </div>
-          <div class="tool-body">
-            <div class="tool-action-pill">${paramDisplay}</div>
+          <div class="chatgpt-tool-body">
+            <div class="chatgpt-tool-action-pill">${paramDisplay}</div>
           </div>
         `;
         body.appendChild(card);
@@ -515,7 +515,7 @@ function renderMessageItem(m, container) {
     // 3. Text bubble with rich markdown (only if content exists)
     if (hasContent) {
       const textDiv = document.createElement('div');
-      textDiv.className = 'bubble-text';
+      textDiv.className = 'chatgpt-bubble-content';
       textDiv.innerHTML = renderMarkdown(m.content);
       body.appendChild(textDiv);
     }
@@ -531,15 +531,15 @@ function renderMessageItem(m, container) {
         container.querySelector(`#tool-${m.toolCallId}`) || container.querySelector(`#history-tool-${m.toolCallId}`);
     }
     if (matchedCard) {
-      const body = matchedCard.querySelector('.tool-body');
+      const body = matchedCard.querySelector('.chatgpt-tool-body');
       if (body && !body.querySelector('.tool-output-block')) {
         const outDiv = document.createElement('div');
         outDiv.className = 'tool-output-block tool-output-separator';
         const toolName =
           matchedCard.dataset.toolName ||
-          (matchedCard.querySelector('.tool-name-badge')
+          (matchedCard.querySelector('.chatgpt-tool-name')
             ? matchedCard
-                .querySelector('.tool-name-badge')
+                .querySelector('.chatgpt-tool-name')
                 .textContent.replace(/^⚡\s*/, '')
                 .trim()
             : '');
@@ -563,11 +563,19 @@ async function loadHistory() {
     if (data.messages && data.messages.length > 0) {
       chatHistory = data.messages;
       const container = document.getElementById('chatMessages');
-      container.innerHTML = '';
+      container.innerHTML = '<div class="chat-virtual-content" id="virtualContent"></div>';
+      const vc = document.getElementById('virtualContent') || container;
       data.messages.forEach(m => {
-        renderMessageItem(m, container);
+        renderMessageItem(m, vc);
       });
       container.scrollTop = container.scrollHeight;
+      if (window.convTabs) {
+        window.convTabs.setTabMessages(currentSessionId, data.messages);
+        const firstUser = data.messages.find(m => m.role === 'user');
+        if (firstUser && firstUser.content) {
+          window.convTabs.updateTabTitleFromPrompt(currentSessionId, firstUser.content);
+        }
+      }
     }
   } catch (e) {}
 }
@@ -586,9 +594,35 @@ async function saveHistory() {
 }
 
 async function clearChatHistory() {
-  if (!(await showConfirm('Clear all conversation history?', { title: 'Clear Chat', okText: 'Clear', danger: true })))
+  if (
+    !(await showConfirm('Clear all conversation history in this tab?', {
+      title: 'Clear Chat',
+      okText: 'Clear',
+      danger: true,
+    }))
+  )
     return;
-  await createNewChat();
+
+  // If agent is running in this session, stop it
+  if (runningSessionIds.has(currentSessionId) && typeof handleStopAgent === 'function') {
+    handleStopAgent(currentSessionId);
+  }
+
+  chatHistory = [];
+  if (window.convTabs) {
+    window.convTabs.setTabMessages(currentSessionId, []);
+    window.convTabs.updateTabTitle(currentSessionId, 'New Conversation');
+  }
+
+  const container = document.getElementById('chatMessages');
+  if (container && typeof renderWelcomeCard === 'function') {
+    renderWelcomeCard(container);
+  }
+
+  try {
+    await fetch('/api/history', { method: 'DELETE' });
+  } catch (e) {}
+  updateHistoryCountBadge();
   showToast('Chat history cleared', 'info');
 }
 
@@ -623,9 +657,7 @@ window.copyCodeSnippet = function (btn) {
 window.copyConversationText = async function () {
   const btn = document.getElementById('copyConversationBtn');
   const msgs = Array.isArray(chatHistory) ? chatHistory : [];
-  const nonEmpty = msgs.filter(
-    m => m && typeof m.content === 'string' && m.content.trim().length > 0
-  );
+  const nonEmpty = msgs.filter(m => m && typeof m.content === 'string' && m.content.trim().length > 0);
 
   if (nonEmpty.length === 0) {
     showToast('No conversation to copy yet', 'info');
@@ -684,11 +716,11 @@ window.copyConversationText = async function () {
 
 // Attach a small copy button to a message bubble so users can copy that bubble's text
 function attachBubbleCopyBtn(row) {
-  const body = row && row.querySelector('.bubble-body');
-  if (!body || body.querySelector('.bubble-copy-btn')) return;
+  const body = row && row.querySelector('.chatgpt-bubble');
+  if (!body || body.querySelector('.chatgpt-bubble-copy')) return;
   const btn = document.createElement('button');
   btn.type = 'button';
-  btn.className = 'bubble-copy-btn';
+  btn.className = 'chatgpt-bubble-copy';
   btn.title = 'Copy message text';
   btn.setAttribute('aria-label', 'Copy message text');
   btn.innerHTML =
@@ -701,9 +733,9 @@ function attachBubbleCopyBtn(row) {
 
 // Copy a single bubble's text to the clipboard
 window.copyBubbleText = async function (btn) {
-  const bubble = btn.closest('.bubble-body');
+  const bubble = btn.closest('.chatgpt-bubble');
   if (!bubble) return;
-  const target = bubble.querySelector(':scope > .bubble-text') || bubble;
+  const target = bubble.querySelector(':scope > .chatgpt-bubble-content') || bubble;
   let text = (target.innerText || target.textContent || '')
     .replace(/\u00a0/g, ' ')
     .replace(/\r?\n[ \t]+/g, '\n')
@@ -862,6 +894,23 @@ function isImageCandidate(url) {
   if (/^\/api\/(browser\/preview|file\/raw)/i.test(trimmed)) return true;
   const clean = trimmed.split('?')[0].split('#')[0];
   return /\.(png|jpe?g|webp|gif|svg|bmp|ico)$/i.test(clean);
+}
+
+/**
+ * Helper to check if a URL or path is a valid video candidate
+ */
+function isVideoCandidate(url) {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (trimmed.includes('${') || trimmed.includes('}')) return false;
+  if (/^data:video\//i.test(trimmed)) return true;
+  if (/^\/api\/video\//i.test(trimmed)) return true;
+  const clean = trimmed.split('?')[0].split('#')[0];
+  return /\.(mp4|webm|mov|m4v|mkv|avi|ogv)$/i.test(clean);
+}
+
+function isMediaCandidate(url) {
+  return isImageCandidate(url) || isVideoCandidate(url);
 }
 
 /**
@@ -1225,10 +1274,11 @@ function renderMermaidBlock(code) {
 let _mermaidPromise = null;
 function ensureMermaidLoaded() {
   if (!_mermaidPromise) {
-    _mermaidPromise = new Promise((resolve) => {
+    _mermaidPromise = new Promise(resolve => {
       const init = () => {
-        try { mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose' }); }
-        catch (e) {}
+        try {
+          mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose' });
+        } catch (e) {}
         resolve(true);
       };
       if (window.mermaid) return init();
@@ -1246,8 +1296,9 @@ function ensureMermaidLoaded() {
 async function initMermaidDiagrams() {
   const ok = await ensureMermaidLoaded();
   if (!ok) return;
-  try { await mermaid.run({ querySelector: '.mermaid' }); }
-  catch (e) {}
+  try {
+    await mermaid.run({ querySelector: '.mermaid' });
+  } catch (e) {}
 }
 
 function renderInlineMarkdown(text) {
@@ -1343,4 +1394,3 @@ function parseMarkdownTable(tableBlock) {
     </div>
   `;
 }
-

@@ -52,7 +52,10 @@ function jsonString(obj, key) {
 
 function stringArray(el) {
   if (!Array.isArray(el)) return [];
-  return el.filter(v => typeof v === 'string').map(v => v.trim()).filter(Boolean);
+  return el
+    .filter(v => typeof v === 'string')
+    .map(v => v.trim())
+    .filter(Boolean);
 }
 
 export function authorizationUrl(ctx, state, challenge, redirectUri = DEFAULT_REDIRECT_URI) {
@@ -66,9 +69,7 @@ export function authorizationUrl(ctx, state, challenge, redirectUri = DEFAULT_RE
     ['resource', ctx.resource],
   ];
   if (ctx.scopes) params.push(['scope', ctx.scopes]);
-  const qs = params
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-    .join('&');
+  const qs = params.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
   const sep = ctx.authorizationEndpoint.includes('?') ? '&' : '?';
   return ctx.authorizationEndpoint + sep + qs;
 }
@@ -120,9 +121,7 @@ export async function discover({ fetchFn = fetch, challengeMetadataUrl, serverUr
   if (!issuer) return null;
 
   let asMeta = null;
-  const asCandidates = [
-    `${issuer}/.well-known/oauth-authorization-server`,
-  ];
+  const asCandidates = [`${issuer}/.well-known/oauth-authorization-server`];
   try {
     asCandidates.push(`${issuer}/.well-known/oauth-authorization-server${new URL(issuer).pathname}`);
   } catch {}
@@ -267,7 +266,9 @@ export function startLoopbackReceiver({ timeoutMs = 600000 } = {}) {
       if (handler) {
         try {
           handler({ code, state, error });
-        } catch { /* never let UI errors affect the response */ }
+        } catch {
+          /* never let UI errors affect the response */
+        }
       }
       const html =
         '<!doctype html><meta charset="utf-8"><title>Authorized</title>' +
@@ -292,8 +293,15 @@ export function startLoopbackReceiver({ timeoutMs = 600000 } = {}) {
         },
         close() {
           try {
+            server.closeAllConnections?.();
+          } catch {
+            /* already closed */
+          }
+          try {
             server.close();
-          } catch { /* already closed */ }
+          } catch {
+            /* already closed */
+          }
         },
       });
       // Idle cleanup: never leave a listener open forever if the flow stalls.
@@ -301,7 +309,9 @@ export function startLoopbackReceiver({ timeoutMs = 600000 } = {}) {
         const t = setTimeout(() => {
           try {
             server.close();
-          } catch { /* already closed */ }
+          } catch {
+            /* already closed */
+          }
         }, timeoutMs);
         t.unref();
       }

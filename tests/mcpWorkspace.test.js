@@ -22,12 +22,14 @@ async function getMcpManager() {
 // ---------------------------------------------------------------------------
 
 test('parse: wrapper mcpServers shape (Claude Desktop/Code format)', () => {
-  const out = parse(JSON.stringify({
-    mcpServers: {
-      github: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_TOKEN: 'x' } },
-      db: { command: 'uvx', args: ['mcp-server-sqlite'] },
-    },
-  }));
+  const out = parse(
+    JSON.stringify({
+      mcpServers: {
+        github: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_TOKEN: 'x' } },
+        db: { command: 'uvx', args: ['mcp-server-sqlite'] },
+      },
+    }),
+  );
   assert.equal(out.length, 2);
   assert.deepEqual(out[0], {
     name: 'github',
@@ -44,11 +46,13 @@ test('parse: wrapper mcpServers shape (Claude Desktop/Code format)', () => {
 });
 
 test('parse: remote server carries type + headers', () => {
-  const out = parse(JSON.stringify({
-    mcpServers: {
-      remote: { type: 'http', url: 'https://example.com/mcp', headers: { 'X-API-Key': 'abc' } },
-    },
-  }));
+  const out = parse(
+    JSON.stringify({
+      mcpServers: {
+        remote: { type: 'http', url: 'https://example.com/mcp', headers: { 'X-API-Key': 'abc' } },
+      },
+    }),
+  );
   assert.equal(out.length, 1);
   assert.equal(out[0].type, 'http');
   assert.equal(out[0].url, 'https://example.com/mcp');
@@ -70,17 +74,22 @@ test('parse: single-server object and array shapes', () => {
   assert.equal(single.length, 1);
   assert.equal(single[0].name, 'db');
 
-  const arr = parse(JSON.stringify([
-    { name: 'a', command: 'x' },
-    { name: 'b', command: 'y' },
-  ]));
+  const arr = parse(
+    JSON.stringify([
+      { name: 'a', command: 'x' },
+      { name: 'b', command: 'y' },
+    ]),
+  );
   assert.equal(arr.length, 2);
-  assert.deepEqual(arr.map(s => s.name), ['a', 'b']);
+  assert.deepEqual(
+    arr.map(s => s.name),
+    ['a', 'b'],
+  );
 });
 
 test('tokenizeCli: honors quoting and backslash escapes', () => {
   assert.deepEqual(tokenizeCli('a b c'), ['a', 'b', 'c']);
-  assert.deepEqual(tokenizeCli("--header \"X-Key: a b\" --env K=V"), ['--header', 'X-Key: a b', '--env', 'K=V']);
+  assert.deepEqual(tokenizeCli('--header "X-Key: a b" --env K=V'), ['--header', 'X-Key: a b', '--env', 'K=V']);
   assert.deepEqual(tokenizeCli("say 'it\\'s'"), ['say', "it's"]);
 });
 
@@ -97,9 +106,7 @@ test('parseClaudeCommand: stdio with flags and args', () => {
 });
 
 test('parseClaudeCommand: remote http with header', () => {
-  const out = parseClaudeCommand(
-    'claude mcp add --transport http --header "X-Key: v" remote https://example.com/mcp',
-  );
+  const out = parseClaudeCommand('claude mcp add --transport http --header "X-Key: v" remote https://example.com/mcp');
   assert.equal(out[0].type, 'http');
   assert.equal(out[0].url, 'https://example.com/mcp');
   assert.deepEqual(out[0].headers, { 'X-Key': 'v' });
@@ -138,9 +145,12 @@ test('isWorkspaceApproved returns true when no workspace config exists', async (
 
 test('workspace config is blocked until approved; approve then works', async () => {
   const dir = makeTempWorkspace();
-  writeWorkspaceConfig(dir, JSON.stringify({
-    mcpServers: { wsdb: { command: 'uvx', args: ['mcp-server-sqlite'] } },
-  }));
+  writeWorkspaceConfig(
+    dir,
+    JSON.stringify({
+      mcpServers: { wsdb: { command: 'uvx', args: ['mcp-server-sqlite'] } },
+    }),
+  );
   const McpManager = await getMcpManager();
   const mcp = new McpManager({ autoReconnect: false });
 

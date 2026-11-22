@@ -5,14 +5,14 @@ import * as oauth from '../server/lib/mcpOAuth.js';
 test('startLoopbackReceiver returns a localhost /oauth URI and captures callback', async () => {
   const receiver = await oauth.startLoopbackReceiver();
   let got = null;
-  receiver.onCallback((c) => {
+  receiver.onCallback(c => {
     got = c;
   });
   try {
     assert.match(receiver.redirectUri, /^http:\/\/127\.0\.0\.1:\d+\/oauth$/);
     const res = await fetch(`${receiver.redirectUri}?code=abc123&state=xyz`);
     assert.equal(res.status, 200);
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise(r => setTimeout(r, 60));
     assert.deepEqual(got, { code: 'abc123', state: 'xyz', error: null });
   } finally {
     receiver.close();
@@ -20,7 +20,12 @@ test('startLoopbackReceiver returns a localhost /oauth URI and captures callback
 });
 
 test('authorizationUrl uses the provided redirect URI', () => {
-  const ctx = { authorizationEndpoint: 'https://as.example/authorize', resource: 'res', clientId: 'cid', scopes: 'a b' };
+  const ctx = {
+    authorizationEndpoint: 'https://as.example/authorize',
+    resource: 'res',
+    clientId: 'cid',
+    scopes: 'a b',
+  };
   const url = oauth.authorizationUrl(ctx, 'st', 'ch', 'http://127.0.0.1:9/oauth');
   assert.ok(url.includes(`redirect_uri=${encodeURIComponent('http://127.0.0.1:9/oauth')}`));
 });

@@ -25,9 +25,9 @@ test('codeGraphQuery finds definitions, callers, callees and affected tests', ()
   try {
     const res = codeGraphQuery(dir, 'foo');
     assert.equal(res.symbol, 'foo');
-    assert.ok(res.definitions.some((f) => f.endsWith('a.js')));
-    assert.ok(res.callers.some((f) => f.endsWith('b.js')));
-    assert.ok(res.affectedTests.some((f) => f.endsWith('a.test.js')));
+    assert.ok(res.definitions.some(f => f.endsWith('a.js')));
+    assert.ok(res.callers.some(f => f.endsWith('b.js')));
+    assert.ok(res.affectedTests.some(f => f.endsWith('a.test.js')));
     // foo's definition file calls bar => callees includes bar
     assert.ok(res.callees.includes('bar'));
   } finally {

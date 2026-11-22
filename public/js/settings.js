@@ -1,6 +1,18 @@
 let modalDraftSettings = null;
 let currentModalProviderId = null;
 
+// The server redacts stored secrets to this placeholder; it is never a real key.
+const REDACTED_SECRET = '•••set•••';
+// Track which secret fields the user actually edited, so saving preserves the
+// stored value when the user leaves a field untouched (instead of clobbering it
+// with the redaction filler or an empty string).
+const editedApiKeys = new Set(); // providerIds whose API key/token field was edited
+const editedSearchKeys = new Set(); // 'brave' | 'tavily' whose key list was edited
+let editedImageApiKey = false;
+let editedVideoApiKey = false;
+let editedAudioApiKey = false;
+let editedSttApiKey = false;
+
 function isCustomProvider(provId) {
   if (!provId) return false;
   if (provId === 'custom' || provId.startsWith('custom_') || provId.startsWith('custom-')) return true;
@@ -24,6 +36,13 @@ function isCustomProvider(provId) {
     if (prov.type === 'OPENAI_COMPAT' && !builtinIds.includes(provId)) return true;
   }
   return false;
+}
+
+function getCatalogButtonText(provId) {
+  if (provId === 'harness' || provId === 'kilo') {
+    return '⚡ Fetch Live Catalog';
+  }
+  return '⚡ Refresh Models';
 }
 
 function renderProviderSelectOptions(selectedProvId) {
@@ -72,13 +91,37 @@ function flushModalFormToCurrentProvider(provId) {
     }
   }
 
-  prov.apiKey = apiKey;
+  // Custom model parameters
+  const contextWindow = parseInt(document.getElementById('settingContextWindowInput')?.value, 10) || 128000;
+  const maxTokens = parseInt(document.getElementById('settingMaxTokensInput')?.value, 10) || 4096;
+  const temperature = parseFloat(document.getElementById('settingTemperatureInput')?.value) || 0.2;
+  const topP = parseFloat(document.getElementById('settingTopPInput')?.value) || 0.95;
+  const supportsTools = document.getElementById('settingSupportsToolsCheck')?.checked !== false;
+  const stream = document.getElementById('settingStreamCheck')?.checked !== false;
+  const systemPrompt = document.getElementById('settingProviderSystemPromptInput')?.value?.trim() || '';
+
+  prov.contextWindow = contextWindow;
+  prov.maxTokens = maxTokens;
+  prov.temperature = temperature;
+  prov.topP = topP;
+  prov.supportsTools = supportsTools;
+  prov.stream = stream;
+  prov.systemPrompt = systemPrompt;
+
+  // Only overwrite the stored secret when the user actually edited the field.
+  // Otherwise leave the redaction placeholder intact so the server keeps the
+  // saved key (and an empty untouched field can't silently erase it).
+  if (editedApiKeys.has(provId)) {
+    prov.apiKey = apiKey;
+  }
   prov.baseUrl = baseUrl;
   prov.defaultModel = model;
   prov.customHeaders = customHeaders;
 
   if (provId === 'cloudflare') {
-    prov.apiToken = document.getElementById('settingCfTokenInput')?.value.trim() || '';
+    if (editedApiKeys.has(provId)) {
+      prov.apiToken = document.getElementById('settingCfTokenInput')?.value.trim() || '';
+    }
     prov.accountId = document.getElementById('settingCfAccountInput')?.value.trim() || '';
   }
 
@@ -104,10 +147,115 @@ function flushModalFormToCurrentProvider(provId) {
 }
 
 function setupSettingsModal() {
-  document.getElementById('openSettingsBtn').onclick = openSettingsModal;
-  document.getElementById('closeSettingsBtn').onclick = closeSettingsModal;
-  document.getElementById('cancelSettingsBtn').onclick = closeSettingsModal;
-  document.getElementById('saveSettingsBtn').onclick = saveSettings;
+  if (window.ModalManager) {
+    window.ModalManager.registerModal('settingsModal', closeSettingsModal);
+  }
+  const settingsForm = document.getElementById('settingsForm');
+  if (settingsForm) {
+    settingsForm.addEventListener('submit', e => {
+      e.preventDefault();
+      return false;
+    });
+  }
+  const openBtn = document.getElementById('openSettingsBtn');
+  if (openBtn) openBtn.onclick = openSettingsModal;
+  const closeBtn = document.getElementById('closeSettingsBtn');
+  if (closeBtn) closeBtn.onclick = closeSettingsModal;
+  const cancelBtn = document.getElementById('cancelSettingsBtn');
+  if (cancelBtn) cancelBtn.onclick = closeSettingsModal;
+  const saveBtn = document.getElementById('saveSettingsBtn');
+  if (saveBtn) saveBtn.onclick = saveSettings;
+
+  // Tab switching in Settings Modal
+  const settingsTabList = document.getElementById('settingsTabList');
+  if (settingsTabList) {
+    const tabs = settingsTabList.querySelectorAll('.ws-subtab');
+    tabs.forEach(tab => {
+      tab.onclick = () => {
+        tabs.forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        const tabKey = tab.dataset.tab;
+        const panes = {
+          chat: 'settingsPaneChat',
+          image: 'settingsPaneImage',
+          video: 'settingsPaneVideo',
+          audio: 'settingsPaneAudio',
+          adaptive: 'settingsPaneAdaptive',
+          general: 'settingsPaneGeneral',
+        };
+        document.querySelectorAll('.settings-tab-pane').forEach(p => p.classList.remove('active'));
+        const targetId = panes[tabKey] || 'settingsPaneChat';
+        const targetPane = document.getElementById(targetId);
+        if (targetPane) targetPane.classList.add('active');
+
+        // Dynamically refresh models for the activated tab
+        if (tabKey === 'image') {
+          if (typeof refreshImgModels === 'function') refreshImgModels('imgSettingDatalist');
+        } else if (tabKey === 'video') {
+          if (typeof refreshVideoModels === 'function') refreshVideoModels();
+        } else if (tabKey === 'audio') {
+          if (typeof refreshAudioModels === 'function') refreshAudioModels();
+        } else if (tabKey === 'chat') {
+          const presetSelect = document.getElementById('settingModelPresetSelect');
+          if (presetSelect && (!presetSelect.options.length || presetSelect.options.length <= 1)) {
+            const provId = document.getElementById('settingProviderSelect')?.value;
+            if (provId) updateProviderFields(provId);
+          }
+        }
+      };
+    });
+  }
+
+  // Media API Key input listeners to track edits
+  const imgKeyInput = document.getElementById('imgSettingApiKeyInput');
+  if (imgKeyInput) {
+    imgKeyInput.addEventListener('input', () => {
+      editedImageApiKey = true;
+    });
+  }
+  const vidKeyInput = document.getElementById('videoSettingApiKeyInput');
+  if (vidKeyInput) {
+    vidKeyInput.addEventListener('input', () => {
+      editedVideoApiKey = true;
+    });
+  }
+  const audKeyInput = document.getElementById('audioSettingApiKeyInput');
+  if (audKeyInput) {
+    audKeyInput.addEventListener('input', () => {
+      editedAudioApiKey = true;
+    });
+  }
+  const sttKeyInput = document.getElementById('audioSettingSttApiKeyInput');
+  if (sttKeyInput) {
+    sttKeyInput.addEventListener('input', () => {
+      editedSttApiKey = true;
+    });
+  }
+
+  // Live Slider Badge Synchronization
+  const tempInput = document.getElementById('settingTemperatureInput');
+  const tempBadge = document.getElementById('settingTemperatureBadge');
+  if (tempInput && tempBadge) {
+    tempInput.oninput = e => {
+      tempBadge.textContent = e.target.value;
+    };
+  }
+
+  const speedInput = document.getElementById('audioSettingSpeedInput');
+  const speedBadge = document.getElementById('audioSettingSpeedBadge');
+  if (speedInput && speedBadge) {
+    speedInput.oninput = e => {
+      speedBadge.textContent = `${parseFloat(e.target.value).toFixed(2)}x`;
+    };
+  }
+
+  const threshInput = document.getElementById('settingAutoCompactThresholdInput');
+  const threshBadge = document.getElementById('settingAutoCompactThresholdBadge');
+  if (threshInput && threshBadge) {
+    threshInput.oninput = e => {
+      threshBadge.textContent = `${e.target.value}%`;
+    };
+  }
 
   // Add Custom Provider Button
   const addBtn = document.getElementById('btnAddCustomProvider');
@@ -138,6 +286,13 @@ function setupSettingsModal() {
         apiKey: '',
         defaultModel: '',
         customHeaders: '',
+        temperature: 0.2,
+        contextWindow: 128000,
+        maxTokens: 4096,
+        topP: 0.95,
+        supportsTools: true,
+        stream: true,
+        systemPrompt: '',
         models: [],
         isCustom: true,
       };
@@ -148,7 +303,7 @@ function setupSettingsModal() {
       updateProviderFormFields(newId);
 
       const fetchBtn = document.getElementById('btnFetchFreeCatalog');
-      if (fetchBtn) fetchBtn.textContent = '⚡ Refresh Models';
+      if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(newId);
 
       // 6. Focus base URL input
       const baseUrlInput = document.getElementById('settingBaseUrlInput');
@@ -202,7 +357,7 @@ function setupSettingsModal() {
 
       const fetchBtn = document.getElementById('btnFetchFreeCatalog');
       if (fetchBtn) {
-        fetchBtn.textContent = isCustomProvider(nextProvId) ? '⚡ Refresh Models' : '⚡ Fetch Live Free Catalog';
+        fetchBtn.textContent = getCatalogButtonText(nextProvId);
       }
     };
   }
@@ -234,7 +389,7 @@ function setupSettingsModal() {
     updateProviderFormFields(newProvId);
     const fetchBtn = document.getElementById('btnFetchFreeCatalog');
     if (fetchBtn) {
-      fetchBtn.textContent = isCustomProvider(newProvId) ? '⚡ Refresh Models' : '⚡ Fetch Live Free Catalog';
+      fetchBtn.textContent = getCatalogButtonText(newProvId);
     }
   };
 
@@ -243,6 +398,7 @@ function setupSettingsModal() {
     let debounceTimer = null;
     const onKeyUpdated = () => {
       const provId = document.getElementById('settingProviderSelect')?.value;
+      if (provId) editedApiKeys.add(provId);
       if (isCustomProvider(provId)) {
         if (debounceTimer) clearTimeout(debounceTimer);
         debounceTimer = setTimeout(() => {
@@ -253,6 +409,16 @@ function setupSettingsModal() {
     apiKeyInput.addEventListener('input', onKeyUpdated);
     apiKeyInput.addEventListener('change', onKeyUpdated);
     apiKeyInput.addEventListener('paste', () => setTimeout(onKeyUpdated, 50));
+  }
+
+  const cfTokenInput = document.getElementById('settingCfTokenInput');
+  if (cfTokenInput) {
+    const onCfTokenUpdated = () => {
+      const provId = document.getElementById('settingProviderSelect')?.value;
+      if (provId) editedApiKeys.add(provId);
+    };
+    cfTokenInput.addEventListener('input', onCfTokenUpdated);
+    cfTokenInput.addEventListener('change', onCfTokenUpdated);
   }
 
   const baseUrlInput = document.getElementById('settingBaseUrlInput');
@@ -284,21 +450,267 @@ function setupSettingsModal() {
       if (provId === 'cloudflare') {
         return refreshCloudflareCatalog(provId);
       }
+      // Pass the currently-typed API key / base URL so live discovery works
+      // for Gemini (and any keyed built-in provider), not just custom ones.
+      const typedKey = document.getElementById('settingApiKeyInput')?.value.trim() || '';
+      const typedBase = document.getElementById('settingBaseUrlInput')?.value.trim() || '';
+      const q = new URLSearchParams({ provider: provId });
+      if (typedKey) q.set('apiKey', typedKey);
+      if (typedBase) q.set('baseUrl', typedBase);
       fetchBtn.textContent = '⏳ Querying Catalog...';
+      const hint = document.getElementById('settingModelHint');
+      const presetSelect = document.getElementById('settingModelPresetSelect');
+      const modelInput = document.getElementById('settingModelInput');
       try {
-        const res = await fetch(`/api/providers/catalog?provider=${provId}`);
+        const res = await fetch(`/api/providers/catalog?${q.toString()}`);
         const data = await res.json();
         if (data && data.models && data.models.length > 0) {
-          populateModelPresets(data.models, document.getElementById('settingModelInput').value);
+          populateModelPresets(data.models, modelInput?.value);
+          if (!modalDraftSettings.providers) modalDraftSettings.providers = {};
+          if (!modalDraftSettings.providers[provId]) modalDraftSettings.providers[provId] = {};
+          modalDraftSettings.providers[provId].models = data.models;
           fetchBtn.textContent = `✓ Fetched ${data.models.length} Models`;
+          if (hint) hint.textContent = `✓ Discovered ${data.models.length} live models for ${provId}.`;
+        } else if (data && data.error) {
+          fetchBtn.textContent = '⚠️ Check Credentials';
+          if (hint) hint.textContent = data.error;
+          if (presetSelect) presetSelect.innerHTML = `<option value="">⚠️ ${escapeHtml(data.error)}</option>`;
         } else {
           fetchBtn.textContent = 'No Models Found';
+          if (hint) hint.textContent = data.note || 'No models returned from catalog.';
         }
       } catch (err) {
         fetchBtn.textContent = 'Fetch Failed';
+        if (hint) hint.textContent = `Connection error: ${err.message}`;
       } finally {
         setTimeout(() => {
-          fetchBtn.textContent = '⚡ Fetch Live Free Catalog';
+          const currentProv = document.getElementById('settingProviderSelect')?.value;
+          fetchBtn.textContent = getCatalogButtonText(currentProv);
+        }, 3000);
+      }
+    };
+  }
+
+  // 1. Test Chat Provider / Ping Endpoint Button
+  const testChatBtn = document.getElementById('btnTestChatProvider');
+  if (testChatBtn) {
+    testChatBtn.onclick = async () => {
+      const provId = document.getElementById('settingProviderSelect')?.value;
+      const baseUrl = document.getElementById('settingBaseUrlInput')?.value.trim() || '';
+      const apiKey = document.getElementById('settingApiKeyInput')?.value.trim() || '';
+      const customHeaders = document.getElementById('settingCustomHeadersInput')?.value.trim() || '';
+      const model = document.getElementById('settingModelInput')?.value.trim() || '';
+      const hint = document.getElementById('settingModelHint');
+      const origText = testChatBtn.textContent;
+      testChatBtn.textContent = '⏳ Testing...';
+      testChatBtn.disabled = true;
+      try {
+        const payload = { provider: provId, baseUrl, customHeaders, model };
+        if (apiKey) payload.apiKey = apiKey;
+        if (provId === 'cloudflare') {
+          payload.accountId = document.getElementById('settingCfAccountInput')?.value.trim();
+          payload.apiToken = document.getElementById('settingCfTokenInput')?.value.trim();
+        }
+        const res = await fetch('/api/providers/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          testChatBtn.textContent = `✓ OK (${data.latencyMs}ms)`;
+          if (hint) hint.innerHTML = `<span style="color:#10b981;">✓ ${escapeHtml(data.message || 'Connected successfully')}</span>`;
+          showToast(`Provider test successful (${data.latencyMs}ms)`, 'success');
+        } else {
+          testChatBtn.textContent = '❌ Failed';
+          if (hint) hint.innerHTML = `<span style="color:#ef4444;">⚠️ ${escapeHtml(data.error || 'Connection failed')}</span>`;
+          showToast(`Provider test failed: ${data.error || 'Check credentials/URL'}`, 'error');
+        }
+      } catch (err) {
+        testChatBtn.textContent = '❌ Error';
+        if (hint) hint.innerHTML = `<span style="color:#ef4444;">Connection error: ${escapeHtml(err.message)}</span>`;
+        showToast(`Connection error: ${err.message}`, 'error');
+      } finally {
+        setTimeout(() => {
+          testChatBtn.textContent = origText;
+          testChatBtn.disabled = false;
+        }, 3500);
+      }
+    };
+  }
+
+  // 2. Test Image Generation Endpoint Button
+  const imgTestBtn = document.getElementById('imgTestBtn');
+  if (imgTestBtn) {
+    imgTestBtn.onclick = async () => {
+      const prov = document.getElementById('imgSettingProviderSelect')?.value || 'custom';
+      const baseUrl = document.getElementById('imgSettingBaseUrlInput')?.value.trim() || '';
+      const apiKey = document.getElementById('imgSettingApiKeyInput')?.value.trim() || '';
+      const customHeaders = document.getElementById('imgSettingCustomHeadersInput')?.value.trim() || '';
+      const origText = imgTestBtn.textContent;
+      imgTestBtn.textContent = '⏳ Testing...';
+      imgTestBtn.disabled = true;
+      try {
+        const res = await fetch('/api/providers/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: prov, baseUrl, apiKey, customHeaders }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          imgTestBtn.textContent = `✓ Connected (${data.latencyMs}ms)`;
+          showToast(`Image endpoint reachable in ${data.latencyMs}ms!`, 'success');
+        } else {
+          imgTestBtn.textContent = '❌ Failed';
+          showToast(`Image test failed: ${data.error || 'Connection refused'}`, 'error');
+        }
+      } catch (err) {
+        imgTestBtn.textContent = '❌ Error';
+        showToast(`Image test error: ${err.message}`, 'error');
+      } finally {
+        setTimeout(() => {
+          imgTestBtn.textContent = origText;
+          imgTestBtn.disabled = false;
+        }, 3000);
+      }
+    };
+  }
+
+  // 3. Test Video Generation Endpoint Button
+  const videoTestBtn = document.getElementById('videoTestBtn');
+  if (videoTestBtn) {
+    videoTestBtn.onclick = async () => {
+      const prov = document.getElementById('videoSettingProviderSelect')?.value || 'custom';
+      const baseUrl = document.getElementById('videoSettingBaseUrlInput')?.value.trim() || '';
+      const apiKey = document.getElementById('videoSettingApiKeyInput')?.value.trim() || '';
+      const customHeaders = document.getElementById('videoSettingCustomHeadersInput')?.value.trim() || '';
+      const origText = videoTestBtn.textContent;
+      videoTestBtn.textContent = '⏳ Testing...';
+      videoTestBtn.disabled = true;
+      try {
+        const res = await fetch('/api/providers/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: prov, baseUrl, apiKey, customHeaders }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          videoTestBtn.textContent = `✓ Connected (${data.latencyMs}ms)`;
+          showToast(`Video endpoint reachable in ${data.latencyMs}ms!`, 'success');
+        } else {
+          videoTestBtn.textContent = '❌ Failed';
+          showToast(`Video test failed: ${data.error || 'Connection refused'}`, 'error');
+        }
+      } catch (err) {
+        videoTestBtn.textContent = '❌ Error';
+        showToast(`Video test error: ${err.message}`, 'error');
+      } finally {
+        setTimeout(() => {
+          videoTestBtn.textContent = origText;
+          videoTestBtn.disabled = false;
+        }, 3000);
+      }
+    };
+  }
+
+  // 4. Test Audio / Voice Synthesis Button
+  const audioTestBtn = document.getElementById('audioTestBtn');
+  if (audioTestBtn) {
+    audioTestBtn.onclick = async () => {
+      const prov = document.getElementById('audioSettingProviderSelect')?.value || 'browser';
+      const voice = document.getElementById('audioSettingVoiceInput')?.value.trim() || 'alloy';
+      const speed = parseFloat(document.getElementById('audioSettingSpeedInput')?.value) || 1.0;
+      const format = document.getElementById('audioSettingFormatSelect')?.value || 'mp3';
+      const model = document.getElementById('audioSettingModelInput')?.value.trim() || 'tts-1';
+      const apiBase = document.getElementById('audioSettingBaseUrlInput')?.value.trim() || '';
+      const apiKey = document.getElementById('audioSettingApiKeyInput')?.value.trim() || '';
+      const customHeaders = document.getElementById('audioSettingCustomHeadersInput')?.value.trim() || '';
+
+      const testPhrase = 'Windows Harness audio synthesis test: Voice connection operational.';
+      const origText = audioTestBtn.textContent;
+      audioTestBtn.textContent = '⏳ Synthesizing...';
+      audioTestBtn.disabled = true;
+
+      if (prov === 'browser') {
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(testPhrase);
+          utter.rate = speed;
+          utter.onend = () => {
+            audioTestBtn.textContent = origText;
+            audioTestBtn.disabled = false;
+          };
+          utter.onerror = () => {
+            audioTestBtn.textContent = origText;
+            audioTestBtn.disabled = false;
+          };
+          window.speechSynthesis.speak(utter);
+          showToast('Speaking via Browser Speech API', 'success');
+          return;
+        }
+      }
+
+      try {
+        const payload = { text: testPhrase, provider: prov, voice, model, apiBase, customHeaders, speed, format };
+        if (apiKey) payload.apiKey = apiKey;
+        const res = await fetch('/api/generate-audio', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.ok && data.audioBase64) {
+          const snd = new Audio(data.audioBase64);
+          await snd.play();
+          audioTestBtn.textContent = '🔊 Playing Audio!';
+          showToast('Audio synthesis successful!', 'success');
+        } else {
+          audioTestBtn.textContent = '❌ Failed';
+          showToast(`Audio synthesis failed: ${data.error || 'unknown error'}`, 'error');
+        }
+      } catch (err) {
+        audioTestBtn.textContent = '❌ Error';
+        showToast(`Audio test error: ${err.message}`, 'error');
+      } finally {
+        setTimeout(() => {
+          audioTestBtn.textContent = origText;
+          audioTestBtn.disabled = false;
+        }, 3000);
+      }
+    };
+  }
+
+  // 5. Test Audio / Speech-to-Text (STT) Button
+  const audioSttTestBtn = document.getElementById('audioSttTestBtn');
+  if (audioSttTestBtn) {
+    audioSttTestBtn.onclick = async () => {
+      const prov = document.getElementById('audioSettingSttProviderSelect')?.value || 'browser';
+      const baseUrl = document.getElementById('audioSettingSttBaseUrlInput')?.value.trim() || document.getElementById('audioSettingBaseUrlInput')?.value.trim() || '';
+      const apiKey = document.getElementById('audioSettingSttApiKeyInput')?.value.trim() || document.getElementById('audioSettingApiKeyInput')?.value.trim() || '';
+      const origText = audioSttTestBtn.textContent;
+      audioSttTestBtn.textContent = '⏳ Testing...';
+      audioSttTestBtn.disabled = true;
+      try {
+        const res = await fetch('/api/providers/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: prov, baseUrl, apiKey }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          audioSttTestBtn.textContent = `✓ Connected (${data.latencyMs}ms)`;
+          showToast(`STT endpoint reachable in ${data.latencyMs}ms!`, 'success');
+        } else {
+          audioSttTestBtn.textContent = '❌ Failed';
+          showToast(`STT test failed: ${data.error || 'Connection refused'}`, 'error');
+        }
+      } catch (err) {
+        audioSttTestBtn.textContent = '❌ Error';
+        showToast(`STT test error: ${err.message}`, 'error');
+      } finally {
+        setTimeout(() => {
+          audioSttTestBtn.textContent = origText;
+          audioSttTestBtn.disabled = false;
         }, 3000);
       }
     };
@@ -309,6 +721,7 @@ async function refreshCustomModels(targetProvId) {
   const provId = targetProvId || currentModalProviderId || document.getElementById('settingProviderSelect')?.value;
   if (!isCustomProvider(provId)) return;
 
+  const prov = (modalDraftSettings?.providers || currentSettings?.providers)?.[provId];
   const apiKey = document.getElementById('settingApiKeyInput')?.value.trim() || '';
   const baseUrl = document.getElementById('settingBaseUrlInput')?.value.trim() || '';
   const headersRaw = document.getElementById('settingCustomHeadersInput')?.value.trim() || '';
@@ -317,38 +730,43 @@ async function refreshCustomModels(targetProvId) {
   const modelInput = document.getElementById('settingModelInput');
   const hint = document.getElementById('settingModelHint');
 
-  if (!apiKey && !baseUrl) {
+  const hasKey = Boolean(apiKey || prov?.hasApiKey || (prov?.apiKey && prov.apiKey !== REDACTED_SECRET));
+  const hasBase = Boolean(baseUrl || prov?.baseUrl);
+
+  if (!hasKey && !hasBase) {
     if (presetSelect) {
       presetSelect.innerHTML = '<option value="">-- Enter API Key to discover models --</option>';
     }
-    if (fetchBtn) fetchBtn.textContent = '⚡ Refresh Models';
+    if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(provId);
     return;
   }
 
   if (fetchBtn) fetchBtn.textContent = '⏳ Querying Models...';
   if (presetSelect && presetSelect.options.length <= 1) {
-    presetSelect.innerHTML = '<option value="">⏳ Fetching models for entered key...</option>';
+    presetSelect.innerHTML = '<option value="">⏳ Fetching models...</option>';
   }
 
   try {
+    const payload = {
+      provider: provId,
+      baseUrl: baseUrl || prov?.baseUrl || '',
+      customHeaders: headersRaw,
+    };
+    if (apiKey) payload.apiKey = apiKey;
+
     let res = await fetch('/api/providers/catalog', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        provider: provId,
-        apiKey,
-        baseUrl,
-        customHeaders: headersRaw,
-      }),
+      body: JSON.stringify(payload),
     }).catch(() => null);
 
     if (!res || !res.ok) {
       const q = new URLSearchParams({
         provider: provId,
-        apiKey,
-        baseUrl,
+        baseUrl: payload.baseUrl,
         customHeaders: headersRaw,
       });
+      if (apiKey) q.set('apiKey', apiKey);
       res = await fetch(`/api/providers/catalog?${q.toString()}`);
     }
     const data = await res.json();
@@ -381,37 +799,46 @@ async function refreshCustomModels(targetProvId) {
   } finally {
     setTimeout(() => {
       const currentProv = document.getElementById('settingProviderSelect')?.value;
-      if (fetchBtn)
-        fetchBtn.textContent = isCustomProvider(currentProv) ? '⚡ Refresh Models' : '⚡ Fetch Live Free Catalog';
+      if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(currentProv);
     }, 3500);
   }
 }
 
 async function refreshCloudflareCatalog(targetProvId) {
   const provId = targetProvId || currentModalProviderId || document.getElementById('settingProviderSelect')?.value;
+  const prov = (modalDraftSettings?.providers || currentSettings?.providers)?.[provId];
   const token = document.getElementById('settingCfTokenInput')?.value.trim() || '';
   const account = document.getElementById('settingCfAccountInput')?.value.trim() || '';
+  const effectiveAccount = account || prov?.accountId || '';
   const presetSelect = document.getElementById('settingModelPresetSelect');
   const modelInput = document.getElementById('settingModelInput');
   const hint = document.getElementById('settingModelHint');
   const fetchBtn = document.getElementById('btnFetchFreeCatalog');
 
-  if (!account) {
+  if (!effectiveAccount) {
     if (hint) hint.textContent = 'Enter your Cloudflare Account ID to discover live models.';
+    if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(provId);
     return;
   }
 
   if (fetchBtn) fetchBtn.textContent = '⏳ Querying Cloudflare...';
+  if (presetSelect && presetSelect.options.length <= 1) {
+    presetSelect.innerHTML = '<option value="">⏳ Fetching Cloudflare models...</option>';
+  }
 
   try {
+    const payload = { provider: provId, accountId: effectiveAccount };
+    if (token) payload.apiToken = token;
+
     let res = await fetch('/api/providers/catalog', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: provId, apiToken: token, accountId: account }),
+      body: JSON.stringify(payload),
     }).catch(() => null);
 
     if (!res || !res.ok) {
-      const q = new URLSearchParams({ provider: provId, apiToken: token, accountId: account });
+      const q = new URLSearchParams({ provider: provId, accountId: effectiveAccount });
+      if (token) q.set('apiToken', token);
       res = await fetch(`/api/providers/catalog?${q.toString()}`);
     }
     const data = await res.json();
@@ -441,7 +868,8 @@ async function refreshCloudflareCatalog(targetProvId) {
     if (hint) hint.textContent = `Connection error: ${err.message}`;
   } finally {
     setTimeout(() => {
-      if (fetchBtn) fetchBtn.textContent = '⚡ Fetch Live Free Catalog';
+      const currentProv = document.getElementById('settingProviderSelect')?.value;
+      if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(currentProv);
     }, 3500);
   }
 }
@@ -480,13 +908,38 @@ function updateProviderFormFields(provId) {
   if (prov) {
     modelInput.value = prov.defaultModel || '';
     baseUrlInput.value = prov.baseUrl || '';
-    apiKeyInput.value = prov.apiKey || '';
+    if (prov.hasApiKey && !editedApiKeys.has(provId)) {
+      apiKeyInput.value = '';
+      apiKeyInput.placeholder = '•••••••• (a key is saved)';
+    } else {
+      apiKeyInput.value = prov.apiKey && prov.apiKey !== REDACTED_SECRET ? prov.apiKey : '';
+      apiKeyInput.placeholder = 'Paste your API key (optional)';
+    }
     if (headersInput) {
       headersInput.value =
         typeof prov.customHeaders === 'object' && prov.customHeaders !== null
           ? JSON.stringify(prov.customHeaders)
           : prov.customHeaders || '';
     }
+
+    // Custom model parameters
+    const ctxInput = document.getElementById('settingContextWindowInput');
+    if (ctxInput) ctxInput.value = String(prov.contextWindow || 128000);
+    const maxTokInput = document.getElementById('settingMaxTokensInput');
+    if (maxTokInput) maxTokInput.value = prov.maxTokens || 4096;
+    const tempInput = document.getElementById('settingTemperatureInput');
+    const tempBadge = document.getElementById('settingTemperatureBadge');
+    const tempVal = prov.temperature !== undefined ? prov.temperature : 0.2;
+    if (tempInput) tempInput.value = tempVal;
+    if (tempBadge) tempBadge.textContent = String(tempVal);
+    const topPInput = document.getElementById('settingTopPInput');
+    if (topPInput) topPInput.value = prov.topP !== undefined ? prov.topP : 0.95;
+    const toolsCheck = document.getElementById('settingSupportsToolsCheck');
+    if (toolsCheck) toolsCheck.checked = prov.supportsTools !== false;
+    const streamCheck = document.getElementById('settingStreamCheck');
+    if (streamCheck) streamCheck.checked = prov.stream !== false;
+    const sysPromptInput = document.getElementById('settingProviderSystemPromptInput');
+    if (sysPromptInput) sysPromptInput.value = prov.systemPrompt || '';
 
     // Cloudflare uses a dedicated API Token + Account ID; hide the generic API Key / Base URL fields.
     const cfGroup = document.getElementById('settingCfGroup');
@@ -498,7 +951,14 @@ function updateProviderFormFields(provId) {
       if (baseUrlFieldGroup) baseUrlFieldGroup.classList.add('hidden');
       const cfTok = document.getElementById('settingCfTokenInput');
       const cfAcc = document.getElementById('settingCfAccountInput');
-      if (cfTok) cfTok.value = prov.apiToken || '';
+      if (cfTok) {
+        if (prov.hasApiToken && !editedApiKeys.has(provId)) {
+          cfTok.value = '';
+          cfTok.placeholder = '•••••••• (a token is saved)';
+        } else {
+          cfTok.value = prov.apiToken && prov.apiToken !== REDACTED_SECRET ? prov.apiToken : '';
+        }
+      }
       if (cfAcc) cfAcc.value = prov.accountId || '';
     } else {
       if (cfGroup) cfGroup.classList.add('hidden');
@@ -563,6 +1023,8 @@ function updateProviderFormFields(provId) {
 function inferModelCategory(m) {
   if (m && typeof m.category === 'string' && m.category.trim()) return m.category.trim();
   const hay = `${m?.name || ''} ${m?.id || ''}`.toLowerCase();
+  if (/image|flux|sdxl|diffusion|dreamshaper|leonardo|kolors|playground|stable-diffusion|dall-e|imagen|midjourney|ideogram|agnes-image/.test(hay)) return '🖼️ Image';
+  if (/video|veo|ltx|sora|cogvideo|runway|kling/.test(hay)) return '🎬 Video';
   if (/coder|code assistant|devchat/.test(hay)) return 'Coding';
   if (/r1|reasoner|reason|qwq|think|o1|o3|distill/.test(hay)) return 'Reasoning';
   if (/fast|flash|mini|haiku|small|turbo|8b|3b|1b/.test(hay)) return 'Fast';
@@ -584,13 +1046,15 @@ function populateModelPresets(models, currentModel) {
     'meta-llama/llama-3.3-70b-instruct',
     'custom-model',
   ]);
-  // Filter out any accidental image generation models from chat presets
-  const IMG_EXCLUDE_RE = /flux|sdxl|diffusion|dreamshaper|leonardo|kolors|playground|stable-diffusion|dall-e|text-to-image/i;
   const filtered = (models || []).filter(
-    m => m.id && (!isCustom || !defaultHarnessIds.has(m.id)) && !IMG_EXCLUDE_RE.test(m.id) && !IMG_EXCLUDE_RE.test(m.name || '')
+    m =>
+      m.id &&
+      (!isCustom || !defaultHarnessIds.has(m.id)),
   );
   if (filtered.length === 0) {
-    select.innerHTML = '<option value="">-- Enter API Key to discover models --</option>';
+    select.innerHTML = isCustom
+      ? '<option value="">-- Enter API Key to discover models --</option>'
+      : '<option value="">-- No models available --</option>';
     return;
   }
   select.innerHTML = '<option value="">-- Choose from Discovered Models --</option>';
@@ -624,8 +1088,27 @@ async function loadSettings() {
   }
 }
 
+function updateStatusbar() {
+  const wsEl = document.getElementById('statusbarWorkspace');
+  if (wsEl) {
+    const ws = currentSettings.currentWorkspace || 'D:\\Windows Harness';
+    wsEl.textContent = ws;
+    wsEl.title = ws;
+  }
+  const modelEl = document.getElementById('statusbarModel');
+  if (modelEl) modelEl.textContent = currentSettings.activeModel || 'kilo-auto/free';
+  const engineText = document.getElementById('statusbarEngineText');
+  const engineDot = document.getElementById('statusbarEngineDot');
+  if (engineText && engineDot) {
+    const online = typeof ws !== 'undefined' && ws && ws.readyState === WebSocket.OPEN;
+    engineText.textContent = online ? 'Engine Online' : 'Engine Connecting…';
+    engineDot.classList.toggle('online', !!online);
+  }
+}
+
 function applySettingsToUI() {
   updateWorkingFolderIndicators(currentSettings.currentWorkspace || 'D:\\Windows Harness');
+  updateStatusbar();
   document.getElementById('agentModeText').textContent = currentSettings.agentMode || 'ACT';
   document.getElementById('permissionModeText').textContent = formatPermissionLabel(currentSettings.permissionMode);
   document.getElementById('currentModelText').textContent = currentSettings.activeModel || 'kilo-auto/free';
@@ -645,6 +1128,10 @@ function applySettingsToUI() {
     if (isPlan) modeBtn.classList.add('plan-mode');
     else modeBtn.classList.remove('plan-mode');
   }
+
+  if (currentSettings.conversationType && window.ConvTypeManager) {
+    window.ConvTypeManager.setConversationType(currentSettings.conversationType, true);
+  }
 }
 
 function shortenPath(p, max = 42) {
@@ -652,7 +1139,8 @@ function shortenPath(p, max = 42) {
   if (p.length <= max) return p;
   const segs = p.split(/[\\/]+/);
   const head = segs[0] || '';
-  let tailSegs = [], len = head.length;
+  let tailSegs = [],
+    len = head.length;
   for (let i = segs.length - 1; i >= 1; i--) {
     if (len + segs[i].length + 1 > max - 3) break;
     tailSegs.unshift(segs[i]);
@@ -697,6 +1185,11 @@ function openSettingsModal() {
   if (!modalDraftSettings.providers) modalDraftSettings.providers = {};
   if (!modalDraftSettings.deletedProviders) modalDraftSettings.deletedProviders = [];
 
+  editedImageApiKey = false;
+  editedVideoApiKey = false;
+  editedAudioApiKey = false;
+  editedSttApiKey = false;
+
   const provId = modalDraftSettings.activeProvider || 'harness';
   currentModalProviderId = provId;
 
@@ -706,11 +1199,238 @@ function openSettingsModal() {
 
   const fetchBtn = document.getElementById('btnFetchFreeCatalog');
   if (fetchBtn) {
-    fetchBtn.textContent = isCustomProvider(provId) ? '⚡ Refresh Models' : '⚡ Fetch Live Free Catalog';
+    fetchBtn.textContent = getCatalogButtonText(provId);
   }
 
+  // 1. Populate Image Studio tab
+  const imgGen = modalDraftSettings.imageGen || currentSettings.imageGen || {};
+  const imgProv = document.getElementById('imgSettingProviderSelect');
+  if (imgProv) imgProv.value = imgGen.provider || 'auto';
+  const imgModel = document.getElementById('imgSettingModelInput');
+  if (imgModel) imgModel.value = imgGen.model || 'agnes-image-2.5-flash';
+  const imgBase = document.getElementById('imgSettingBaseUrlInput');
+  if (imgBase) imgBase.value = imgGen.apiBase || imgGen.baseUrl || '';
+  const imgKey = document.getElementById('imgSettingApiKeyInput');
+  if (imgKey) {
+    if (imgGen.hasApiKey || imgGen.apiKey === REDACTED_SECRET) {
+      imgKey.value = '';
+      imgKey.placeholder = '•••••••• (an API key is saved)';
+    } else {
+      imgKey.value = imgGen.apiKey || '';
+      imgKey.placeholder = 'Defaults to active provider API Key';
+    }
+  }
+  const imgHeaders = document.getElementById('imgSettingCustomHeadersInput');
+  if (imgHeaders) {
+    imgHeaders.value = typeof imgGen.customHeaders === 'object' && imgGen.customHeaders !== null
+      ? JSON.stringify(imgGen.customHeaders)
+      : (imgGen.customHeaders || '');
+  }
+  const imgAspect = document.getElementById('imgSettingAspectSelect');
+  if (imgAspect) imgAspect.value = imgGen.aspectRatio || '1:1';
+  const imgFormat = document.getElementById('imgSettingFormatSelect');
+  if (imgFormat) imgFormat.value = imgGen.format || 'png';
+  const imgSteps = document.getElementById('imgSettingStepsInput');
+  if (imgSteps) imgSteps.value = imgGen.steps || 25;
+  const imgCfg = document.getElementById('imgSettingCfgInput');
+  if (imgCfg) imgCfg.value = imgGen.cfgScale || 7.5;
+  const imgSampler = document.getElementById('imgSettingSamplerSelect');
+  if (imgSampler) imgSampler.value = imgGen.sampler || 'auto';
+  const imgSeed = document.getElementById('imgSettingSeedInput');
+  if (imgSeed) imgSeed.value = imgGen.seed !== undefined ? imgGen.seed : -1;
+  const imgNeg = document.getElementById('imgSettingNegativePromptInput');
+  if (imgNeg) imgNeg.value = imgGen.negativePrompt || '';
+
+  if (typeof refreshImgModels === 'function') {
+    refreshImgModels('imgSettingDatalist', null, imgGen.provider || 'auto');
+  }
+
+  // 2. Populate Video Studio tab
+  const vidGen = modalDraftSettings.videoGen || currentSettings.videoGen || {};
+  const vidProv = document.getElementById('videoSettingProviderSelect');
+  if (vidProv) vidProv.value = vidGen.provider || 'auto';
+  const vidModel = document.getElementById('videoSettingModelInput');
+  if (vidModel) vidModel.value = vidGen.model || 'veo-3.0-generate-001';
+  const vidBase = document.getElementById('videoSettingBaseUrlInput');
+  if (vidBase) vidBase.value = vidGen.apiBase || vidGen.baseUrl || '';
+  const vidKey = document.getElementById('videoSettingApiKeyInput');
+  if (vidKey) {
+    if (vidGen.hasApiKey || vidGen.apiKey === REDACTED_SECRET) {
+      vidKey.value = '';
+      vidKey.placeholder = '•••••••• (an API key is saved)';
+    } else {
+      vidKey.value = vidGen.apiKey || '';
+      vidKey.placeholder = 'FAL_KEY, GEMINI_API_KEY, or Custom Key';
+    }
+  }
+  const vidHeaders = document.getElementById('videoSettingCustomHeadersInput');
+  if (vidHeaders) {
+    vidHeaders.value = typeof vidGen.customHeaders === 'object' && vidGen.customHeaders !== null
+      ? JSON.stringify(vidGen.customHeaders)
+      : (vidGen.customHeaders || '');
+  }
+  const vidDur = document.getElementById('videoSettingDurationInput');
+  if (vidDur) vidDur.value = String(vidGen.durationSeconds || vidGen.duration || 5);
+  const vidRes = document.getElementById('videoSettingResolutionSelect');
+  if (vidRes) vidRes.value = vidGen.resolution || '720p';
+  const vidFps = document.getElementById('videoSettingFpsSelect');
+  if (vidFps) vidFps.value = String(vidGen.fps || 24);
+  const vidMotion = document.getElementById('videoSettingMotionInput');
+  if (vidMotion) vidMotion.value = vidGen.motionBucket || 127;
+  const vidNeg = document.getElementById('videoSettingNegativePromptInput');
+  if (vidNeg) vidNeg.value = vidGen.negativePrompt || '';
+
+  if (typeof refreshVideoModels === 'function') {
+    refreshVideoModels(null, vidGen.provider || 'auto');
+  }
+
+  // 3. Populate Audio & Media tab
+  const audGen = modalDraftSettings.audioGen || currentSettings.audioGen || {};
+  const audProv = document.getElementById('audioSettingProviderSelect');
+  if (audProv) audProv.value = audGen.provider || 'browser';
+  const audModel = document.getElementById('audioSettingModelInput');
+  if (audModel) audModel.value = audGen.model || 'tts-1';
+  const audBase = document.getElementById('audioSettingBaseUrlInput');
+  if (audBase) audBase.value = audGen.apiBase || audGen.baseUrl || '';
+  const audKey = document.getElementById('audioSettingApiKeyInput');
+  if (audKey) {
+    if (audGen.hasApiKey || audGen.apiKey === REDACTED_SECRET) {
+      audKey.value = '';
+      audKey.placeholder = '•••••••• (an API key is saved)';
+    } else {
+      audKey.value = audGen.apiKey || '';
+      audKey.placeholder = 'Defaults to active provider API Key';
+    }
+  }
+  const audHeaders = document.getElementById('audioSettingCustomHeadersInput');
+  if (audHeaders) {
+    audHeaders.value = typeof audGen.customHeaders === 'object' && audGen.customHeaders !== null
+      ? JSON.stringify(audGen.customHeaders)
+      : (audGen.customHeaders || '');
+  }
+  const audVoice = document.getElementById('audioSettingVoiceInput');
+  if (audVoice) audVoice.value = audGen.voice || 'alloy';
+  const audFormat = document.getElementById('audioSettingFormatSelect');
+  if (audFormat) audFormat.value = audGen.format || 'mp3';
+  const audSpeed = document.getElementById('audioSettingSpeedInput');
+  const audSpeedBadge = document.getElementById('audioSettingSpeedBadge');
+  const speedVal = audGen.speed || 1.0;
+  if (audSpeed) audSpeed.value = speedVal;
+  if (audSpeedBadge) audSpeedBadge.textContent = `${parseFloat(speedVal).toFixed(2)}x`;
+
+  const sttProv = document.getElementById('audioSettingSttProviderSelect');
+  if (sttProv) sttProv.value = audGen.sttProvider || 'browser';
+  const sttModel = document.getElementById('audioSettingSttModelInput');
+  if (sttModel) sttModel.value = audGen.sttModel || 'whisper-1';
+  const sttBase = document.getElementById('audioSettingSttBaseUrlInput');
+  if (sttBase) sttBase.value = audGen.sttApiBase || '';
+  const sttKey = document.getElementById('audioSettingSttApiKeyInput');
+  if (sttKey) {
+    if (audGen.hasSttApiKey || audGen.sttApiKey === REDACTED_SECRET) {
+      sttKey.value = '';
+      sttKey.placeholder = '•••••••• (an API key is saved)';
+    } else {
+      sttKey.value = audGen.sttApiKey || '';
+      sttKey.placeholder = 'Defaults to Audio API Key';
+    }
+  }
+
+  if (typeof refreshAudioModels === 'function') {
+    refreshAudioModels();
+  }
+
+  // 4. Populate Auto & Adaptive Routing tab
+  const adaptive = modalDraftSettings.adaptiveMediaRouting || currentSettings.adaptiveMediaRouting || {};
+  const healCb = document.getElementById('settingAutoHealImageErrors');
+  if (healCb) healCb.checked = adaptive.autoHealImageModelErrors !== false && adaptive.autoHealImageErrors !== false;
+  const intentCb = document.getElementById('settingAutoDetectPromptIntent');
+  if (intentCb) intentCb.checked = adaptive.autoDetectPromptIntent !== false;
+  const fallbackCb = document.getElementById('settingAdaptiveFallback');
+  if (fallbackCb) fallbackCb.checked = adaptive.adaptiveFallback !== false && adaptive.enabled !== false;
+  const fbProv = document.getElementById('settingFallbackProviderSelect');
+  if (fbProv) fbProv.value = adaptive.fallbackProvider || 'harness';
+  const reqTimeout = document.getElementById('settingRequestTimeoutInput');
+  if (reqTimeout) reqTimeout.value = String(adaptive.requestTimeoutSeconds || 120);
+  const maxRetries = document.getElementById('settingMaxRetriesInput');
+  if (maxRetries) maxRetries.value = String(adaptive.maxRetries !== undefined ? adaptive.maxRetries : 2);
+  const truncGuard = document.getElementById('settingAutoTruncateOutputCheck');
+  if (truncGuard) truncGuard.checked = adaptive.autoTruncateLargeOutput !== false;
+  const fastRouter = document.getElementById('settingFastRouterModelInput');
+  if (fastRouter) fastRouter.value = adaptive.fastRouterModel || '';
+  const visionModel = document.getElementById('settingVisionModelInput');
+  if (visionModel) visionModel.value = adaptive.visionModel || '';
+  const embedModel = document.getElementById('settingEmbeddingModelInput');
+  if (embedModel) embedModel.value = adaptive.embeddingModel || '';
+
+  // 5. Populate Autonomy & General tab
   document.getElementById('settingPermissionSelect').value = modalDraftSettings.permissionMode || 'FULL_AUTO';
   document.getElementById('settingAutoUpdate').checked = modalDraftSettings.autoUpdateEnabled !== false;
+  const autoContEl = document.getElementById('settingAutoContinueQuestions');
+  if (autoContEl) autoContEl.checked = modalDraftSettings.autoContinueQuestions !== false;
+  const subagentsEl = document.getElementById('settingAllowSubagents');
+  if (subagentsEl) subagentsEl.checked = modalDraftSettings.allowSubagents !== false;
+  const todoEl = document.getElementById('settingShowTodoList');
+  if (todoEl) todoEl.checked = modalDraftSettings.showTodoList !== false;
+
+  const gCtx = document.getElementById('settingGlobalContextWindowInput');
+  if (gCtx) gCtx.value = String(modalDraftSettings.globalModelDefaults?.contextWindow || 128000);
+  const compactThresh = modalDraftSettings.globalModelDefaults?.autoCompactThreshold || 80;
+  const threshIn = document.getElementById('settingAutoCompactThresholdInput');
+  const threshBg = document.getElementById('settingAutoCompactThresholdBadge');
+  if (threshIn) threshIn.value = compactThresh;
+  if (threshBg) threshBg.textContent = `${compactThresh}%`;
+
+  const thinkSel = document.getElementById('settingThinkingLevelSelect');
+  if (thinkSel) thinkSel.value = modalDraftSettings.globalModelDefaults?.thinkingLevel || modalDraftSettings.thinkingLevel || 'medium';
+  const gInst = document.getElementById('settingGlobalCustomInstructionsInput');
+  if (gInst) gInst.value = modalDraftSettings.globalModelDefaults?.customInstructions || '';
+
+  const resumePromptEl = document.getElementById('settingResumePromptInput');
+  if (resumePromptEl) resumePromptEl.value = modalDraftSettings.resumePrompt || '';
+
+  const searchProvEl = document.getElementById('settingWebSearchProvider');
+  const searchKeysGroup = document.getElementById('settingSearchKeysGroup');
+  const searchKeysInput = document.getElementById('settingSearchKeysInput');
+
+  let searchKeysListenerAttached = false;
+  function updateSearchKeysVisibility() {
+    const sel = searchProvEl ? searchProvEl.value : 'keyless';
+    if (!searchKeysGroup) return;
+    if (sel === 'brave' || sel === 'tavily') {
+      searchKeysGroup.classList.remove('hidden');
+      const existingKeys = modalDraftSettings.searchKeys?.[sel] || [];
+      const hasRedacted = Array.isArray(existingKeys) ? existingKeys.some(k => k === REDACTED_SECRET) : false;
+      if (searchKeysInput) {
+        if (hasRedacted && !editedSearchKeys.has(sel)) {
+          searchKeysInput.value = '';
+          const saved = Array.isArray(existingKeys) ? existingKeys.filter(k => k === REDACTED_SECRET).length : 0;
+          searchKeysInput.placeholder = `•••••••• (${saved} key${saved === 1 ? '' : 's'} saved) — paste new key(s) to replace`;
+        } else {
+          searchKeysInput.value = Array.isArray(existingKeys)
+            ? existingKeys.filter(k => k !== REDACTED_SECRET).join('\n')
+            : String(existingKeys || '');
+          searchKeysInput.placeholder =
+            sel === 'brave'
+              ? 'Paste Brave Search API key(s) (X-Subscription-Token)'
+              : 'Paste Tavily Search API key(s) (tvly-...)';
+        }
+        if (!searchKeysListenerAttached && searchKeysInput) {
+          searchKeysListenerAttached = true;
+          searchKeysInput.addEventListener('input', () => {
+            if (searchProvEl) editedSearchKeys.add(searchProvEl.value);
+          });
+        }
+      }
+    } else {
+      searchKeysGroup.classList.add('hidden');
+    }
+  }
+
+  if (searchProvEl) {
+    searchProvEl.value = modalDraftSettings.webSearchProvider || 'keyless';
+    searchProvEl.onchange = updateSearchKeysVisibility;
+    updateSearchKeysVisibility();
+  }
 }
 
 function closeSettingsModal() {
@@ -728,6 +1448,9 @@ async function saveSettings() {
   const model = document.getElementById('settingModelInput').value.trim();
   const permissionMode = document.getElementById('settingPermissionSelect').value;
   const autoUpdate = document.getElementById('settingAutoUpdate').checked;
+  const autoContinueQuestions = document.getElementById('settingAutoContinueQuestions')?.checked !== false;
+  const allowSubagents = document.getElementById('settingAllowSubagents')?.checked !== false;
+  const showTodoList = document.getElementById('settingShowTodoList')?.checked !== false;
 
   const mergedProviders = {
     ...currentSettings.providers,
@@ -740,24 +1463,178 @@ async function saveSettings() {
     }
   }
 
+  const resumePrompt = document.getElementById('settingResumePromptInput')?.value?.trim() || '';
+  const webSearchProvider = document.getElementById('settingWebSearchProvider')?.value || 'keyless';
+
+  const rawKeys = document.getElementById('settingSearchKeysInput')?.value || '';
+  const parsedKeys = rawKeys
+    .split(/[\n,]/)
+    .map(k => k.trim())
+    .filter(k => k && k !== REDACTED_SECRET);
+
+  const searchKeys = {
+    ...(currentSettings.searchKeys || {}),
+    ...(modalDraftSettings?.searchKeys || {}),
+  };
+  if (webSearchProvider === 'brave' || webSearchProvider === 'tavily') {
+    // Only overwrite the stored key list if the user edited the textarea.
+    if (editedSearchKeys.has(webSearchProvider)) {
+      searchKeys[webSearchProvider] = parsedKeys;
+    }
+  }
+
+  // 1. Extract and save Image Studio settings
+  const prevImgGen = modalDraftSettings?.imageGen || currentSettings.imageGen || {};
+  const igProvVal = document.getElementById('imgSettingProviderSelect')?.value || 'auto';
+  const igModelVal = document.getElementById('imgSettingModelInput')?.value.trim() || 'agnes-image-2.5-flash';
+  const igBaseVal = document.getElementById('imgSettingBaseUrlInput')?.value.trim() || '';
+  const igAspectVal = document.getElementById('imgSettingAspectSelect')?.value || '1:1';
+  let igWidth = 1024, igHeight = 1024;
+  if (igAspectVal === '16:9') { igWidth = 1792; igHeight = 1024; }
+  else if (igAspectVal === '9:16') { igWidth = 1024; igHeight = 1792; }
+  else if (igAspectVal === '4:3') { igWidth = 1152; igHeight = 864; }
+  else if (igAspectVal === '3:4') { igWidth = 864; igHeight = 1152; }
+
+  let igKeyVal = document.getElementById('imgSettingApiKeyInput')?.value.trim() || '';
+  if (!editedImageApiKey && (prevImgGen.hasApiKey || prevImgGen.apiKey === REDACTED_SECRET)) {
+    igKeyVal = REDACTED_SECRET;
+  }
+
+  const rawImgHeaders = document.getElementById('imgSettingCustomHeadersInput')?.value.trim() || '';
+  let igCustomHeaders = rawImgHeaders;
+  try { if (rawImgHeaders) igCustomHeaders = JSON.parse(rawImgHeaders); } catch {}
+
+  const imageGen = {
+    provider: igProvVal,
+    model: igModelVal,
+    apiBase: igBaseVal,
+    apiKey: igKeyVal,
+    customHeaders: igCustomHeaders,
+    aspectRatio: igAspectVal,
+    width: igWidth,
+    height: igHeight,
+    format: document.getElementById('imgSettingFormatSelect')?.value || 'png',
+    steps: parseInt(document.getElementById('imgSettingStepsInput')?.value, 10) || 25,
+    cfgScale: parseFloat(document.getElementById('imgSettingCfgInput')?.value) || 7.5,
+    sampler: document.getElementById('imgSettingSamplerSelect')?.value || 'auto',
+    seed: parseInt(document.getElementById('imgSettingSeedInput')?.value, 10) ?? -1,
+    negativePrompt: document.getElementById('imgSettingNegativePromptInput')?.value.trim() || '',
+  };
+
+  // 2. Extract and save Video Studio settings
+  const prevVidGen = modalDraftSettings?.videoGen || currentSettings.videoGen || {};
+  const vidProvVal = document.getElementById('videoSettingProviderSelect')?.value || 'auto';
+  const vidModelVal = document.getElementById('videoSettingModelInput')?.value.trim() || 'veo-3.0-generate-001';
+  const vidBaseVal = document.getElementById('videoSettingBaseUrlInput')?.value.trim() || '';
+  const vidDurVal = parseInt(document.getElementById('videoSettingDurationInput')?.value, 10) || 5;
+
+  let vidKeyVal = document.getElementById('videoSettingApiKeyInput')?.value.trim() || '';
+  if (!editedVideoApiKey && (prevVidGen.hasApiKey || prevVidGen.apiKey === REDACTED_SECRET)) {
+    vidKeyVal = REDACTED_SECRET;
+  }
+
+  const rawVidHeaders = document.getElementById('videoSettingCustomHeadersInput')?.value.trim() || '';
+  let vidCustomHeaders = rawVidHeaders;
+  try { if (rawVidHeaders) vidCustomHeaders = JSON.parse(rawVidHeaders); } catch {}
+
+  const videoGen = {
+    provider: vidProvVal,
+    model: vidModelVal,
+    apiBase: vidBaseVal,
+    apiKey: vidKeyVal,
+    customHeaders: vidCustomHeaders,
+    durationSeconds: vidDurVal,
+    resolution: document.getElementById('videoSettingResolutionSelect')?.value || '720p',
+    fps: parseInt(document.getElementById('videoSettingFpsSelect')?.value, 10) || 24,
+    motionBucket: parseInt(document.getElementById('videoSettingMotionInput')?.value, 10) || 127,
+    negativePrompt: document.getElementById('videoSettingNegativePromptInput')?.value.trim() || '',
+  };
+
+  // 3. Extract and save Audio settings
+  const prevAudGen = modalDraftSettings?.audioGen || currentSettings.audioGen || {};
+  const audProvVal = document.getElementById('audioSettingProviderSelect')?.value || 'browser';
+  const audModelVal = document.getElementById('audioSettingModelInput')?.value.trim() || 'tts-1';
+  const audBaseVal = document.getElementById('audioSettingBaseUrlInput')?.value.trim() || '';
+  let audKeyVal = document.getElementById('audioSettingApiKeyInput')?.value.trim() || '';
+  if (!editedAudioApiKey && (prevAudGen.hasApiKey || prevAudGen.apiKey === REDACTED_SECRET)) {
+    audKeyVal = REDACTED_SECRET;
+  }
+
+  const rawAudHeaders = document.getElementById('audioSettingCustomHeadersInput')?.value.trim() || '';
+  let audCustomHeaders = rawAudHeaders;
+  try { if (rawAudHeaders) audCustomHeaders = JSON.parse(rawAudHeaders); } catch {}
+
+  let sttKeyVal = document.getElementById('audioSettingSttApiKeyInput')?.value.trim() || '';
+  if (!editedSttApiKey && (prevAudGen.hasSttApiKey || prevAudGen.sttApiKey === REDACTED_SECRET)) {
+    sttKeyVal = REDACTED_SECRET;
+  }
+
+  const audioGen = {
+    provider: audProvVal,
+    model: audModelVal,
+    apiBase: audBaseVal,
+    apiKey: audKeyVal,
+    customHeaders: audCustomHeaders,
+    voice: document.getElementById('audioSettingVoiceInput')?.value.trim() || 'alloy',
+    format: document.getElementById('audioSettingFormatSelect')?.value || 'mp3',
+    speed: parseFloat(document.getElementById('audioSettingSpeedInput')?.value) || 1.0,
+    sttProvider: document.getElementById('audioSettingSttProviderSelect')?.value || 'browser',
+    sttModel: document.getElementById('audioSettingSttModelInput')?.value.trim() || 'whisper-1',
+    sttApiBase: document.getElementById('audioSettingSttBaseUrlInput')?.value.trim() || '',
+    sttApiKey: sttKeyVal,
+  };
+
+  // 4. Extract and save Adaptive Media Routing settings
+  const autoHeal = document.getElementById('settingAutoHealImageErrors')?.checked !== false;
+  const autoDetect = document.getElementById('settingAutoDetectPromptIntent')?.checked !== false;
+  const adaptiveFb = document.getElementById('settingAdaptiveFallback')?.checked !== false;
+
+  const adaptiveMediaRouting = {
+    enabled: true,
+    autoHealImageModelErrors: autoHeal,
+    autoHealImageErrors: autoHeal,
+    autoDetectPromptIntent: autoDetect,
+    adaptiveFallback: adaptiveFb,
+    fallbackProvider: document.getElementById('settingFallbackProviderSelect')?.value || 'harness',
+    requestTimeoutSeconds: parseInt(document.getElementById('settingRequestTimeoutInput')?.value, 10) || 120,
+    maxRetries: parseInt(document.getElementById('settingMaxRetriesInput')?.value, 10) || 2,
+    autoTruncateLargeOutput: document.getElementById('settingAutoTruncateOutputCheck')?.checked !== false,
+    fastRouterModel: document.getElementById('settingFastRouterModelInput')?.value.trim() || '',
+    visionModel: document.getElementById('settingVisionModelInput')?.value.trim() || '',
+    embeddingModel: document.getElementById('settingEmbeddingModelInput')?.value.trim() || '',
+    defaultImageProvider: igProvVal,
+    defaultVideoProvider: vidProvVal,
+  };
+
+  // 5. Global model defaults
+  const globalModelDefaults = {
+    contextWindow: parseInt(document.getElementById('settingGlobalContextWindowInput')?.value, 10) || 128000,
+    autoCompactThreshold: parseInt(document.getElementById('settingAutoCompactThresholdInput')?.value, 10) || 80,
+    thinkingLevel: document.getElementById('settingThinkingLevelSelect')?.value || 'medium',
+    customInstructions: document.getElementById('settingGlobalCustomInstructionsInput')?.value.trim() || '',
+  };
+
   const updated = {
     ...currentSettings,
     activeProvider: provId,
     activeModel: model,
     permissionMode,
     autoUpdateEnabled: autoUpdate,
+    autoContinueQuestions,
+    allowSubagents,
+    showTodoList,
+    resumePrompt,
+    webSearchProvider,
+    searchKeys,
+    imageGen,
+    videoGen,
+    audioGen,
+    adaptiveMediaRouting,
+    globalModelDefaults,
+    conversationType: window.ConvTypeManager ? window.ConvTypeManager.getCurrentConversationType() : (currentSettings.conversationType || 'auto'),
     providers: mergedProviders,
     deletedProviders: modalDraftSettings?.deletedProviders || [],
   };
-
-  const igProv = document.getElementById('imgSettingProviderSelect');
-  const igModel = document.getElementById('imgSettingModelInput');
-  if (igProv || igModel) {
-    updated.imageGen = {
-      provider: igProv ? igProv.value : 'pollinations',
-      model: igModel ? igModel.value.trim() : '',
-    };
-  }
 
   try {
     const res = await fetch('/api/settings', {
@@ -923,4 +1800,6 @@ function openProjectModal(activeSubtab = 'explorer') {
 function closeProjectModal() {
   document.getElementById('projectModal').classList.add('hidden');
 }
-
+if (window.ModalManager) {
+  window.ModalManager.registerModal('projectModal', closeProjectModal);
+}

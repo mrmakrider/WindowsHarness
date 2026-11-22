@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>29LT Bukra — Licensed Font Tester (Template)</title>
+<style>
+/* === HOW THIS WORKS ===
+   1. Buy / rent a licence for 29LT Bukra from 29LT or Fontstand
+   2. Download the OTF or WOFF2 files they give you
+   3. Put them in ./fonts/  (create the folder if needed)
+   4. Edit the 3 filenames below to match your files exactly
+   5. Open this file in a browser - the font loads into browser memory
+      with @font-face, just like on 29lt.com, and you can type live.
+
+   NOTE: This template contains NO Bukra font files.
+   It only works after you add YOUR licensed files.
+*/
+@font-face {
+  font-family: '29LT Bukra';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  /* change these two filenames to match your licensed files */
+  src: url('fonts/29LT-Bukra-Regular.woff2') format('woff2'),
+       url('fonts/29LT-Bukra-Regular.otf') format('opentype');
+}
+@font-face {
+  font-family: '29LT Bukra';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('fonts/29LT-Bukra-Bold.woff2') format('woff2'),
+       url('fonts/29LT-Bukra-Bold.otf') format('opentype');
+}
+@font-face {
+  font-family: '29LT Bukra';
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: url('fonts/29LT-Bukra-Black.woff2') format('woff2'),
+       url('fonts/29LT-Bukra-Black.otf') format('opentype');
+}
+body { font-family: '29LT Bukra', Arial, sans-serif; margin: 2rem; background:#f7f7f8; color:#111; }
+h1 { font-size: 1.6rem; }
+.note { background:#fff; border:1px solid #ddd; padding:1rem; border-radius:8px; }
+.tester { width:100%; font-family:'29LT Bukra'; font-size:64px; line-height:1.2; padding:1rem; margin:1rem 0; border:2px solid #111; border-radius:6px; background:#fff; }
+.ar { direction: rtl; text-align: right; }
+.meta { font-size: 14px; color:#444; }
+code { background:#eee; padding:2px 6px; border-radius:4px; }
+</style>
+</head>
+<body>
+<h1>29LT Bukra — Your Licensed Tester</h1>
+<p class="note"><b>Template only — no Bukra files included.</b> Add your licensed OTF/WOFF2 files to <code>fonts/</code>, update the filenames in the CSS above, then reload this page. If the font is missing you will see Arial instead — that means the filename/path is wrong.</p>
+
+<label>Bukra Regular (400)</label>
+<input class="tester ar" value="أبجد هوز حطي كلمن AaBbCcDdEeFfGgHhIiJjKkLlMm 1234567890">
+
+<label>Bukra Bold (700)</label>
+<input class="tester ar" style="font-weight:700" value="الخط من الصنائع الحضرية — The pen is the greatest enigma">
+
+<label>Bukra Black (900)</label>
+<input class="tester" style="font-weight:900" value="Headlines & corporate type — Bukra test">
+
+<p class="meta">Verify loading: F12 → Console → run <code>document.fonts.check('16px "29LT Bukra"', 'AaBb')</code> — should return <code>true</code> when loaded. Network tab → filter <code>woff2|otf</code> to see files.</p>
+
+<script>
+document.fonts.ready.then(() => {
+  console.log('29LT Bukra status:', [...document.fonts].map(f => f.family + ' ' + f.weight + ' ' + f.status));
+  console.log('Check:', document.fonts.check('16px "29LT Bukra"', 'AaBb'));
+});
+</script>
+</body>
+</html>

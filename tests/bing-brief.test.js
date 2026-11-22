@@ -93,7 +93,7 @@ test('buildEditPrompt requires scene or outfit and accepts lighting/mood', () =>
 
 test('buildBrief always includes quality boosters and negatives', () => {
   const b = buildBrief('anything');
-  ['ultra-detailed', '8k', 'no watermark', 'no text', 'no extra objects', 'natural proportions'].forEach((k) => {
+  ['ultra-detailed', '8k', 'no watermark', 'no text', 'no extra objects', 'natural proportions'].forEach(k => {
     assert.ok(b.prompt.includes(k), `missing "${k}"`);
   });
 });

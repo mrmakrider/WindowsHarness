@@ -21,15 +21,12 @@ test('sniff rejects non-image bytes', () => {
 });
 
 test('CLI errors with a helpful message when URL is missing', () => {
-  assert.throws(
-    () => execFileSync(process.execPath, [SCRIPT], { encoding: 'utf8' }),
-    /image URL is required/
-  );
+  assert.throws(() => execFileSync(process.execPath, [SCRIPT], { encoding: 'utf8' }), /image URL is required/);
 });
 
 test('CLI errors when the response is not an image', () => {
   assert.throws(
     () => execFileSync(process.execPath, [SCRIPT, 'https://example.com/not-an-image'], { encoding: 'utf8' }),
-    /error:/
+    /error:/,
   );
 });

@@ -1,0 +1,345 @@
+/* ═══════════════════════════════════════════════════════════════
+   modern.css — Modern design layer for Windows Harness.
+   Adds a refined, contemporary polish on top of the existing token
+   system. It only uses var(--…) tokens, so it themes correctly in
+   Dark / Light / High-Contrast. It never overrides layout-critical
+   dimensions; it enriches surfaces, motion, typography and focus.
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Global motion & scroll feel ──────────────────────────────── */
+.skip-to-content {
+  position: absolute;
+  left: -9999px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  z-index: 10000;
+  padding: 12px 24px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  border-radius: 0 0 8px 0;
+  text-decoration: none;
+  font-size: 14px;
+}
+.skip-to-content:focus {
+  left: 0 !important;
+  width: auto !important;
+  height: auto !important;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  background: var(--bg-app);
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease;
+}
+
+/* Refined scrollbar */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong, rgba(148, 163, 184, 0.35));
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--accent-2, #6366f1);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* ── Accent mesh / ambient backdrop ───────────────────────────── */
+.ambient-gradient-mesh {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(1200px 600px at 10% -5%, rgba(99, 102, 241, 0.12), transparent 60%),
+    radial-gradient(1000px 500px at 95% 105%, rgba(6, 182, 212, 0.08), transparent 55%),
+    radial-gradient(800px 500px at 50% 50%, rgba(139, 92, 246, 0.05), transparent 50%);
+  opacity: 0.85;
+}
+
+.app-main::before,
+.chat-container::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 520px at 8% -8%, var(--accent-soft, rgba(99, 102, 241, 0.14)), transparent 60%),
+    radial-gradient(900px 500px at 105% 110%, var(--accent-soft, rgba(34, 211, 238, 0.08)), transparent 60%);
+  opacity: 0.9;
+}
+
+/* ── Panel surfaces ───────────────────────────────────────────── */
+.sidebar,
+.app-main,
+.modal-card,
+.browser-preview-layout,
+.composer-card-box {
+  box-shadow: var(--shadow-2, 0 8px 24px rgba(0, 0, 0, 0.18));
+}
+
+/* ── Focus rings (accessibility + flair) ─────────────────────── */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent-2, #6366f1);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ── Button motion ────────────────────────────────────────────── */
+button {
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease,
+    border-color 0.18s ease;
+}
+button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* ── Message bubbles: subtle entrance ─────────────────────────── */
+.message-row {
+  animation: whMessageIn 0.22s ease-out both;
+}
+@keyframes whMessageIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── Status pill/indicator glow ───────────────────────────────── */
+.status-indicator.online {
+  box-shadow: 0 0 0 0 var(--ok-soft, rgba(74, 222, 128, 0.5));
+  animation: whPulse 2.4s ease-out infinite;
+}
+@keyframes whPulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--ok-soft, rgba(74, 222, 128, 0.5));
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(74, 222, 128, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0);
+  }
+}
+
+/* ── Composer prominence ──────────────────────────────────────── */
+.composer-card-box {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-glass, var(--bg-panel));
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.25s ease;
+}
+.composer-card-box:focus-within {
+  border-color: var(--border-focus, var(--accent-2));
+  box-shadow:
+    0 0 32px rgba(99, 102, 241, 0.3),
+    0 0 0 1px var(--accent-2) inset;
+}
+#composerInput {
+  min-height: 44px;
+}
+
+/* ── Welcome card polish ──────────────────────────────────────── */
+.welcome-card {
+  background: linear-gradient(160deg, var(--bg-panel), var(--bg-elevated, var(--bg-panel)));
+  border: 1px solid var(--border-color);
+  border-radius: 18px;
+}
+.welcome-icon-glow {
+  filter: drop-shadow(0 0 18px var(--accent-glow, currentColor));
+}
+
+/* ── Suggestion tiles ─────────────────────────────────────────── */
+.suggestion-tile {
+  transition:
+    transform 0.16s ease,
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
+}
+.suggestion-tile:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-focus, var(--accent-2));
+  box-shadow: var(--shadow-2, 0 8px 24px rgba(0, 0, 0, 0.18));
+}
+
+/* ── Browser viewport & toolbar polish ────────────────────────── */
+.browser-preview-layout {
+  border-radius: 14px;
+  overflow: hidden;
+}
+.browser-url-box {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.browser-render-area {
+  transition: background-color 0.25s ease;
+}
+
+/* ── Toast/notice cards ───────────────────────────────────────── */
+.toast-container .toast,
+.action-alert-box {
+  border-radius: 12px;
+  box-shadow: var(--shadow-2, 0 8px 24px rgba(0, 0, 0, 0.2));
+  animation: whMessageIn 0.22s ease-out both;
+}
+
+/* ── Sidebar navigation polish ───────────────────────────────── */
+.nav-tab {
+  position: relative;
+  border: 1px solid transparent;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    transform 0.12s ease;
+}
+.nav-tab:hover {
+  border-color: var(--border-color);
+}
+.nav-tab.active {
+  background: linear-gradient(100deg, var(--accent-soft), transparent 70%);
+  border-color: var(--border-focus);
+  color: var(--text-1);
+  box-shadow: inset 0 0 0 1px var(--accent-soft);
+}
+.nav-tab.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  translate: 0 -50%;
+  width: 3px;
+  height: 18px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, var(--accent-2), var(--accent));
+  box-shadow: 0 0 8px var(--accent-2);
+}
+.nav-section-label {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.68rem;
+  opacity: 0.7;
+}
+
+/* ── Image/video picker toggle ───────────────────────────────── */
+.img-video-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: var(--text-2);
+  cursor: pointer;
+  user-select: none;
+}
+.img-video-toggle input {
+  accent-color: var(--accent-2);
+}
+
+/* ── Status bar ──────────────────────────────────────────────── */
+.app-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 30px;
+  padding: 0 16px;
+  font-size: 0.78rem;
+  color: var(--text-3);
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-color);
+  flex: 0 0 auto;
+  user-select: none;
+}
+.statusbar-left,
+.statusbar-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.statusbar-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.statusbar-workspace {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.statusbar-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+.statusbar-dot.online {
+  background: var(--ok);
+  box-shadow: 0 0 6px var(--ok);
+}
+.statusbar-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border-color);
+}
+@media (max-width: 720px) {
+  .statusbar-workspace {
+    max-width: 120px;
+  }
+  .statusbar-right {
+    display: none;
+  }
+}
+
+/* ── Reduced-motion accessibility ─────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

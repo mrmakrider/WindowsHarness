@@ -26,15 +26,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupImageGallery();
   setupImageGen();
 
-  await loadSettings();
-  await loadHistory();
-  await updateHistoryCountBadge();
-  await checkUpstreamStatus();
-  await checkGitRepoInfo();
-  await refreshWorkspaceFilesList();
-  await updateContextStats();
-  await loadSkillsHub();
+  // Connect WebSocket early so real-time engine events and send actions are available immediately
   connectWebSocket();
+
+  // Load state and background data concurrently
+  await Promise.allSettled([
+    loadSettings(),
+    loadHistory(),
+    updateHistoryCountBadge(),
+    checkUpstreamStatus(),
+    checkGitRepoInfo(),
+    refreshWorkspaceFilesList(),
+    updateContextStats(),
+    loadSkillsHub(),
+  ]);
 });
 
 // WebSocket Connection

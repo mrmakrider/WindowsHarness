@@ -76,8 +76,14 @@ function withTimeout(promise, ms, timeoutError) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(timeoutError), ms);
     promise.then(
-      v => { clearTimeout(timer); resolve(v); },
-      e => { clearTimeout(timer); reject(e); },
+      v => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      e => {
+        clearTimeout(timer);
+        reject(e);
+      },
     );
   });
 }
@@ -305,11 +311,7 @@ export class McpClient {
       }
     });
     if (timeoutMs <= 0) return promise;
-    return withTimeout(
-      promise,
-      timeoutMs,
-      new Error(`MCP request '${method}' timed out after ${timeoutMs}ms`),
-    );
+    return withTimeout(promise, timeoutMs, new Error(`MCP request '${method}' timed out after ${timeoutMs}ms`));
   }
 
   async listTools() {

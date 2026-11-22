@@ -7,6 +7,7 @@ import * as oauth from './lib/mcpOAuth.js';
 import { McpReconnectPolicy, defaultStatusPath } from './lib/mcpReconnectPolicy.js';
 import { sanitizeComponent, toolName, resolveRawToolName } from './lib/mcpNames.js';
 import { parse } from './lib/mcpConfigParser.js';
+import { secureStore, secureLoad } from './lib/dpapi.js';
 
 export { sanitizeComponent, toolName, resolveRawToolName };
 
@@ -262,8 +263,8 @@ export class McpManager {
       id,
       name: serverConfig.name || 'Custom MCP Server',
       type,
-      url: type === 'url' || type === 'http' || type === 'sse' ? serverConfig.url : (serverConfig.url || ''),
-      command: type === 'url' || type === 'http' || type === 'sse' ? '' : (serverConfig.command || ''),
+      url: type === 'url' || type === 'http' || type === 'sse' ? serverConfig.url : serverConfig.url || '',
+      command: type === 'url' || type === 'http' || type === 'sse' ? '' : serverConfig.command || '',
       args: Array.isArray(serverConfig.args) ? serverConfig.args : serverConfig.args ? [serverConfig.args] : [],
       env: serverConfig.env || {},
       headers: serverConfig.headers || {},
@@ -339,9 +340,11 @@ export class McpManager {
 
   _withLock(id, fn) {
     const prev = this.connectLocks.get(id) || Promise.resolve();
-    const next = prev.then(() => fn()).finally(() => {
-      if (this.connectLocks.get(id) === next) this.connectLocks.delete(id);
-    });
+    const next = prev
+      .then(() => fn())
+      .finally(() => {
+        if (this.connectLocks.get(id) === next) this.connectLocks.delete(id);
+      });
     this.connectLocks.set(id, next);
     return next;
   }
@@ -378,7 +381,9 @@ export class McpManager {
       try {
         const raw = fs.readFileSync(path.resolve(process.cwd(), a.tokenFile), 'utf-8');
         const parsed = JSON.parse(raw);
-        const parts = String(a.tokenPath || '').split('.').filter(Boolean);
+        const parts = String(a.tokenPath || '')
+          .split('.')
+          .filter(Boolean);
         let cur = parsed;
         for (const p of parts) {
           if (cur == null) break;
@@ -425,12 +430,10 @@ export class McpManager {
       this.reconnect.recordConnected(cfg.id, tools.length);
       return { client, tools };
     } catch (err) {
-      const isAuth = err instanceof McpAuthRequiredError || /401|authorization required|oauth/i.test(String(err.message));
+      const isAuth =
+        err instanceof McpAuthRequiredError || /401|authorization required|oauth/i.test(String(err.message));
       if (isAuth) {
-        this.authChallenges.set(
-          cfg.id,
-          err instanceof McpAuthRequiredError ? err.resourceMetadataUrl : null,
-        );
+        this.authChallenges.set(cfg.id, err instanceof McpAuthRequiredError ? err.resourceMetadataUrl : null);
       }
       this.liveClients.set(cfg.id, { client, connected: false, tools: [], error: err.message });
       try {
@@ -462,7 +465,13 @@ export class McpManager {
     return this._withLock(id, async () => {
       const existing = this.liveClients.get(id);
       if (existing && existing.connected && existing.client.isAlive) {
-        return { success: true, serverId: id, status: 'connected', toolsCount: existing.tools.length, tools: existing.tools };
+        return {
+          success: true,
+          serverId: id,
+          status: 'connected',
+          toolsCount: existing.tools.length,
+          tools: existing.tools,
+        };
       }
 
       let attempt = await this._tryConnect(cfg).catch(() => null);
@@ -690,7 +699,9 @@ export class McpManager {
     if (!cfg) throw new Error(`Unknown MCP server '${name}'`);
     const isRemote = cfg.type === 'url' || cfg.type === 'http' || cfg.type === 'sse';
     if (!isRemote || !cfg.url) {
-      throw new Error('Only remote (http/sse/url) MCP servers can be authenticated; stdio servers get credentials from their env config.');
+      throw new Error(
+        'Only remote (http/sse/url) MCP servers can be authenticated; stdio servers get credentials from their env config.',
+      );
     }
     const challenge = this.authChallenges.get(name);
     const ctx = await oauth.discover({
@@ -721,7 +732,9 @@ export class McpManager {
       throw new Error('No MCP authentication is in progress.');
     }
     if (stateParam !== pending.state) {
-      throw new Error('The authentication response did not match this app (state mismatch). Start over with Authenticate.');
+      throw new Error(
+        'The authentication response did not match this app (state mismatch). Start over with Authenticate.',
+      );
     }
     if (!code) {
       throw new Error('The provider returned no authorization code (access was likely denied).');
@@ -765,7 +778,12 @@ export class McpManager {
     try {
       if (!fs.existsSync(OAUTH_FILE)) return null;
       const parsed = JSON.parse(fs.readFileSync(OAUTH_FILE, 'utf-8'));
-      return parsed[id] || null;
+      const state = parsed[id] || null;
+      if (state) {
+        if (typeof state.accessToken === 'string') state.accessToken = secureLoad(state.accessToken);
+        if (typeof state.refreshToken === 'string') state.refreshToken = secureLoad(state.refreshToken);
+      }
+      return state;
     } catch {
       return null;
     }
@@ -779,7 +797,15 @@ export class McpManager {
           all = JSON.parse(fs.readFileSync(OAUTH_FILE, 'utf-8'));
         } catch {}
       }
-      all[id] = state;
+      // Encrypt bearer tokens at rest with DPAPI (CurrentUser scope).
+      const toSave = { ...state };
+      if (typeof toSave.accessToken === 'string' && toSave.accessToken) {
+        toSave.accessToken = secureStore(toSave.accessToken);
+      }
+      if (typeof toSave.refreshToken === 'string' && toSave.refreshToken) {
+        toSave.refreshToken = secureStore(toSave.refreshToken);
+      }
+      all[id] = toSave;
       fs.writeFileSync(OAUTH_FILE, JSON.stringify(all, null, 2), 'utf-8');
     } catch {}
   }

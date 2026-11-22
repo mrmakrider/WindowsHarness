@@ -12,7 +12,7 @@ const execPromise = util.promisify(exec);
  */
 export async function autoVerify(cwd = process.cwd(), { only = null, timeoutMs = 150000 } = {}) {
   const checks = [];
-  const has = (p) => fs.existsSync(path.join(cwd, p));
+  const has = p => fs.existsSync(path.join(cwd, p));
 
   const run = async (kind, command, opts = {}) => {
     try {
@@ -36,7 +36,7 @@ export async function autoVerify(cwd = process.cwd(), { only = null, timeoutMs =
       checks.push(await run('test', 'python -m pytest -q'));
     } else if (has('go.mod')) {
       checks.push(await run('test', 'go test ./...'));
-    } else if (fs.readdirSync(cwd).some((f) => f.endsWith('.sln') || f.endsWith('.csproj'))) {
+    } else if (fs.readdirSync(cwd).some(f => f.endsWith('.sln') || f.endsWith('.csproj'))) {
       checks.push(await run('test', 'dotnet test'));
     }
   }
