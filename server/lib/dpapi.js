@@ -19,19 +19,37 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-const PS_HELPER = `
-$ErrorActionPreference = 'Stop';
+const PS_HELPER_BLOB = `
+$ErrorActionPreference = 'SilentlyContinue';
 Add-Type -AssemblyName System.Security;
-if ($args.Count -ge 1 -and $args[0] -eq 'protect') {
-  $bytes = [System.Text.Encoding]::UTF8.GetBytes($args[1]);
-  $enc = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);
-  [System.Convert]::ToBase64String($enc);
-} else {
-  $b64 = $args[1];
-  $bytes = [System.Convert]::FromBase64String($b64);
-  $dec = [System.Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);
-  [System.Text.Encoding]::UTF8.GetString($dec);
-}
+try {
+  if ($args[0] -eq 'protect-file') {
+    $bytes = [System.IO.File]::ReadAllBytes($args[1]);
+    $enc = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);
+    [System.IO.File]::WriteAllBytes($args[2], $enc);
+  } elseif ($args[0] -eq 'unprotect-file') {
+    $bytes = [System.IO.File]::ReadAllBytes($args[1]);
+    $dec = [System.Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);
+    [System.IO.File]::WriteAllBytes($args[2], $dec);
+  }
+} catch { }
+`;
+
+const PS_HELPER = `
+$ErrorActionPreference = 'SilentlyContinue';
+Add-Type -AssemblyName System.Security;
+try {
+  if ($args.Count -ge 1 -and $args[0] -eq 'protect') {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($args[1]);
+    $enc = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);
+    [System.Convert]::ToBase64String($enc);
+  } else {
+    $b64 = $args[1];
+    $bytes = [System.Convert]::FromBase64String($b64);
+    $dec = [System.Security.Cryptography.ProtectedData]::Unprotect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);
+    [System.Text.Encoding]::UTF8.GetString($dec);
+  }
+} catch { }
 `;
 
 let _availability = null;
@@ -43,12 +61,23 @@ let _availability = null;
 export function isDpapiAvailable() {
   if (_availability !== null) return _availability;
   try {
-    const probe = execFileSync('powershell.exe', ['-NoProfile', '-Command', PS_HELPER, 'protect', 'probe'], {
+    // Real round-trip probe: protect then unprotect a known value. This avoids
+    // reporting "available" when crypto ops are partially broken on a machine.
+    const enc = execFileSync('powershell.exe', ['-NoProfile', '-Command', PS_HELPER, 'protect', 'probe-value'], {
       encoding: 'utf-8',
       timeout: 15000,
       windowsHide: true,
-    });
-    _availability = typeof probe === 'string' && probe.trim().length > 0;
+    }).trim();
+    if (!enc || enc.length < 16) {
+      _availability = false;
+    } else {
+      const dec = execFileSync('powershell.exe', ['-NoProfile', '-Command', PS_HELPER, 'unprotect', enc], {
+        encoding: 'utf-8',
+        timeout: 15000,
+        windowsHide: true,
+      }).trim();
+      _availability = dec === 'probe-value';
+    }
   } catch {
     _availability = false;
   }
@@ -101,6 +130,51 @@ export function unprotectText(b64) {
     return { ok: true, value: out.trim() };
   } catch (err) {
     return { ok: false, value: b64, error: err.message };
+  }
+}
+
+/**
+ * Encrypt a binary file via DPAPI into an output file. Used for whole-blob
+ * backups (settings) so we never pass large payloads through a command line.
+ * @param {string} srcPath source file path
+ * @param {string} dstPath destination (encrypted) path
+ * @returns {{ok:boolean, error?:string}}
+ */
+export function protectFile(srcPath, dstPath) {
+  if (!isDpapiAvailable()) return { ok: false, error: 'DPAPI unavailable' };
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-Command', PS_HELPER_BLOB, 'protect-file', srcPath, dstPath], {
+      timeout: 30000,
+      windowsHide: true,
+    });
+    if (!fs.existsSync(dstPath) || fs.statSync(dstPath).size === 0) {
+      return { ok: false, error: 'DPAPI produced empty output' };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+/**
+ * Decrypt a DPAPI-protected file into an output file.
+ * @param {string} srcPath encrypted path
+ * @param {string} dstPath plaintext output path
+ * @returns {{ok:boolean, error?:string}}
+ */
+export function unprotectFile(srcPath, dstPath) {
+  if (!isDpapiAvailable()) return { ok: false, error: 'DPAPI unavailable' };
+  try {
+    execFileSync('powershell.exe', ['-NoProfile', '-Command', PS_HELPER_BLOB, 'unprotect-file', srcPath, dstPath], {
+      timeout: 30000,
+      windowsHide: true,
+    });
+    if (!fs.existsSync(dstPath) || fs.statSync(dstPath).size === 0) {
+      return { ok: false, error: 'DPAPI produced empty output' };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
 }
 

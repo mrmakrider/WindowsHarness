@@ -22,6 +22,8 @@ import { ToolRegistry } from './tools/index.js';
 import { AgentEngine } from './agentEngine.js';
 import { TerminalSession } from './terminal.js';
 import { checkpointManager } from './checkpoint.js';
+import { fileHistory } from './lib/fileHistory.js';
+import { exportChats, importChats, exportSettingsEncrypted, importSettingsEncrypted } from './lib/backup.js';
 import { browserController } from './browser/browserController.js';
 import * as cookieImporter from './browser/cookieImport.js';
 import { generateRepoMap } from './repomap.js';
@@ -1600,6 +1602,78 @@ app.post('/api/automations', (req, res) => {
 
 app.delete('/api/automations/:id', (req, res) => {
   res.json({ deleted: automationsScheduler.remove(req.params.id) });
+});
+
+// 7c. File History (upstream file_history / file_restore parity)
+app.get('/api/file-history', async (req, res) => {
+  try {
+    const rel = req.query.path;
+    if (!rel) return res.status(400).json({ error: 'path query param is required' });
+    const abs = path.resolve(toolRegistry.workspaceRoot, rel);
+    const list = await fileHistory.list(abs);
+    res.json({ path: rel, snapshots: list });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/file-history/restore', async (req, res) => {
+  try {
+    const { path: rel, sha, ts } = req.body || {};
+    if (!rel) return res.status(400).json({ error: 'path is required' });
+    const abs = path.resolve(toolRegistry.workspaceRoot, rel);
+    const result = await fileHistory.restore(abs, { sha, ts });
+    if (!result.success) return res.status(409).json(result);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 7d. Backup / Restore (upstream chat + encrypted-settings backup parity)
+app.get('/api/backup/chat', (req, res) => {
+  try {
+    const payload = exportChats(req.scope.dataDir);
+    res.json(payload);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/backup/chat', (req, res) => {
+  try {
+    const result = importChats(req.scope.dataDir, req.body, { mode: req.body?.mode === 'merge' ? 'merge' : 'replace' });
+    if (!result.ok) return res.status(400).json(result);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/backup/settings', async (req, res) => {
+  try {
+    const full = configManager.getSettings();
+    const result = await exportSettingsEncrypted(full);
+    if (!result.ok) return res.status(503).json(result);
+    res.json({ ok: true, payload: result.payload, version: result.version, schema: result.schema, kind: result.kind });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/backup/settings', async (req, res) => {
+  try {
+    const { payload } = req.body || {};
+    if (typeof payload !== 'string' || !payload) {
+      return res.status(400).json({ ok: false, error: 'payload (base64 DPAPI blob) is required' });
+    }
+    const result = await importSettingsEncrypted(payload);
+    if (!result.ok) return res.status(400).json(result);
+    configManager.saveSettings(result.settings);
+    res.json({ ok: true, restored: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // 8. Sessions & Chat History
@@ -3234,7 +3308,7 @@ app.all('/api/providers/catalog', async (req, res) => {
 // Test LLM / Image / Video / Audio endpoint connectivity and latency
 app.post('/api/providers/test', async (req, res) => {
   try {
-    const { provider: provId, baseUrl, apiKey, customHeaders, model, accountId, apiToken } = req.body || {};
+    const { provider: provId, baseUrl, apiKey, customHeaders, accountId, apiToken } = req.body || {};
     const allSettings = configManager.getSettings();
     const provider = (allSettings.providers && allSettings.providers[provId]) || {};
     const imageGen = allSettings.imageGen || {};

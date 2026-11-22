@@ -19,6 +19,7 @@ import { readVisualGuide } from '../lib/visualGuide.js';
 import { toolOutputStore } from '../lib/toolOutputStore.js';
 import { executeWebSearch } from '../lib/searchPool.js';
 import { configManager } from '../config.js';
+import { fileHistory } from '../lib/fileHistory.js';
 
 const execPromise = util.promisify(exec);
 
@@ -1998,7 +1999,10 @@ export class ToolRegistry {
         if (!fs.existsSync(dir)) {
           fs.mkdirSync(dir, { recursive: true });
         }
+        // Durable file-history snapshot (upstream file_history parity).
+        fileHistory.record(filePath, fs.existsSync(filePath) ? fs.readFileSync(filePath) : null);
         fs.writeFileSync(filePath, args.content, 'utf-8');
+        fileHistory.record(filePath, args.content);
         return {
           success: true,
           path: args.path,
@@ -2026,8 +2030,10 @@ export class ToolRegistry {
             error: `Target old_string appears ${occurrences} times in ${args.path}. Provide more surrounding lines for a unique match.`,
           };
         }
+        fileHistory.record(filePath, content);
         const updated = content.replace(args.old_string, args.new_string);
         fs.writeFileSync(filePath, updated, 'utf-8');
+        fileHistory.record(filePath, updated);
         return {
           success: true,
           path: args.path,
