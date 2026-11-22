@@ -3,6 +3,7 @@ import util from 'util';
 import path from 'path';
 import fs from 'fs';
 import { EventEmitter } from 'events';
+import { classifyCommit, summarizePorts } from './lib/upstreamTriage.js';
 
 const execPromise = util.promisify(exec);
 
@@ -338,6 +339,68 @@ export class RepoUpdater extends EventEmitter {
     } catch (e) {
       return '';
     }
+  }
+
+  // ── Feature-port triage (non-destructive) ────────────────────────────
+  // The upstream repo is Android; we never auto-merge it into the Windows
+  // tree. Instead we classify incoming commits so a maintainer can decide
+  // which feature is worth porting to the Windows stack.
+
+  // List the files changed by a single commit.
+  async fetchCommitFiles(sha) {
+    try {
+      const { stdout } = await execPromise(
+        `git diff-tree --no-commit-id --name-only -r ${sha}`,
+        { cwd: this.localRepoPath },
+      );
+      return stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  // Fetch detailed incoming commits (sha, title, files) since the local mirror HEAD.
+  async fetchDetailedIncomingCommits(remoteRef) {
+    try {
+      const { stdout } = await execPromise(
+        `git log --pretty=format:%H%x09%s HEAD.."${remoteRef}"`,
+        { cwd: this.localRepoPath },
+      );
+      const lines = stdout.split('\n').filter(Boolean);
+      const out = [];
+      for (const line of lines) {
+        const tab = line.indexOf('\t');
+        if (tab === -1) continue;
+        const sha = line.slice(0, tab).trim();
+        const title = line.slice(tab + 1).trim();
+        const files = await this.fetchCommitFiles(sha);
+        out.push({ sha, title, files });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  // Classify incoming commits and return a triage report.
+  // @param {object} options - { remoteRef } (auto-resolved if omitted)
+  async triageIncoming(options = {}) {
+    if (!fs.existsSync(this.localRepoPath)) {
+      throw new Error(`Local repo path ${this.localRepoPath} does not exist`);
+    }
+    await execPromise('git fetch origin --quiet', { cwd: this.localRepoPath, timeout: 15000 }).catch(() => {});
+    const remoteRef = options.remoteRef || (await this.resolveRemoteRef());
+
+    const incomingCommits = await this.fetchDetailedIncomingCommits(remoteRef);
+    const classified = incomingCommits.map((c) => classifyCommit(c));
+    const summary = summarizePorts(classified);
+
+    return {
+      remoteRef,
+      reviewedSha: await this.getLocalCommitSha(),
+      commits: classified,
+      summary,
+    };
   }
 }
 

@@ -86,16 +86,33 @@ Windows Harness is built with a direct bridge to `Sanuu7/AndroidHarness`.
 1. Click the **"Repo Sync"** tab on the left sidebar (or click the green sync dot in the header).
 2. View the current local commit SHA vs. latest upstream commit SHA.
 3. Review the latest commit messages from upstream.
-4. Click **"Sync Upstream Now"** to pull all recent updates and fast-forward your local repository clone.
+4. Click **"Preview Sync"** to see exactly what would be pulled *before* applying anything.
+5. Click **"Sync Upstream Now"** to fast-forward the upstream reference mirror.
+
+> [!IMPORTANT]
+> Upstream (AndroidHarness) is an **Android/Kotlin** app. Windows Harness is a
+> Node.js/Windows app. The sync **only updates an isolated read-only mirror**
+> (`temp_repo/`) — it never merges Android source into the Windows codebase. To bring
+> an upstream *feature* into Windows, use the port-triage pipeline (see below) and
+> re-implement the behavior in the Node/Windows stack.
 
 ### From the Command Line
 ```bash
-# Check if upstream has new updates:
+# Check if upstream (Android) has new commits:
 npm run check-updates
 
-# Check and immediately sync updates:
+# Non-destructive feature-port triage (classifies incoming commits):
+npm run triage
+
+# Triage and write the port backlog manifest (docs/UPSTREAM-SYNC.md):
+npm run triage:write
+
+# (Advanced) fast-forward the reference mirror clone only:
 node server/scripts/check-updates.js --sync
 ```
+
+For the full safety model, port categories, and workflow, see
+**[docs/UPSTREAM-SYNC.md](docs/UPSTREAM-SYNC.md)**.
 
 ---
 
@@ -123,7 +140,7 @@ D:\Windows Harness\
 │   ├── index.html           # Desktop interface layout & tabs
 │   ├── style.css            # Modern glassmorphism & dark aesthetics
 │   └── app.js               # Reactive frontend client logic & WebSocket bridge
-├── temp_repo\               # Tracked local clone of Sanuu7/AndroidHarness
+├── temp_repo\               # Read-only upstream mirror of Sanuu7/AndroidHarness (gitignored)
 └── .harness-data\           # Persistent application settings & chat history
 ```
 

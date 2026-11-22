@@ -94,6 +94,45 @@ test('RepoUpdater: sync aborts safely when the working tree is dirty unless forc
   assert.ok(dry.preview);
 });
 
+test('RepoUpdater: triageIncoming classifies mixed upstream commits (non-destructive)', async () => {
+  const { local, bare } = setupFixture();
+
+  // Push two upstream commits: one doc-feature (port-worthy), one Gradle-only (skip).
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-upstream-other2-'));
+  sh(other, `git clone "${bare}" "${other}"`);
+  sh(other, 'git config user.email other2@example.com');
+  sh(other, 'git config user.name Other2');
+
+  fs.mkdirSync(path.join(other, 'docs/configuration'), { recursive: true });
+  fs.writeFileSync(path.join(other, 'docs/configuration/mcp.md'), '# MCP auth\n');
+  sh(other, 'git add . && git commit -m "feat: document MCP auth"');
+
+  fs.writeFileSync(path.join(other, 'build.gradle.kts'), 'plugins {}\n');
+  sh(other, 'git add . && git commit -m "chore: bump gradle plugin"');
+
+  sh(other, 'git push origin HEAD:main');
+
+  const updater = new RepoUpdater({ localRepoPath: local });
+  const report = await updater.triageIncoming();
+
+  assert.equal(report.summary.totalCommits, 2);
+  assert.equal(report.summary.portWorthyCommits, 1);
+  assert.equal(report.summary.androidOnlyCommits, 1);
+
+  const docsCommit = report.commits.find((c) => c.title.includes('MCP auth'));
+  assert.ok(docsCommit);
+  assert.equal(docsCommit.portWorthy, true);
+  assert.equal(docsCommit.docsCount, 1);
+
+  const gradleCommit = report.commits.find((c) => c.title.includes('gradle'));
+  assert.ok(gradleCommit);
+  assert.equal(gradleCommit.portWorthy, false);
+
+  // Non-destructive: local working tree still has the original file, untouched.
+  assert.equal(fs.readFileSync(path.join(local, 'f.txt'), 'utf8'), 'one\n');
+  assert.equal(sh(local, 'git status --porcelain'), '');
+});
+
 test('RepoUpdater: preview reports local-only commits (ahead)', async () => {
   const { local } = setupFixture();
   // Commit locally without pushing.
