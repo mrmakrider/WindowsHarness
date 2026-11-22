@@ -22,6 +22,16 @@
         "MEMORY_FILE_PATH": "{{WORKSPACE}}/.harness-data/memory-mcp.json"
       },
       "description": "Official Model Context Protocol knowledge-graph memory reference server. Runs from local node_modules (no npx download)."
+    },
+    {
+      "id": "wabi",
+      "name": "Wabi (getwabi.ai)",
+      "type": "http",
+      "url": "https://app.getwabi.ai/api/v1/mcp",
+      "headers": {},
+      "auth": {},
+      "enabled": true,
+      "description": "Wabi chat / AI-assistant MCP server (OAuth 2.1). Authenticate once from the harness browser to connect your Wabi account — the 401 challenge triggers the built-in OAuth PKCE flow."
     }
   ]
 }

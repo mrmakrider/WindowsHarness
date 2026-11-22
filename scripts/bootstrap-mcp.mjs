@@ -40,13 +40,18 @@ const existing = mcpManager.getServers();
 
 for (const def of serversSrc.servers ?? []) {
   const id = def.id || def.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const isRemote = def.type === 'http' || def.type === 'sse' || def.type === 'url';
   const payload = {
     name: def.name,
-    command: def.command,
-    args: (def.args || []).map(expand),
+    type: isRemote ? (def.type === 'sse' ? 'sse' : 'http') : 'stdio',
+    url: isRemote ? def.url : '',
+    headers: def.headers || {},
+    auth: def.auth || {},
+    command: isRemote ? '' : def.command,
+    args: isRemote ? [] : (def.args || []).map(expand),
     env: Object.fromEntries(Object.entries(def.env || {}).map(([k, v]) => [k, expand(v)])),
     description: def.description || 'Custom MCP server configuration.',
-    enabled: true,
+    enabled: def.enabled !== false,
   };
 
   if (existing.some((s) => s.id === id)) {

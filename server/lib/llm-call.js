@@ -64,6 +64,36 @@ function buildProviders(env) {
       parse: j => j?.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '',
     });
   }
+  // Microsoft MAI (Foundry / Azure AI Inference) — OpenAI-compatible /mai/v1.
+  if (env.MAI_FOUNDRY_ENDPOINT || env.MAI_FOUNDRY_KEY) {
+    let maiBase = (env.MAI_FOUNDRY_ENDPOINT || '').trim().replace(/\/+$/, '');
+    if (maiBase && !maiBase.includes('/mai/v1')) maiBase += '/mai/v1';
+    const maiKey = (env.MAI_FOUNDRY_KEY || '').trim();
+    const entraToken = (env.AZURE_ENTRA_TOKEN || '').trim();
+    if (maiBase && (maiKey || entraToken)) {
+      list.push({
+        name: 'microsoft/mai-thinking-1',
+        call: async (prompt, maxTokens) => {
+          const headers = { 'Content-Type': 'application/json' };
+          if (entraToken) headers['Authorization'] = `Bearer ${entraToken}`;
+          else headers['api-key'] = maiKey;
+          const r = await fetch(`${maiBase}/chat/completions`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              model: 'mai-thinking-1',
+              messages: [{ role: 'user', content: prompt }],
+              max_completion_tokens: maxTokens || 1500,
+            }),
+            signal: AbortSignal.timeout(45000),
+          });
+          return { status: r.status, json: await r.json() };
+        },
+        parse: j => j?.choices?.[0]?.message?.content || '',
+      });
+    }
+  }
+
   const statusFile = path.join(root, 'oc-free-status.json');
   let ocUsable = [];
   try {
@@ -77,7 +107,9 @@ function buildProviders(env) {
   if (ocUsable.length) {
     let ocKey = '';
     try {
-      ocKey = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.local', 'share', 'opencode', 'auth.json'), 'utf-8'))?.opencode?.key || '';
+      ocKey =
+        JSON.parse(fs.readFileSync(path.join(os.homedir(), '.local', 'share', 'opencode', 'auth.json'), 'utf-8'))
+          ?.opencode?.key || '';
     } catch {
       /* ignore */
     }
@@ -89,7 +121,11 @@ function buildProviders(env) {
             const r = await fetch('https://opencode.ai/inference/openai/v1/chat/completions', {
               method: 'POST',
               headers: { Authorization: `Bearer ${ocKey}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ model: id, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens || 1500 }),
+              body: JSON.stringify({
+                model: id,
+                messages: [{ role: 'user', content: prompt }],
+                max_tokens: maxTokens || 1500,
+              }),
               signal: AbortSignal.timeout(45000),
             });
             return { status: r.status, json: await r.json() };
