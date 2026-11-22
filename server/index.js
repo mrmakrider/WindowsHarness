@@ -31,6 +31,7 @@ import { createAutomationsRouter } from './routes/automations.routes.js';
 import { createSessionsRouter } from './routes/sessions.routes.js';
 import { createFsRouter } from './routes/fs.routes.js';
 import { createToolsRouters } from './routes/tools.routes.js';
+import { createSettingsRouter } from './routes/settings.routes.js';
 import { browserController } from './browser/browserController.js';
 import * as cookieImporter from './browser/cookieImport.js';
 import { generateRepoMap } from './repomap.js';
@@ -263,23 +264,8 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user: req.auth?.user ? { id: req.auth.user.id, username: req.auth.user.username } : null });
 });
 
-// 2. Settings
-app.get('/api/settings', (req, res) => {
-  res.json(configManager.getSettings());
-});
-
-app.post('/api/settings', (req, res) => {
-  try {
-    const updated = configManager.saveSettings(req.body);
-    if (updated.currentWorkspace) {
-      toolRegistry.setWorkspace(updated.currentWorkspace);
-      terminalSession.resizeCwd(updated.currentWorkspace);
-    }
-    res.json(updated);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+// 2. Settings (extracted to routes/settings.routes.js)
+app.use('/api/settings', createSettingsRouter({ toolRegistry, terminalSession }));
 
 // ── Live model catalog (dynamically refreshed) ───────────────────────────────
 const imgModelsCacheMap = new Map();
