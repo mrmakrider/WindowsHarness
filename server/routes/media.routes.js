@@ -19,6 +19,7 @@ import {
   OPENAI_IMAGE_MODELS,
   AUTO_IMAGE_MODELS,
 } from '../lib/image-models.js';
+import { VIDEO_MODELS, AUDIO_TTS_MODELS, AUDIO_STT_MODELS } from '../lib/audio-video-models.js';
 
 export function createMediaRouter({ toolRegistry } = {}) {
   const router = Router();
@@ -495,5 +496,116 @@ router.post('/generate-video', async (req, res) => {
 });
 
 
+router.all('/video-models', async (req, res) => {
+  const provider = (req.query.provider || req.body?.provider || 'auto').toLowerCase().trim();
+  const allSettings = configManager.getSettings();
+  const videoGen = allSettings.videoGen || {};
+  const baseUrl = req.query.baseUrl || req.body?.baseUrl || videoGen.apiBase || allSettings.providers?.custom?.baseUrl || '';
+  const apiKey = req.query.apiKey || req.body?.apiKey || videoGen.apiKey || allSettings.providers?.custom?.apiKey || '';
+  const customHeaders = req.query.customHeaders || req.body?.customHeaders || videoGen.customHeaders || '';
+
+  let liveModels = [];
+  if (provider === 'custom' && baseUrl) {
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const endpoints = cleanBase.endsWith('/v1')
+      ? [`${cleanBase}/models`, `${cleanBase.slice(0, -3)}/models`]
+      : [`${cleanBase}/v1/models`, `${cleanBase}/models`];
+    const headers = { 'User-Agent': 'WindowsHarness/1.0', Accept: 'application/json' };
+    if (apiKey && apiKey !== REDACTED_SECRET) {
+      headers.Authorization = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+    }
+    if (customHeaders) {
+      try {
+        const extra = typeof customHeaders === 'string' ? JSON.parse(customHeaders) : customHeaders;
+        if (extra && typeof extra === 'object') Object.assign(headers, extra);
+      } catch {}
+    }
+    for (const ep of endpoints) {
+      try {
+        const resp = await fetch(ep, { headers, signal: AbortSignal.timeout(6000) });
+        if (resp.ok) {
+          const jd = await resp.json();
+          const arr = Array.isArray(jd) ? jd : jd.data || [];
+          liveModels = arr.map(m => {
+            const id = typeof m === 'string' ? m : m.id || m.name || '';
+            const name = typeof m === 'string' ? m : m.name || m.id || '';
+            return { id, name, author: m.owned_by || 'Custom Video Gateway', note: 'Discovered Video Model' };
+          }).filter(m => m.id);
+          if (liveModels.length > 0) break;
+        }
+      } catch {}
+    }
+  }
+
+  const map = new Map();
+  (VIDEO_MODELS[provider] || VIDEO_MODELS.auto).forEach(m => map.set(m.id, m));
+  liveModels.forEach(m => map.set(m.id, m));
+
+  return res.json({
+    provider,
+    updatedAt: new Date().toISOString(),
+    source: liveModels.length > 0 ? 'custom-video-live' : `${provider}-catalog`,
+    videoModels: Array.from(map.values()),
+  });
+});
+
+router.all('/audio-models', async (req, res) => {
+  const type = (req.query.type || req.body?.type || 'tts').toLowerCase().trim();
+  const provider = (req.query.provider || req.body?.provider || (type === 'stt' ? 'browser' : 'browser')).toLowerCase().trim();
+  const allSettings = configManager.getSettings();
+  const audGen = allSettings.audioGen || {};
+  const baseUrl = req.query.baseUrl || req.body?.baseUrl || (type === 'stt' ? audGen.sttApiBase : audGen.apiBase) || audGen.apiBase || allSettings.providers?.custom?.baseUrl || '';
+  const apiKey = req.query.apiKey || req.body?.apiKey || (type === 'stt' ? audGen.sttApiKey : audGen.apiKey) || audGen.apiKey || allSettings.providers?.custom?.apiKey || '';
+  const customHeaders = req.query.customHeaders || req.body?.customHeaders || audGen.customHeaders || '';
+
+  let liveModels = [];
+  if (provider === 'custom' && baseUrl) {
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    const endpoints = cleanBase.endsWith('/v1')
+      ? [`${cleanBase}/models`, `${cleanBase.slice(0, -3)}/models`]
+      : [`${cleanBase}/v1/models`, `${cleanBase}/models`];
+    const headers = { 'User-Agent': 'WindowsHarness/1.0', Accept: 'application/json' };
+    if (apiKey && apiKey !== REDACTED_SECRET) {
+      headers.Authorization = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+    }
+    if (customHeaders) {
+      try {
+        const extra = typeof customHeaders === 'string' ? JSON.parse(customHeaders) : customHeaders;
+        if (extra && typeof extra === 'object') Object.assign(headers, extra);
+      } catch {}
+    }
+    for (const ep of endpoints) {
+      try {
+        const resp = await fetch(ep, { headers, signal: AbortSignal.timeout(6000) });
+        if (resp.ok) {
+          const jd = await resp.json();
+          const arr = Array.isArray(jd) ? jd : jd.data || [];
+          liveModels = arr.map(m => {
+            const id = typeof m === 'string' ? m : m.id || m.name || '';
+            const name = typeof m === 'string' ? m : m.name || m.id || '';
+            return { id, name, author: m.owned_by || 'Custom Audio Gateway', note: type === 'stt' ? 'Discovered STT Model' : 'Discovered TTS Model' };
+          }).filter(m => m.id);
+          if (liveModels.length > 0) break;
+        }
+      } catch {}
+    }
+  }
+
+  const baseList = type === 'stt'
+    ? (AUDIO_STT_MODELS[provider] || AUDIO_STT_MODELS.browser)
+    : (AUDIO_TTS_MODELS[provider] || AUDIO_TTS_MODELS.browser);
+
+  const map = new Map();
+  baseList.forEach(m => map.set(m.id, m));
+  liveModels.forEach(m => map.set(m.id, m));
+
+  return res.json({
+    type,
+    provider,
+    updatedAt: new Date().toISOString(),
+    source: liveModels.length > 0 ? `custom-${type}-live` : `${provider}-catalog`,
+    audioModels: Array.from(map.values()),
+  });
+});
   return router;
 }
