@@ -4,7 +4,6 @@ import { checkpointManager } from './checkpoint.js';
 import { agentMemory } from './memory.js';
 import { estimateContext } from './lib/contextBudget.js';
 import { getTieredMemory } from './lib/tieredMemory.js';
-import { QuestionAutoContinue } from './lib/questionAutoContinue.js';
 import { toolOutputStore } from './lib/toolOutputStore.js';
 import { PluginHooks } from './lib/pluginHooks.js';
 import { maskSecretsInObject } from './lib/security.js';
@@ -22,6 +21,8 @@ import {
   finalizeTieredMemory,
 } from './agent/memoryOrchestrator.js';
 import { buildSystemPrompt } from './agent/systemPromptBuilder.js';
+import { createRunContext } from './agent/runContext.js';
+import { awaitApproval, awaitQuestion } from './agent/approvalGate.js';
 
 // Re-export the extracted formatting utilities so existing importers of this
 // module (e.g. tests/emptyArgumentsHint.test.js) are unaffected.
@@ -186,6 +187,20 @@ export class AgentEngine extends EventEmitter {
     let totalInputTokens = 0;
     const startTime = Date.now();
     const errorHistory = [];
+
+    // Frozen view of the run's shared dependencies, consumed by the extracted
+    // per-seam helpers (approval gate, tool executor). This keeps those helpers
+    // from closing over many run() locals — they take `ctx` instead.
+    const ctx = createRunContext({
+      sessionId,
+      runState,
+      workingMessages,
+      pMode,
+      onApprovalNeeded,
+      onQuestionNeeded,
+      configManager: this.configManager,
+      emit: this.emit.bind(this),
+    });
 
     // Optional wall-clock budget: when exceeded, abort the current stream and
     // stop the loop (soft limit) instead of hanging on a stalled provider.
@@ -438,111 +453,29 @@ export class AgentEngine extends EventEmitter {
 
           this.emit('tool_started', { sessionId, call });
 
-          // Permission gating
-          const isRisky =
-            call.name === 'shell' ||
-            call.name === 'shell_background' ||
-            call.name === 'delete_file' ||
-            call.name === 'git_commit';
-          const needsApproval = pMode === 'CONFIRM_ALL' || (pMode === 'CONFIRM_RISKY' && isRisky);
-
-          if (needsApproval && onApprovalNeeded) {
-            this.emit('approval_needed', {
-              sessionId,
-              callId: call.id,
-              toolName: call.name,
-              arguments: call.arguments,
-            });
-            const approved = await new Promise(resolve => {
-              runState.pendingApproval = { resolve };
-            });
-            runState.pendingApproval = null;
-
-            if (!approved) {
-              const deniedResult = { error: `Tool call ${call.name} was denied by the user.` };
-              this.emit('tool_finished', { sessionId, callId: call.id, result: deniedResult });
-              workingMessages.push({
-                role: 'tool',
-                toolCallId: call.id,
-                toolName: call.name,
-                content: JSON.stringify(deniedResult),
-              });
-              continue;
-            }
-          }
-
-          // Handle ask_user tool pausing (upstream QuestionAutoContinue parity, commit 6744171a)
-          if (call.name === 'ask_user' && onQuestionNeeded) {
-            const rawOptions = Array.isArray(call.arguments?.options) ? call.arguments.options : [];
-            const multiSelect = Boolean(call.arguments?.multiSelect);
-            const namedHints = Array.isArray(call.arguments?.recommended)
-              ? call.arguments.recommended
-              : call.arguments?.recommended
-                ? [String(call.arguments.recommended)]
-                : [];
-
-            const { labels, recommended } = QuestionAutoContinue.resolve(rawOptions, namedHints, multiSelect);
-            const autoContinueEnabled = this.configManager?.getSettings?.()?.autoContinueQuestions !== false;
-            const timeoutMs = this.configManager?.getSettings?.()?.questionTimeoutMs || QuestionAutoContinue.DELAY_MS;
-            const hasOptions = labels.length > 0;
-
-            let timer = null;
-            let deadline = null;
-
-            if (autoContinueEnabled && hasOptions) {
-              deadline = Date.now() + timeoutMs;
-            }
-
-            this.emit('question_needed', {
-              sessionId,
-              callId: call.id,
-              question: call.arguments?.question,
-              options: labels,
-              rawOptions,
-              multiSelect,
-              recommended,
-              autoContinue: autoContinueEnabled && hasOptions,
-              deadline,
-            });
-
-            const answer = await new Promise(resolve => {
-              runState.pendingQuestion = { resolve };
-              if (autoContinueEnabled && hasOptions) {
-                timer = setTimeout(() => {
-                  const autoAnswer = QuestionAutoContinue.formatAutoAnswer(labels, recommended);
-                  const notice = QuestionAutoContinue.formatAutoContinueNotice(autoAnswer);
-                  this.emit('question_auto_continued', {
-                    sessionId,
-                    callId: call.id,
-                    chosen: autoAnswer,
-                    recommended,
-                  });
-                  resolve({ text: autoAnswer, autoContinued: true, notice });
-                }, timeoutMs);
-              }
-            });
-
-            if (timer) clearTimeout(timer);
-            runState.pendingQuestion = null;
-
-            let questionResult;
-            if (answer && typeof answer === 'object' && answer.autoContinued) {
-              questionResult = {
-                answer: answer.text,
-                autoContinued: true,
-                note: answer.notice,
-              };
-            } else {
-              const ansText = typeof answer === 'string' ? answer : answer?.text || 'User provided no answer.';
-              questionResult = { answer: ansText };
-            }
-
-            this.emit('tool_finished', { sessionId, callId: call.id, result: questionResult });
+          // Permission gating (Seam 6 → approvalGate.awaitApproval)
+          const granted = await awaitApproval(ctx, call);
+          if (!granted) {
+            const deniedResult = { error: `Tool call ${call.name} was denied by the user.` };
+            this.emit('tool_finished', { sessionId, callId: call.id, result: deniedResult });
             workingMessages.push({
               role: 'tool',
               toolCallId: call.id,
               toolName: call.name,
-              content: questionResult.autoContinued ? questionResult.note : JSON.stringify(questionResult),
+              content: JSON.stringify(deniedResult),
+            });
+            continue;
+          }
+
+          // Handle ask_user tool pausing (Seam 6 → approvalGate.awaitQuestion)
+          if (call.name === 'ask_user' && onQuestionNeeded) {
+            const q = await awaitQuestion(ctx, call);
+            this.emit('tool_finished', { sessionId, callId: call.id, result: q.result });
+            workingMessages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              toolName: call.name,
+              content: q.toolContent,
             });
             continue;
           }
