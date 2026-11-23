@@ -1,11 +1,9 @@
 import { EventEmitter } from 'events';
-import path from 'path';
 import { getProviderInstance, HarnessKeylessProvider } from './llm/providers.js';
 import { checkpointManager } from './checkpoint.js';
 import { agentMemory } from './memory.js';
 import { estimateContext } from './lib/contextBudget.js';
 import { getTieredMemory } from './lib/tieredMemory.js';
-import { getUserDataDir } from './lib/userIdentity.js';
 import { QuestionAutoContinue } from './lib/questionAutoContinue.js';
 import { toolOutputStore } from './lib/toolOutputStore.js';
 import { PluginHooks } from './lib/pluginHooks.js';
@@ -17,6 +15,12 @@ import { unwrapJsonToText, emptyArgumentsHint, formatJsonObjectToText } from './
 import { applySlashCommand } from './agent/slashCommands.js';
 import { steerConversation } from './agent/conversation.js';
 import { buildToolSchemaMap } from './agent/toolSchema.js';
+import {
+  recallProjectMemory,
+  createTieredMemory,
+  maybeCompactResident,
+  finalizeTieredMemory,
+} from './agent/memoryOrchestrator.js';
 import { buildSystemPrompt } from './agent/systemPromptBuilder.js';
 
 // Re-export the extracted formatting utilities so existing importers of this
@@ -152,58 +156,29 @@ export class AgentEngine extends EventEmitter {
     // Auto-recall project memory so prior decisions/conventions/facts ground
     // this run. Results are injected into the resident context; if none are
     // relevant the run proceeds untouched.
-    try {
-      const recallQuery = effectivePrompt || (history?.length ? String(history[0]?.content || '') : '');
-      const recalled = agentMemory.recall(recallQuery, {
-        limit: 8,
-        scope: path.basename(workspaceRoot) || workspaceRoot,
-        minImportance: 1,
-      });
-      if (recalled.success && recalled.results.length > 0) {
-        const lines = recalled.results.map(
-          r => `- ${r.content}${r.tags?.length ? ` [tags: ${r.tags.join(', ')}]` : ''}`,
-        );
-        workingMessages.unshift({ role: 'system', content: '[Recalled project memory]\n' + lines.join('\n') });
-        this.emit('memory_recalled', { sessionId, count: recalled.results.length });
-      }
-    } catch {}
+    recallProjectMemory({
+      agentMemory,
+      query: effectivePrompt,
+      history,
+      workspaceRoot,
+      workingMessages,
+      emit: this.emit.bind(this),
+      sessionId,
+    });
 
     // Tiered Sieve Memory: losslessly archive the conversation, then build a
     // bounded resident view, auto-compacting the oldest segments when the soft
     // token threshold is reached. Never loses the full conversation — the cold
     // archive persists it verbatim.
-    let tieredMemory = null;
-    try {
-      const maxContext =
-        pConfig?.contextWindow ||
-        this.configManager?.getSettings?.()?.globalModelDefaults?.contextWindow ||
-        this.configManager?.getSettings?.()?.contextLimit ||
-        128000;
-      const thresholdPct =
-        (this.configManager?.getSettings?.()?.globalModelDefaults?.autoCompactThreshold || 80) / 100;
-      const softLimit = Math.floor(maxContext * thresholdPct);
-
-      tieredMemory = getTieredMemory({
-        sessionId,
-        dataDir: path.join(getUserDataDir(workspaceRoot || process.cwd()), 'tiered'),
-        softLimit,
-        contextLimit: maxContext,
-      });
-      tieredMemory.ingest(workingMessages);
-      const residentStart = await tieredMemory.buildResident(workingMessages);
-      if (residentStart.compacted) {
-        workingMessages.length = 0;
-        workingMessages.push(...residentStart.messages);
-        this.emit('context_compacted', {
-          sessionId,
-          compaction: residentStart.compaction,
-          utilization: tieredMemory.utilization(workingMessages),
-        });
-      }
-    } catch {
-      // Tiered memory must never break the agent loop; degrade gracefully.
-      tieredMemory = null;
-    }
+    const tieredMemory = await createTieredMemory({
+      getTieredMemory,
+      sessionId,
+      workspaceRoot,
+      pConfig,
+      configManager: this.configManager,
+      workingMessages,
+      emit: this.emit.bind(this),
+    });
 
     let iterations = 0;
     const maxIterations = Number(this.configManager?.getSettings?.()?.maxRunIterations) || 25;
@@ -241,21 +216,13 @@ export class AgentEngine extends EventEmitter {
 
         // Auto-compact on the fly if the growing resident view (tool results
         // accumulate turn-over-turn) re-crosses the soft threshold.
-        if (tieredMemory && !runState.isCancelled) {
-          try {
-            const residentMid = await tieredMemory.buildResident(workingMessages);
-            if (residentMid.compacted) {
-              workingMessages.length = 0;
-              workingMessages.push(...residentMid.messages);
-              this.emit('context_compacted', {
-                sessionId,
-                compaction: residentMid.compaction,
-                utilization: tieredMemory.utilization(workingMessages),
-              });
-            }
-          } catch {
-            // ignore — streaming must proceed regardless
-          }
+        if (!runState.isCancelled) {
+          await maybeCompactResident({
+            tieredMemory,
+            workingMessages,
+            sessionId,
+            emit: this.emit.bind(this),
+          });
         }
 
         let currentAssistantText = '';
@@ -719,13 +686,7 @@ export class AgentEngine extends EventEmitter {
       checkpointManager.commitTurn();
 
       // Persist the final conversation into the lossless cold archive.
-      if (tieredMemory) {
-        try {
-          tieredMemory.ingest(workingMessages);
-        } catch {
-          // ignore
-        }
-      }
+      await finalizeTieredMemory({ tieredMemory, workingMessages });
 
       this.emit('run_finished', {
         sessionId,
