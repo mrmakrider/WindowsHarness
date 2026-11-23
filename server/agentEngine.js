@@ -6,7 +6,6 @@ import { estimateContext } from './lib/contextBudget.js';
 import { getTieredMemory } from './lib/tieredMemory.js';
 import { toolOutputStore } from './lib/toolOutputStore.js';
 import { PluginHooks } from './lib/pluginHooks.js';
-import { maskSecretsInObject } from './lib/security.js';
 import { costLedger } from './lib/costLedger.js';
 import { getLiveModeSystemPrompt, getStartTaskSchema, LiveModeAccess } from './lib/liveMode.js';
 import { RunRecovery } from './lib/runRecovery.js';
@@ -22,7 +21,7 @@ import {
 } from './agent/memoryOrchestrator.js';
 import { buildSystemPrompt } from './agent/systemPromptBuilder.js';
 import { createRunContext } from './agent/runContext.js';
-import { awaitApproval, awaitQuestion } from './agent/approvalGate.js';
+import { executeToolCalls } from './agent/toolExecutor.js';
 
 // Re-export the extracted formatting utilities so existing importers of this
 // module (e.g. tests/emptyArgumentsHint.test.js) are unaffected.
@@ -196,8 +195,15 @@ export class AgentEngine extends EventEmitter {
       runState,
       workingMessages,
       pMode,
+      pConfig,
       onApprovalNeeded,
       onQuestionNeeded,
+      allowSubagents,
+      activePlugins,
+      toolSchemaMap,
+      errorHistory,
+      toolOutputStore,
+      toolRegistry: this.toolRegistry,
       configManager: this.configManager,
       emit: this.emit.bind(this),
     });
@@ -447,158 +453,8 @@ export class AgentEngine extends EventEmitter {
           break;
         }
 
-        // Execute tool calls
-        for (const call of currentToolCalls) {
-          if (runState.isCancelled || runState.abortController?.signal?.aborted) break;
-
-          this.emit('tool_started', { sessionId, call });
-
-          // Permission gating (Seam 6 → approvalGate.awaitApproval)
-          const granted = await awaitApproval(ctx, call);
-          if (!granted) {
-            const deniedResult = { error: `Tool call ${call.name} was denied by the user.` };
-            this.emit('tool_finished', { sessionId, callId: call.id, result: deniedResult });
-            workingMessages.push({
-              role: 'tool',
-              toolCallId: call.id,
-              toolName: call.name,
-              content: JSON.stringify(deniedResult),
-            });
-            continue;
-          }
-
-          // Handle ask_user tool pausing (Seam 6 → approvalGate.awaitQuestion)
-          if (call.name === 'ask_user' && onQuestionNeeded) {
-            const q = await awaitQuestion(ctx, call);
-            this.emit('tool_finished', { sessionId, callId: call.id, result: q.result });
-            workingMessages.push({
-              role: 'tool',
-              toolCallId: call.id,
-              toolName: call.name,
-              content: q.toolContent,
-            });
-            continue;
-          }
-
-          // Check PluginHooks tool.before
-          try {
-            const beforeHook = await PluginHooks.invoke(activePlugins, 'tool.before', {
-              sessionId,
-              tool: call.name,
-              arguments: call.arguments,
-            });
-            if (beforeHook.denied) {
-              const hookDeniedResult = {
-                error: `Tool call '${call.name}' blocked by plugin hook: ${beforeHook.denied}`,
-              };
-              this.emit('tool_finished', { sessionId, callId: call.id, result: hookDeniedResult });
-              workingMessages.push({
-                role: 'tool',
-                toolCallId: call.id,
-                toolName: call.name,
-                content: JSON.stringify(hookDeniedResult),
-              });
-              continue;
-            }
-          } catch {}
-
-          // Normal Tool execution
-          let result;
-          try {
-            if (runState.isCancelled || runState.abortController?.signal?.aborted) {
-              result = { error: 'Action cancelled: agent stopped by user.', cancelled: true };
-            } else {
-              result = await this.toolRegistry.executeTool(call.name, call.arguments, {
-                fullAccess: pMode === 'FULL_ACCESS',
-                allowSubagents,
-                sessionId,
-                toolCallId: call.id,
-                signal: runState.abortController?.signal,
-              });
-            }
-          } catch (toolErr) {
-            if (toolErr.name === 'AbortError' || runState.isCancelled || runState.abortController?.signal?.aborted) {
-              result = { error: 'Action cancelled: agent stopped by user.', cancelled: true };
-            } else {
-              result = { error: toolErr.message };
-            }
-          }
-
-          if (runState.isCancelled || runState.abortController?.signal?.aborted) {
-            result = result || { error: 'Action cancelled: agent stopped by user.', cancelled: true };
-            this.emit('tool_finished', { sessionId, callId: call.id, result });
-            break;
-          }
-
-          this.emit('tool_finished', { sessionId, callId: call.id, result });
-
-          // Ported hint (upstream ToolFailurePolicy): when the tool sends empty
-          // arguments but its schema requires fields, prefix guidance to the
-          // tool result so the model learns what to supply on the next attempt.
-          // Mask secret-like patterns (API keys, tokens) before the result enters
-          // the model context or the tool output store, so credentials never leak
-          // into the conversation or the persisted store.
-          const maskedResult = maskSecretsInObject(result);
-          let toolContent = typeof maskedResult === 'string' ? maskedResult : JSON.stringify(maskedResult);
-          const hint = emptyArgumentsHint(call.name, call.arguments, toolSchemaMap.get(call.name));
-          if (hint) {
-            toolContent = typeof maskedResult === 'string' ? `${toolContent}\n\n${hint}` : toolContent;
-            if (typeof maskedResult !== 'string') {
-              toolContent = JSON.stringify({ ...maskedResult, agentHint: hint });
-            }
-          }
-
-          // Persist full untruncated output in toolOutputStore
-          toolOutputStore.set(call.id, toolContent, sessionId);
-
-          // Truncate for model if exceeding budget (upstream ContextHygiene.kt)
-          const adaptiveSettings = this.configManager?.getSettings()?.adaptiveMediaRouting || {};
-          const autoTrunc = adaptiveSettings.autoTruncateLargeOutput !== false;
-          const maxCtx = pConfig?.contextWindow ||
-            this.configManager?.getSettings()?.globalModelDefaults?.contextWindow ||
-            128000;
-          const truncateLimit = autoTrunc
-            ? Math.max(3000, Math.min(16000, Math.floor(maxCtx * 0.2)))
-            : 32000;
-          const modelToolContent = toolOutputStore.truncateForModel(toolContent, truncateLimit, call.id);
-
-          workingMessages.push({
-            role: 'tool',
-            toolCallId: call.id,
-            toolName: call.name,
-            content: modelToolContent,
-          });
-
-          // Check PluginHooks tool.after
-          try {
-            const afterHook = await PluginHooks.invoke(activePlugins, 'tool.after', {
-              sessionId,
-              tool: call.name,
-              arguments: call.arguments,
-              result,
-            });
-            if (afterHook.instructions) {
-              workingMessages.push({
-                role: 'user',
-                content: `[Plugin Notice: ${afterHook.instructions}]`,
-              });
-            }
-          } catch {}
-
-          // Loop Detection & Self-Correction
-          if (result && result.error) {
-            const errKey = `${call.name}:${result.error}`;
-            errorHistory.push(errKey);
-            if (errorHistory.length > 6) errorHistory.shift();
-
-            if (errorHistory.length >= 3 && errorHistory.slice(-3).every(e => e === errKey)) {
-              workingMessages.push({
-                role: 'user',
-                content: `[SYSTEM NOTICE: Self-Correction Directive] Tool '${call.name}' has failed 3 consecutive times with error: "${result.error}". Stop repeating this action. Reflect on why it failed, inspect your assumptions, or use an alternative tool.`,
-              });
-            }
-          }
-        }
+        // Execute tool calls (seam 7 → toolExecutor.executeToolCalls)
+        await executeToolCalls(ctx, currentToolCalls);
 
         // Drain any user messages injected during tool execution before next iteration
         if (runState.pendingInjections && runState.pendingInjections.length > 0) {
