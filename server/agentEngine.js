@@ -18,6 +18,8 @@ import { costLedger } from './lib/costLedger.js';
 import { getLiveModeSystemPrompt, getStartTaskSchema, LiveModeAccess } from './lib/liveMode.js';
 import { RunRecovery } from './lib/runRecovery.js';
 import { unwrapJsonToText, emptyArgumentsHint, formatJsonObjectToText } from './lib/formatUtils.js';
+import { applySlashCommand } from './agent/slashCommands.js';
+import { steerConversation } from './agent/conversation.js';
 
 // Re-export the extracted formatting utilities so existing importers of this
 // module (e.g. tests/emptyArgumentsHint.test.js) are unaffected.
@@ -369,58 +371,14 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
         this.configManager?.get?.('resumePrompt') || this.configManager?.getSettings?.()?.resumePrompt,
       );
     }
-    if (effectivePrompt.startsWith('/')) {
-      const parts = effectivePrompt.trim().split(/\s+/);
-      const cmd = parts[0].toLowerCase();
-      const rest = parts.slice(1).join(' ');
-
-      if (cmd === '/test') {
-        effectivePrompt = `Execute the project test suite using tool 'run_tests'${rest ? ` with custom command: "${rest}"` : ''}. Analyze any failures and report a clear summary.`;
-      } else if (cmd === '/review') {
-        aMode = 'REVIEWER';
-        effectivePrompt = `Perform a comprehensive code review on the active workspace. Run 'git_diff', 'secret_scan', and 'code_lint' to audit changes and code quality. Provide clear findings and fixes.${rest ? ` Additional instructions: ${rest}` : ''}`;
-      } else if (cmd === '/plan') {
-        aMode = 'ARCHITECT';
-        effectivePrompt = `Architect and formulate a step-by-step implementation plan for: ${rest || 'the current feature/task'}. Inspect code with repomap, symbol_search, and read_file. Record steps with todo_write. Do not execute file edits yet.`;
-      } else if (cmd === '/doctor') {
-        effectivePrompt = `Run diagnostic self-tests using the 'doctor' tool and 'system_info'. Check PowerShell, Node, Git, memory, and repository health.`;
-      } else if (cmd === '/skill') {
-        const skillId = parts[1];
-        const skillArgs = parts.slice(2).join(' ');
-        effectivePrompt = `Call 'skill_execute' for skillId '${skillId}'. Apply its full methodology to accomplish: ${skillArgs || 'the requested task'}.`;
-      } else if (cmd === '/research') {
-        aMode = 'RESEARCHER';
-        effectivePrompt = `Research technical documentation, official libraries, and best practices for: ${rest}. Synthesize findings with citations and code examples.`;
-      } else if (cmd === '/image' || cmd === '/img' || cmd === '/draw') {
-        effectivePrompt = `Use the 'generate_image' tool to generate an image for: "${rest || 'creative artwork'}". Return the generated file path and markdown preview.`;
-      } else if (cmd === '/video' || cmd === '/vid') {
-        effectivePrompt = `Use the 'generate_video' tool to generate a video for: "${rest || 'cinematic motion clip'}". Return the generated video file path and preview.`;
-      } else if (cmd === '/help') {
-        effectivePrompt = `Provide a concise, helpful summary of Windows Harness capabilities, slash commands (/test, /review, /plan, /doctor, /skill, /research, /image, /video), personas, and the Skills Library.`;
-      }
+    const slash = applySlashCommand(effectivePrompt);
+    if (slash) {
+      effectivePrompt = slash.prompt;
+      if (slash.mode) aMode = slash.mode;
     }
 
     // Adaptive Conversation Type Steering
-    if (!effectivePrompt.startsWith('/')) {
-      if (conversationType === 'image') {
-        effectivePrompt = `Use the 'generate_image' tool to create the image requested by the user: "${effectivePrompt}". Return the generated file path and preview.`;
-      } else if (conversationType === 'video') {
-        effectivePrompt = `Use the 'generate_video' tool to create the video clip requested by the user: "${effectivePrompt}". Return the generated video file path and preview.`;
-      } else if (conversationType === 'auto') {
-        const imgMatch =
-          effectivePrompt.match(
-            /^(?:please\s+)?(?:generate|create|draw|make|render)\s+(?:an?\s+)?(?:image|photo|picture|painting|illustration|logo|icon|drawing)\s+(?:of|showing|with|for)\s+(.+)$/i,
-          ) || effectivePrompt.match(/^(?:draw|paint)\s+(?:me\s+)?(?:an?\s+)?(.+)$/i);
-        const vidMatch = effectivePrompt.match(
-          /^(?:please\s+)?(?:generate|create|make|render)\s+(?:an?\s+)?(?:video|clip|animation|movie)\s+(?:of|showing|with|for)\s+(.+)$/i,
-        );
-        if (imgMatch) {
-          effectivePrompt = `Use the 'generate_image' tool to generate: "${imgMatch[1]}". Present the generated image file clearly.`;
-        } else if (vidMatch) {
-          effectivePrompt = `Use the 'generate_video' tool to generate video: "${vidMatch[1]}". Present the generated video file clearly.`;
-        }
-      }
-    }
+    effectivePrompt = steerConversation(conversationType, effectivePrompt);
 
     const provider = pConfig.id === 'harness' ? new HarnessKeylessProvider() : getProviderInstance(pConfig.type);
 
