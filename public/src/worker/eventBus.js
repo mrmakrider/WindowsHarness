@@ -6,7 +6,7 @@
  * bus keyed by their `type`. One handler throwing never breaks the others.
  */
 
-export function createEventBus({ onError = () => {} } = {}) {
+export function createEventBus({ onError = () => {}, onEmit = () => {} } = {}) {
   const handlers = new Map();
 
   function on(type, fn) {
@@ -36,6 +36,7 @@ export function createEventBus({ onError = () => {} } = {}) {
   }
 
   function emit(type, payload) {
+    onEmit(type, payload);
     const set = handlers.get(type);
     if (!set) return false;
     for (const fn of [...set]) {
