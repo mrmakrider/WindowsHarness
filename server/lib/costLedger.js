@@ -2,13 +2,17 @@
  * costLedger.js — Token usage & cost tracking for LLM calls.
  *
  * Provider/model-agnostic accounting layer. Records every generation
- * (tokens in/out + estimated USD) to a JSON ledger that is persisted so
- * usage is available across restarts. Reports totals per provider/model
+ * (tokens in/out + estimated USD) to a SQLite-backed ledger (WAL journal mode)
+ * so usage is available across restarts. Reports totals per provider/model
  * and for a rolling window.
+ *
+ * Neon P1-3: previously JSON-file backed; migrated to `SqliteStore`. The public
+ * API is unchanged: `new CostLedger(file|null, maxEntries)`, `record`, `status`,
+ * `reset`. Passing `null` uses an in-memory database (no persistence).
  */
-
 import fs from 'fs';
 import path from 'path';
+import { SqliteStore } from './sqliteStore.js';
 
 // Per-1K-token prices (USD). Fallbacks give rough per-call estimates
 // when a model isn't in the table. [input, output] per 1K tokens.
@@ -35,6 +39,18 @@ const MODEL_PRICES = {
 
 const DEFAULT_PRICE = [0.0004, 0.0016]; // generic OpenAI-ish fallback
 
+const MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS entries (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     provider TEXT NOT NULL,
+     model TEXT NOT NULL,
+     input_tokens INTEGER NOT NULL DEFAULT 0,
+     output_tokens INTEGER NOT NULL DEFAULT 0,
+     cost_usd REAL NOT NULL DEFAULT 0,
+     ts TEXT NOT NULL
+   );`,
+];
+
 /**
  * Estimate USD cost for a model + token counts.
  * @param {string} model
@@ -49,30 +65,44 @@ export function estimateCost(model, inputTokens, outputTokens) {
 
 export class CostLedger {
   /**
-   * @param {string} [file] path to ledger JSON
+   * @param {string|null} [file] SQLite database path (or null for in-memory)
    * @param {number} [maxEntries] cap on retained entries (rolling window)
    */
   constructor(file, maxEntries = 2000) {
-    this.file = file || null;
     this.maxEntries = maxEntries;
-    this.entries = [];
-    if (this.file) this.load();
+    this.store = new SqliteStore(file, { migrations: MIGRATIONS });
   }
 
-  load() {
+  /**
+   * One-time import of a legacy JSON ledger (pre P1-3) into this SQLite store.
+   * Only runs when the table is empty and the file exists — safe to call on
+   * every boot.
+   * @param {string} jsonPath
+   */
+  seedFromJsonFile(jsonPath) {
+    if (!jsonPath) return;
     try {
-      if (this.file && fs.existsSync(this.file)) {
-        const raw = JSON.parse(fs.readFileSync(this.file, 'utf-8'));
-        if (Array.isArray(raw.entries)) this.entries = raw.entries;
+      if (!fs.existsSync(jsonPath)) return;
+      const { count } = this.store.get('SELECT COUNT(*) AS count FROM entries');
+      if (count > 0) return;
+      const raw = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+      if (!Array.isArray(raw.entries)) return;
+      const ins = this.store.prepare(
+        'INSERT INTO entries (provider, model, input_tokens, output_tokens, cost_usd, ts) VALUES (?,?,?,?,?,?)',
+      );
+      for (const e of raw.entries) {
+        ins.run(
+          e.provider || 'unknown',
+          e.model || 'unknown',
+          e.inputTokens || 0,
+          e.outputTokens || 0,
+          e.costUsd || 0,
+          e.ts || new Date().toISOString(),
+        );
       }
-    } catch (e) {}
-  }
-
-  persist() {
-    if (!this.file) return;
-    try {
-      fs.writeFileSync(this.file, JSON.stringify({ entries: this.entries }, null, 2), 'utf-8');
-    } catch (e) {}
+    } catch {
+      /* ignore */
+    }
   }
 
   /**
@@ -98,58 +128,81 @@ export class CostLedger {
       costUsd: Number(costUsd.toFixed(6)),
       ts: rec.ts || new Date().toISOString(),
     };
-    this.entries.push(entry);
-    if (this.entries.length > this.maxEntries) {
-      this.entries = this.entries.slice(-this.maxEntries);
-    }
-    this.persist();
+
+    this.store.exec(
+      'INSERT INTO entries (provider, model, input_tokens, output_tokens, cost_usd, ts) VALUES (?,?,?,?,?,?)',
+      [entry.provider, entry.model, entry.inputTokens, entry.outputTokens, entry.costUsd, entry.ts],
+    );
+
+    // Rolling window cap: drop oldest rows past maxEntries.
+    this.store.exec('DELETE FROM entries WHERE id NOT IN (SELECT id FROM entries ORDER BY id DESC LIMIT ?)', [
+      this.maxEntries,
+    ]);
     return entry;
   }
 
   status() {
-    let totalInput = 0;
-    let totalOutput = 0;
-    let totalCost = 0;
+    const row = this.store.get(
+      `SELECT COUNT(*) AS totalCalls,
+              COALESCE(SUM(input_tokens),0) AS totalInputTokens,
+              COALESCE(SUM(output_tokens),0) AS totalOutputTokens,
+              COALESCE(SUM(cost_usd),0) AS totalCostUsd
+       FROM entries`,
+    );
+    const totalInput = row.totalInputTokens;
+    const totalOutput = row.totalOutputTokens;
+    const totalCost = Number(row.totalCostUsd.toFixed(6));
+
     const byProvider = {};
+    for (const r of this.store.all(
+      `SELECT provider, COUNT(*) AS calls,
+              SUM(input_tokens) AS inputTokens,
+              SUM(output_tokens) AS outputTokens,
+              SUM(cost_usd) AS costUsd
+       FROM entries GROUP BY provider`,
+    )) {
+      byProvider[r.provider] = {
+        calls: r.calls,
+        inputTokens: r.inputTokens,
+        outputTokens: r.outputTokens,
+        costUsd: Number(Number(r.costUsd).toFixed(6)),
+      };
+    }
+
     const byModel = {};
-
-    for (const e of this.entries) {
-      totalInput += e.inputTokens;
-      totalOutput += e.outputTokens;
-      totalCost += e.costUsd;
-      byProvider[e.provider] = byProvider[e.provider] || { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
-      byProvider[e.provider].calls += 1;
-      byProvider[e.provider].inputTokens += e.inputTokens;
-      byProvider[e.provider].outputTokens += e.outputTokens;
-      byProvider[e.provider].costUsd += e.costUsd;
-
-      const key = `${e.provider}:${e.model}`;
-      byModel[key] = byModel[key] || { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
-      byModel[key].calls += 1;
-      byModel[key].inputTokens += e.inputTokens;
-      byModel[key].outputTokens += e.outputTokens;
-      byModel[key].costUsd += e.costUsd;
+    for (const r of this.store.all(
+      `SELECT provider, model, COUNT(*) AS calls,
+              SUM(input_tokens) AS inputTokens,
+              SUM(output_tokens) AS outputTokens,
+              SUM(cost_usd) AS costUsd
+       FROM entries GROUP BY provider, model`,
+    )) {
+      const key = `${r.provider}:${r.model}`;
+      byModel[key] = {
+        calls: r.calls,
+        inputTokens: r.inputTokens,
+        outputTokens: r.outputTokens,
+        costUsd: Number(Number(r.costUsd).toFixed(6)),
+      };
     }
 
     return {
-      totalCalls: this.entries.length,
+      totalCalls: row.totalCalls,
       totalInputTokens: totalInput,
       totalOutputTokens: totalOutput,
       totalTokens: totalInput + totalOutput,
-      totalCostUsd: Number(totalCost.toFixed(6)),
-      byProvider: Object.fromEntries(
-        Object.entries(byProvider).map(([k, v]) => [k, { ...v, costUsd: Number(v.costUsd.toFixed(6)) }]),
-      ),
-      byModel: Object.fromEntries(
-        Object.entries(byModel).map(([k, v]) => [k, { ...v, costUsd: Number(v.costUsd.toFixed(6)) }]),
-      ),
+      totalCostUsd: totalCost,
+      byProvider,
+      byModel,
     };
   }
 
   reset() {
-    this.entries = [];
-    this.persist();
+    this.store.exec('DELETE FROM entries');
   }
 }
 
-export const costLedger = new CostLedger(path.join(process.cwd(), '.harness-data', 'cost-ledger.json'));
+export const costLedger = new CostLedger(path.join(process.cwd(), '.harness-data', 'cost-ledger.db'));
+// One-time import of the legacy JSON ledger (if present) preserves historical
+// usage totals across the P1-3 migration.
+costLedger.seedFromJsonFile(path.join(process.cwd(), '.harness-data', 'cost-ledger.json'));
