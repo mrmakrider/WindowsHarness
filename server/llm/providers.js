@@ -1,22 +1,12 @@
 /* eslint-disable no-console */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isImageModel, isVideoModel, isMediaModel } from './catalog.js';
+import { formatOpenAiMessages } from './format.js';
 
-export function isImageModel(modelName) {
-  if (!modelName || typeof modelName !== 'string') return false;
-  return /image|flux|sdxl|diffusion|dreamshaper|leonardo|kolors|playground|stable-diffusion|dall-e|imagen|midjourney|ideogram|aurora|recraft|klein|schnell|agnes-image/i.test(
-    modelName,
-  );
-}
-
-export function isVideoModel(modelName) {
-  if (!modelName || typeof modelName !== 'string') return false;
-  return /video|veo|ltx|sora|cogvideo|runway|kling|minimax-video/i.test(modelName);
-}
-
-export function isMediaModel(modelName) {
-  return isImageModel(modelName) || isVideoModel(modelName);
-}
+// Re-export extracted helper modules so existing importers of this module's
+// public surface are unaffected (Neon P1-2 llm/router+adapters).
+export { isImageModel, isVideoModel, isMediaModel, formatOpenAiMessages };
 
 export class LlmProvider {
   /**
@@ -275,62 +265,6 @@ export class LlmProvider {
       delta: `\n\n<video controls class="chat-image-element" style="max-width:100%;border-radius:10px;background:#000;" src="${mediaUrl}"></video>\n\n**Video Generated Successfully**\n- **Model**: \`${model}\`\n- **Prompt**: *${prompt}*\n- [Download Video](${mediaUrl})\n`,
     });
   }
-}
-
-/**
- * Strict chat templates (Qwen3.5/3.6 on SGLang/vLLM) reject any request with
- * a role=system message after index 0 ("System message must be at the beginning").
- * Chat history can legitimately carry system notes (compaction summaries, run notices),
- * so fold them into the leading prompt and keep exactly one system message, at index 0.
- * Ref: Upstream commit 2c7cb66b / PR #91.
- */
-export function formatOpenAiMessages(systemPrompt, messages) {
-  const systemNotes = messages
-    .filter(m => m.role === 'system')
-    .map(m => (typeof m.content === 'string' ? m.content.trim() : JSON.stringify(m.content)))
-    .filter(Boolean);
-
-  const fullSystemPrompt = [
-    (systemPrompt || '').trim(),
-    systemNotes.length > 0
-      ? `\n\n[Notes recorded by the app earlier in this conversation]\n${systemNotes.join('\n\n')}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join('');
-
-  const history = messages.filter(m => m.role !== 'system');
-
-  return [
-    ...(fullSystemPrompt ? [{ role: 'system', content: fullSystemPrompt }] : []),
-    ...history.map(m => {
-      if (m.role === 'tool') {
-        return {
-          role: 'tool',
-          tool_call_id: m.toolCallId || 'call_0',
-          content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-        };
-      }
-      if (m.role === 'assistant' && m.toolCalls && m.toolCalls.length > 0) {
-        return {
-          role: 'assistant',
-          content: m.content || '',
-          tool_calls: m.toolCalls.map(tc => ({
-            id: tc.id,
-            type: 'function',
-            function: {
-              name: tc.name,
-              arguments: typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments),
-            },
-          })),
-        };
-      }
-      return {
-        role: m.role,
-        content: m.content || '',
-      };
-    }),
-  ];
 }
 
 export class HarnessKeylessProvider extends LlmProvider {
