@@ -21,6 +21,7 @@
     "lint": "eslint server/ public/ tests/ protocol/",
     "lint:fix": "eslint --fix server/ public/ tests/ protocol/",
     "tsc": "tsc --noEmit",
+    "budget": "node scripts/budget-check.mjs",
     "assess": "node scripts/self-assessment.mjs",
     "assess:write": "node scripts/self-assessment.mjs --write",
     "llm:ask": "node scripts/llm-call.mjs",

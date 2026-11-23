@@ -17,6 +17,7 @@ import path from 'path';
 import fs from 'fs';
 import cors from 'cors';
 import { getCookie, getUserByToken, AUTH_COOKIE } from './lib/auth.js';
+import { cspMiddleware } from './security/csp.js';
 import { chatbridgeRouter } from '../chatbridge/src/harness-router.js';
 import backupRouter from './routes/backup.routes.js';
 import { createGitRouter } from './routes/git.routes.js';
@@ -118,22 +119,10 @@ export function createApp(deps) {
   app.use('/api/sessions', requireAuth);
   app.use('/api/history', requireAuth);
 
-  // Permissive Content-Security-Policy supporting local developer tools, agent viewports, and eval.
-  app.use((req, res, next) => {
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: ws: wss: http: https:; " +
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https:; " +
-        "script-src-elem 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https:; " +
-        "worker-src 'self' blob:; " +
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https:; " +
-        "font-src 'self' https://fonts.gstatic.com data: https:; " +
-        "img-src 'self' data: blob: http: https:; " +
-        "connect-src 'self' ws: wss: http: https:; " +
-        "frame-src 'self' * blob: data:;",
-    );
-    next();
-  });
+  // Content-Security-Policy (Phase 4 · T4.1). Permissive by default to keep
+  // the legacy inline-script/onclick app working; set HARNESS_CSP_MODE=strict
+  // to also emit the strict policy as Report-Only (see server/security/csp.js).
+  app.use(cspMiddleware({ mode: process.env.HARNESS_CSP_MODE || 'permissive' }));
 
   // Health / liveness endpoint (excluded from rate limiting).
   app.get('/healthz', (req, res) => {
