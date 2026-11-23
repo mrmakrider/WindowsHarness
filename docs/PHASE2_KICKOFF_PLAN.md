@@ -65,16 +65,21 @@ public/src/render/
 ## 5. Slice plan (each slice is a milestone with invariants + regression gates)
 
 ### Slice 0 — Foundation: sanitizer + render test harness
-- [ ] Add `sanitize.js` (DOMPurify configured with a project allow-list).
-- [ ] Add `escape.js`; move existing `escapeHtml` into it (export kept for the
-      classic scripts until they migrate).
-- [ ] Create `tests/render/` harness for pure render functions.
-- [ ] **Audit:** run the 600+ `innerHTML` grep; classify each site as
-      (a) trusted-static, (b) escapeHtml-escaped, (c) unsafe/unvalidated.
-      Report the (c) list — those are the first to route through `sanitize`.
+- [x] Add `public/src/render/sanitize.js` (single boundary; fail-closed until an
+      implementation is injected; adopts a global DOMPurify when present).
+- [x] Add `public/src/render/escape.js` (`escapeHtml`/`escapeAttr`/`escapeJs`);
+      classic scripts keep their local `escapeHtml` until they migrate.
+- [x] Create `tests/render/` harness for pure render functions (10 tests: escape
+      + sanitize fail-closed/injection/determinism).
+- [x] **Audit (inventory):** per-file `innerHTML` counts compiled →
+      `docs/render-innerhtml-audit.md` (~200 sites across 18 scripts; index.html
+      has 24 inline `<script>` blocks). Site-by-site (a)/(b)/(c) tagging is the
+      immediate next task; all (c) sites route through `sanitize` first.
 - **Invariants:** sanitizer is the only module that may output raw HTML from
   untrusted input; all render tests green.
 - **Gate:** `npm run build:ui` + `node --test` green; no existing UI change.
+- **Next (D2):** install/configure DOMPurify, `configureSanitizer(...)` it, and
+  tag the 200 sites.
 
 ### Slice 1 — Extract markdown renderer (highest leverage, most reuse)
 - [ ] Move `renderMarkdown` out of `rendering.js` into `render/markdown.js` as a
