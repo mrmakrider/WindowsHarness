@@ -8,6 +8,7 @@ import { McpReconnectPolicy, defaultStatusPath } from './lib/mcpReconnectPolicy.
 import { sanitizeComponent, toolName, resolveRawToolName } from './lib/mcpNames.js';
 import { parse } from './lib/mcpConfigParser.js';
 import { secureStore, secureLoad } from './lib/dpapi.js';
+import { KeyedLock } from './lib/keyedLock.js';
 
 export { sanitizeComponent, toolName, resolveRawToolName };
 
@@ -111,8 +112,9 @@ export class McpManager {
     this.ensureDataDir();
     // Live client instances: id -> { client: McpClient, tools: [], connected, error }
     this.liveClients = new Map();
-    // Per-server connect lock to prevent duplicate spawns.
-    this.connectLocks = new Map();
+    // Per-server keyed lock (timeout-aware) to prevent duplicate spawns and to
+    // isolate a hung server/refresh so it cannot block other servers.
+    this.locks = new KeyedLock();
     // OAuth challenges from last 401 (serverId -> resource_metadata url)
     this.authChallenges = new Map();
     // Pending OAuth handshake (serverName, state, verifier, context)
@@ -135,12 +137,12 @@ export class McpManager {
     if (!fs.existsSync(DATA_DIR)) {
       try {
         fs.mkdirSync(DATA_DIR, { recursive: true });
-      } catch (e) {}
+      } catch {}
     }
     if (!fs.existsSync(MCP_FILE)) {
       try {
         fs.writeFileSync(MCP_FILE, JSON.stringify(DEFAULT_MCP_SERVERS, null, 2), 'utf-8');
-      } catch (e) {}
+      } catch {}
     }
   }
 
@@ -210,19 +212,22 @@ export class McpManager {
         if (live && live.connected) {
           s.status = 'connected';
           s.toolsCount = live.tools ? live.tools.length : s.toolsCount;
-        } else if (live && live.error) {
-          s.status = 'error';
-          s.error = live.error;
         } else if (this.authChallenges.has(s.id)) {
+          // A pending OAuth challenge outranks a stale connection error so the
+          // UI surfaces the Authenticate action (otherwise a one-off 401 would
+          // leave the server stuck in an error state with no way to authorize).
           s.status = 'auth';
           s.error = 'Authorization required. Tap Authenticate to connect your account.';
           s.needsAuth = true;
+        } else if (live && live.error) {
+          s.status = 'error';
+          s.error = live.error;
         } else if (s.enabled && s.type !== 'builtin') {
           s.status = s.status === 'connected' ? 'idle' : s.status;
         }
       }
       return servers;
-    } catch (e) {
+    } catch {
       return DEFAULT_MCP_SERVERS;
     }
   }
@@ -330,23 +335,17 @@ export class McpManager {
   // ------------------------------------------------------------------
 
   _lockFor(id) {
-    let lock = this.connectLocks.get(id);
-    if (!lock) {
-      lock = Promise.resolve();
-      this.connectLocks.set(id, lock);
-    }
-    return lock;
+    // Compatibility shim — exposes the current lock chain promise for `id`.
+    return this.locks.withLock(id, () => Promise.resolve()).catch(() => undefined);
   }
 
-  _withLock(id, fn) {
-    const prev = this.connectLocks.get(id) || Promise.resolve();
-    const next = prev
-      .then(() => fn())
-      .finally(() => {
-        if (this.connectLocks.get(id) === next) this.connectLocks.delete(id);
-      });
-    this.connectLocks.set(id, next);
-    return next;
+  /**
+   * Exclusive per-server work, with a safety timeout so a hung operation (e.g.
+   * a wedged OAuth refresh or slow stdio server) cannot hold a server's lock
+   * forever and block later connect attempts.
+   */
+  _withLock(id, fn, { timeoutMs = 30000 } = {}) {
+    return this.locks.withLock(id, fn, { timeoutMs });
   }
 
   // ------------------------------------------------------------------
@@ -438,7 +437,7 @@ export class McpManager {
       this.liveClients.set(cfg.id, { client, connected: false, tools: [], error: err.message });
       try {
         await client.close();
-      } catch (e) {}
+      } catch {}
       const e = new Error(`Failed to connect MCP server '${cfg.id}': ${err.message}`);
       e.isAuth = isAuth;
       throw e;
@@ -504,7 +503,7 @@ export class McpManager {
     if (!live) return { success: true, serverId: id, status: 'idle' };
     try {
       await live.client.close();
-    } catch (e) {}
+    } catch {}
     this.liveClients.delete(id);
     return { success: true, serverId: id, status: 'idle' };
   }
@@ -542,22 +541,31 @@ export class McpManager {
 
   async connectEnabled(workspaceRoot = process.cwd()) {
     const servers = this.mergedServers(workspaceRoot);
-    const results = [];
+    const tasks = [];
     for (const s of servers) {
       if (!s.enabled) continue;
       if (s.source === 'workspace' && !this.isWorkspaceApproved(workspaceRoot)) {
-        results.push({ serverId: s.id, ok: false, blocked: true, error: s.blockedReason });
+        tasks.push(
+          Promise.resolve({ serverId: s.id, ok: false, blocked: true, error: s.blockedReason }),
+        );
         continue;
       }
       if (s.type === 'builtin') continue;
-      try {
-        const r = await this.connectServer(s.id);
-        results.push({ serverId: s.id, ok: true, ...r });
-      } catch (err) {
-        results.push({ serverId: s.id, ok: false, error: err.message, isAuth: err.isAuth === true });
-      }
+      // Run connects concurrently (each guarded by its own keyed lock + timeout)
+      // so a hung server cannot block the connects of every other server.
+      tasks.push(
+        this
+          .connectServer(s.id)
+          .then(r => ({ serverId: s.id, ok: true, ...r }))
+          .catch(err => ({
+            serverId: s.id,
+            ok: false,
+            error: err.message,
+            isAuth: err.isAuth === true,
+          })),
+      );
     }
-    return results;
+    return (await Promise.all(tasks)).filter(Boolean);
   }
 
   // ------------------------------------------------------------------
