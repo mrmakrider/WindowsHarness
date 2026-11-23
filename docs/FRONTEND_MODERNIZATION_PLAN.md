@@ -348,6 +348,15 @@ Each phase is structured with explicit **Prerequisites**, **Tasks** (mapped to R
 - [ ] **T1.6 — Unit tests for core substrate (Q1, Q6).** Vitest suites for `sessionFsm`, `apiClient`, `eventLogDb`, `transport.worker` reconnect/queue (≥ 80% statement coverage).
 
 **Phase 1 exit criteria:** chat send/stream, cancellation, and settings load/save run end-to-end through `apiClient`, `transport.worker`, `sessionFsm`, and IndexedDB; two browser tabs share a single WebSocket and stay synchronized; unit tests pass with ≥ 80% coverage.
+
+**Status (committed, additive):** the Phase 1 substrate now exists as pure, tested modules — `protocol/` (contract + binary frames), `SessionFsm`, `apiClient`, `eventBus` + `transport`, `eventLogDb` (+ memory/IndexedDB backends), `workerCore` + `bridge` + `transport.worker`, and a `substrate` composition facade behind feature flags. What remains is the **behavioral cutover**: wiring these into the live classic UI slice-by-slice under flags, verified by running the app.
+
+Cutover checklist (runtime-verified):
+- [ ] **T1.5a** bootstrap: load `substrate`; create worker bridge; respect feature flags.
+- [ ] **T1.5b** connection: route WS through `transport`/bridge, keep legacy fallback.
+- [ ] **T1.5c** agent: drive per-session `SessionFsm` and consume bus events.
+- [ ] **T1.5d** auth: replace the global `fetch` monkey-patch with `apiClient`.
+- [ ] **T1.5e** persistence: append sessions/events to `eventLogDb` (IndexedDB).
 ### Phase 2 — Component library & off-thread sanitized rendering
 
 **Goal:** break up `index.html` (3,578 lines) and `rendering.js` into encapsulated, testable components with a strict single-boundary sanitizer. **Prerequisites:** Phase 1 complete.
