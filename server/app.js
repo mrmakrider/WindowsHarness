@@ -219,6 +219,19 @@ export function createApp(deps) {
     }),
   );
 
+  // Serve the shared protocol/ package (repo root) so the ESM migration
+  // modules (public/src/**) can resolve `protocol/index.js` in the browser.
+  app.use(
+    '/protocol',
+    express.static(path.join(rootDir, 'protocol'), {
+      etag: false,
+      maxAge: 0,
+      setHeaders: res => {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      },
+    }),
+  );
+
   // Fallback for unmatched API routes.
   app.use('/api/*', (req, res) => {
     console.log(`[HTTP 404] API route not found: ${req.method} ${req.originalUrl}`);

@@ -352,7 +352,7 @@ Each phase is structured with explicit **Prerequisites**, **Tasks** (mapped to R
 **Status (committed, additive):** the Phase 1 substrate now exists as pure, tested modules — `protocol/` (contract + binary frames), `SessionFsm`, `apiClient`, `eventBus` + `transport`, `eventLogDb` (+ memory/IndexedDB backends), `workerCore` + `bridge` + `transport.worker`, and a `substrate` composition facade behind feature flags. What remains is the **behavioral cutover**: wiring these into the live classic UI slice-by-slice under flags, verified by running the app.
 
 Cutover checklist (runtime-verified):
-- [ ] **T1.5a** bootstrap: load `substrate`; create worker bridge; respect feature flags.
+- [x] **T1.5a** bootstrap: load `substrate`; create worker bridge; respect feature flags (verified in-browser: flag `harness.migration.worker=1` loads `window.__harnessSubstrate__` without disturbing legacy globals; `/protocol` mount added so the ESM graph resolves).
 - [ ] **T1.5b** connection: route WS through `transport`/bridge, keep legacy fallback.
 - [ ] **T1.5c** agent: drive per-session `SessionFsm` and consume bus events.
 - [ ] **T1.5d** auth: replace the global `fetch` monkey-patch with `apiClient`.
