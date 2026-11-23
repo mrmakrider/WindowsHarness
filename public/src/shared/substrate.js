@@ -38,6 +38,73 @@ export function createSubstrate({
     return eventLog.append(collection, record);
   }
 
+  // Map real engine event names -> per-session FSM transitions (T1.5c).
+  const FSM_EVENT_MAP = {
+    start_run: 'start',
+    run_started: 'start',
+    session_started: 'start',
+    agent_tool_start: 'tool_start',
+    agent_tool_finish: 'tool_finish',
+    tool_finished: 'tool_finish',
+    agent_done: 'finish',
+    run_finished: 'finish',
+    session_complete: 'finish',
+    agent_error: 'error',
+    run_error: 'error',
+    cancel_run: 'cancel',
+    run_cancelled: 'cancel',
+    compact_start: 'compact_start',
+    compact_done: 'compact_done',
+    resolve_approval: 'resolve_approval',
+    resolve_question: 'resolve_question',
+  };
+  const APPROVAL_EVENTS = new Set([
+    'approval_needed',
+    'approval_requested',
+    'browser_approval_prompt',
+    'browser_action_required',
+  ]);
+  const QUESTION_EVENTS = new Set(['question_needed', 'question_prompt', 'ask_question']);
+  const START_CONFIRM = new Set([
+    'agent_text',
+    'agent_thinking',
+    'agent_tool_start',
+    'run_started',
+    'session_started',
+  ]);
+
+  /**
+   * Reflect a real engine event onto the per-session FSM. Safe no-op when no
+   * sessionId is present or when the transition is illegal.
+   */
+  function observe(type, payload = {}) {
+    const sid = payload.sessionId || payload.session_id;
+    if (typeof type !== 'string') return null;
+    if (!sid) return null;
+    const fsm = fsmFor(sid);
+    if (fsm.isTerminal) {
+      if (type === 'reset_session') fsm.reset(type);
+      return fsm.state;
+    }
+    const ev = FSM_EVENT_MAP[type];
+    if (ev) {
+      fsm.transition(ev, type);
+      return fsm.state;
+    }
+    if (APPROVAL_EVENTS.has(type)) {
+      fsm.transition('approval_needed', type);
+      return fsm.state;
+    }
+    if (QUESTION_EVENTS.has(type)) {
+      fsm.transition('question_needed', type);
+      return fsm.state;
+    }
+    if (fsm.state === 'idle' && START_CONFIRM.has(type)) {
+      fsm.transition('start', type);
+    }
+    return fsm.state;
+  }
+
   function send(type, payload) {
     if (bridge) return bridge.send(type, payload);
     return Promise.resolve(false);
@@ -55,6 +122,7 @@ export function createSubstrate({
     flags,
     init,
     fsmFor,
+    observe,
     recordEvent,
     send,
     dispose,

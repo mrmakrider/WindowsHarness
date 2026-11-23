@@ -25,11 +25,22 @@ function connectLegacySocket() {
   ws.onmessage = event => {
     try {
       const { type, payload } = JSON.parse(event.data);
+      observeMigrationEvent(type, payload);
       handleServerEvent(type, payload);
     } catch (e) {
       console.error('Failed to parse WebSocket message:', e);
     }
   };
+}
+
+// Feed every inbound event to the Phase 1 substrate (T1.5c) when available.
+// Non-throwing; no-ops when the migration is not active.
+function observeMigrationEvent(type, payload) {
+  try {
+    if (window.__harnessSubstrate__ && typeof window.__harnessSubstrate__.observe === 'function') {
+      window.__harnessSubstrate__.observe(type, payload);
+    }
+  } catch { /* observer must never break the socket loop */ }
 }
 
 // Migration socket (T1.5b): route through the worker transport bridge when the
@@ -63,6 +74,7 @@ function connectWebSocket() {
       ws.onmessage = event => {
         try {
           const { type, payload } = JSON.parse(event.data);
+          observeMigrationEvent(type, payload);
           handleServerEvent(type, payload);
         } catch (e) {
           console.error('Failed to parse WebSocket message:', e);

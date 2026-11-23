@@ -98,6 +98,46 @@ test('substrate composes bus, per-session FSM, event log, and bridge', async () 
   substrate.dispose();
 });
 
+test('substrate.observe maps engine events to per-session FSM transitions', async () => {
+  class FakeWorker {
+    constructor() {
+      this.posted = [];
+      this.onmessage = null;
+    }
+    postMessage(msg) {
+      this.posted.push(msg);
+    }
+    emitWorkerReady() {
+      if (this.onmessage) this.onmessage({ data: { type: 'worker_ready' } });
+    }
+    terminate() {}
+  }
+  const worker = new FakeWorker();
+  const bridge = createWorkerBridge({ workerFactory: () => worker });
+  worker.emitWorkerReady();
+  const substrate = createSubstrate({ bridge });
+  await substrate.init();
+
+  assert.equal(substrate.observe('run_started', { sessionId: 's1' }), 'streaming');
+  assert.equal(substrate.observe('agent_tool_start', { sessionId: 's1' }), 'tool_running');
+  assert.equal(substrate.observe('agent_tool_finish', { sessionId: 's1' }), 'streaming');
+
+  const seen = [];
+  substrate.events.on('fsm_transition', t => seen.push(t));
+  assert.equal(substrate.observe('agent_error', { sessionId: 's1' }), 'error');
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0], { from: 'streaming', to: 'error', reason: 'agent_error' });
+
+  // terminal accepts only reset
+  assert.equal(substrate.observe('agent_done', { sessionId: 's1' }), 'error');
+  assert.equal(substrate.observe('reset_session', { sessionId: 's1' }), 'idle');
+
+  // lazy start on the first streaming-ish event
+  assert.equal(substrate.observe('agent_text', { sessionId: 's2' }), 'streaming');
+  // no sessionId -> no-op
+  assert.equal(substrate.observe('agent_text', {}), null);
+});
+
 test('substrate works without bridge/eventLog (safe path)', async () => {
   const substrate = createSubstrate({});
   await substrate.init();
