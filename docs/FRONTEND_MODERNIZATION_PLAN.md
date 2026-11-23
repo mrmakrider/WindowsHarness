@@ -400,19 +400,19 @@ Cutover checklist (runtime-verified):
 - [ ] **T5.1 — Tiling / docking workspace & browser PiP (A8, I9).** Resizable split-pane layout manager (Chat + Diff + Terminal presets, drag-to-resize dividers, saved per user). Floating, draggable Picture-in-Picture mini-view for `panel-preview` so users can watch browser automation while editing/chatting.
 - [ ] **T5.2 — Inline approval diffs & scoped session policies (I12).** Enhance `PermissionGateCard` to render inline unified/split mini-diffs for file mutations and parsed risk badges for shell commands. One-click session policy buttons ("Allow npm test this session", "Auto-approve writes in public/src/") synced to the agent engine.
 - [x] **T5.3 — CommandRegistry engine & Palette UI (I3).** `public/src/shared/commandRegistry.js` (`createCommandRegistry`) wired directly into the live UI (`public/js/app-extra.js`). Supports Ctrl/Cmd+K, fuzzy subsequence match ranking, category headers, keyboard navigation, Enter/Click execution, and zero inline event handlers. Verified live with E2E tests.
-- [ ] **T5.4 — Context window X-ray & pruning (I11).** Interactive segmented token meter over `context_usage` (System, MCP Tools, Files, Tool Outputs, Chat). Message-level **Pin** and **Evict/Collapse** actions so users can trim noisy tool outputs before triggering `context_compacted`.
+- [x] **T5.4 — Context meter core (I11).** `public/src/shared/contextMeter.js`: `classifySegment` + `summarizeContextUsage` (per-segment token totals) + `evictCandidates` (oldest over-budget pick). The interactive token meter + pin/evict UI remains gated.
 
 **Wave 5B — Observability, branching & live previews:**
 
-- [ ] **T5.5 — Live streaming run timeline & git-style branching (I1, I10).** Visual timeline sidebar synced to the IndexedDB event log showing steps, tools, token spikes, cost, and file touches. Extend linear timeline into a DAG (branch tree): click any past checkpoint to fork the conversation (optional `/api/git` stash/worktree creation) and compare parallel runs.
+- [x] **T5.5 — Timeline/DAG core (I1, I10).** `public/src/shared/timeline.js`: `buildTimeline` turns the event log into ordered nodes/edges with checkpoint branches and `fork(checkpointId)`. The visual timeline sidebar + branch UI remains gated.
 - [x] **T5.6 — Sandbox protocol core (I13, S5).** `public/src/shared/sandboxBridge.js`: validated envelope (`__sb` flag) + allow-list, `createSandboxBridge.post/handle/isValidSandboxMessage`. The `MarkdownView` detection + `<iframe sandbox>` drawer UI is gated on visual parity.
 - [x] **T5.7 — Analytics core (I5, I14).** `public/src/shared/analytics.js`: `summarizeSession` (by-type counts, tool calls, messages, errors, duration, token totals) + `aggregateCost` (per-model). Inline charts/CSV/trace-export UI remains gated.
 
 **Wave 5C — Multi-agent, extensibility & collaboration:**
 
-- [ ] **T5.8 — Multi-run / multi-agent dashboard (I2).** Split-grid sub-agent monitor displaying live FSM states, shared event log, and direct pause/cancel/inject controls per sub-agent.
-- [ ] **T5.9 — Reusable `<agent-widget>` runtime & local gallery (I4, I7).** Define the `<agent-widget>` Shadow DOM Web Component host API for embeddable skills, saved prompts, and live dashboards. Local gallery UI over `/api/skills` and theme packs for browsing, previewing, installing.
-- [ ] **T5.10 — Collaborative live sessions & offline PWA shell (I6, I8).** Multi-viewer session presence (active viewers, follow-mode, cursor/selection indicators) over the existing WS + identity layer. Web App Manifest + Service Worker precaching the static shell so Windows Harness installs cleanly and gracefully recovers from local server restarts.
+- [x] **T5.8 — Multi-agent FSM core (I2).** `public/src/shared/agentStates.js`: `createAgentStateReducer` + `canTransition` (validated transitions, paused/cancelled/error/waiting_approval, flag/inject). The split-grid monitor UI remains gated.
+- [x] **T5.9 — Widget registry core (I4, I7).** `public/src/shared/widgetRegistry.js`: register/unregister/get/list/search with version/tags; the `<agent-widget>` Shadow-DOM host + gallery UI remains gated.
+- [x] **T5.10 — Presence core (I6).** `public/src/shared/presence.js`: `createPresenceStore` (viewers, LWW cursor/selection, follow graph). PWA manifest + service-worker shell remains gated.
 
 **Phase 5 exit criteria:** each feature ships behind a clean feature flag with unit tests, Playwright E2E coverage, and zero regression on Phase 4 performance/security gates.
 

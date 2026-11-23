@@ -64,13 +64,13 @@ Source of truth: `docs/FRONTEND_MODERNIZATION_PLAN.md` + `docs/PHASE2_KICKOFF_PL
 | 5.1 | Tiling/docking + browser PiP | ⏳ not started |
 | 5.2 | Inline approval diffs + session policies | ⏳ not started |
 | 5.3 | Command palette UI (engine + live Ctrl+K) | ✅ **done** |
-| 5.4 | Context X-ray + pin/evict | ⏳ not started |
-| 5.5 | Run timeline + DAG branching | ⏳ not started |
+| 5.4 | Context X-ray + pin/evict | 🧩 meter core done; UI pending |
+| 5.5 | Run timeline + DAG branching | 🧩 timeline/DAG core done; UI pending |
 | 5.6 | Sandboxed artifact drawer (protocol done) | 🧩 protocol done; drawer UI pending |
 | 5.7 | Session analytics / cost (engine done) | 🧩 engine done; charts/export pending |
-| 5.8 | Multi-agent dashboard | ⏳ not started |
-| 5.9 | `<agent-widget>` runtime + gallery | ⏳ not started |
-| 5.10 | Collaborative presence + PWA shell | ⏳ not started |
+| 5.8 | Multi-agent dashboard | 🧩 FSM core done; monitor UI pending |
+| 5.9 | `<agent-widget>` runtime + gallery | 🧩 registry core done; host/gallery pending |
+| 5.10 | Collaborative presence + PWA shell | 🧩 presence core done; PWA shell pending |
 
 ---
 
