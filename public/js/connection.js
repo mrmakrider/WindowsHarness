@@ -43,12 +43,14 @@ function observeMigrationEvent(type, payload) {
   } catch { /* observer must never break the socket loop */ }
 }
 
-// Migration socket (T1.5b): route through the worker transport bridge when the
-// opt-in flag is set and the substrate is loaded. Falls back to the classic
-// WebSocket on any failure.
+// Migration socket (T1.5b / Step 1.3): route through the worker transport bridge by
+// default when the substrate is loaded. Falls back to classic WebSocket if
+// explicitly disabled via localStorage['harness.migration.worker'] = '0'|'false'
+// or on any failure.
 function connectWebSocket() {
   const flag = localStorage.getItem('harness.migration.worker');
-  const wantShim = window.__harnessSubstrate__ && (flag === '1' || flag === 'true');
+  const disabled = flag === '0' || flag === 'false';
+  const wantShim = window.__harnessSubstrate__ && !disabled;
   if (!wantShim) {
     connectLegacySocket();
     return;
@@ -107,6 +109,54 @@ function updateConnectionStatus(online) {
   }
 }
 
+function activateTab(tabName, skipHashUpdate = false) {
+  const tabs = document.querySelectorAll('.nav-tab');
+  const sidebarEl = document.querySelector('.app-sidebar');
+  const sidebarBackdrop = document.getElementById('sidebarBackdrop');
+  const tab = document.querySelector(`.nav-tab[data-tab="${tabName}"]`);
+  if (!tab) return;
+
+  tabs.forEach(t => {
+    const isActive = t === tab;
+    t.classList.toggle('active', isActive);
+    t.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+
+  tab.classList.add('active');
+  const targetPanel = document.getElementById(`panel-${tabName}`);
+  if (targetPanel) targetPanel.classList.add('active');
+
+  // Close mobile drawer if open
+  if (sidebarEl && sidebarEl.classList.contains('mobile-open')) {
+    sidebarEl.classList.remove('mobile-open');
+    if (sidebarBackdrop) sidebarBackdrop.classList.remove('active');
+  }
+
+  // Sync hash route via router facade (T3.1)
+  if (!skipHashUpdate && window.__harnessRouter__) {
+    const routeName = tabName === 'preview' ? 'browser' : tabName;
+    window.__harnessRouter__.navigate({ name: routeName });
+  }
+
+  if (tabName === 'files') loadFilesTree();
+  if (tabName === 'diffs') loadWorkspaceDiff();
+  if (tabName === 'upstream') checkUpstreamStatus();
+  if (tabName === 'preview') {
+    if (typeof refreshTabs === 'function') refreshTabs();
+    if (typeof refreshBrowserState === 'function') refreshBrowserState();
+    if (typeof startBrowserScreencast === 'function') startBrowserScreencast();
+    const previewImg = document.getElementById('browserLiveScreenshot');
+    if (previewImg) previewImg.src = `/api/browser/preview?t=${Date.now()}`;
+  } else if (!isSplitModeActive) {
+    if (typeof stopBrowserScreencast === 'function') stopBrowserScreencast();
+  }
+  if (tabName === 'skills') loadSkillsHub();
+  if (tabName === 'history') loadHistoryTab();
+  if (tabName === 'mcp') loadMcpServers();
+}
+window.activateTab = activateTab;
+
 // Navigation Tabs
 function setupNavigation() {
   const tabs = document.querySelectorAll('.nav-tab');
@@ -115,38 +165,7 @@ function setupNavigation() {
 
   tabs.forEach(tab => {
     tab.addEventListener('click', () => {
-      tabs.forEach(t => {
-        const isActive = t === tab;
-        t.classList.toggle('active', isActive);
-        t.setAttribute('aria-selected', isActive ? 'true' : 'false');
-      });
-      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-
-      tab.classList.add('active');
-      const targetPanel = document.getElementById(`panel-${tab.dataset.tab}`);
-      if (targetPanel) targetPanel.classList.add('active');
-
-      // Close mobile drawer if open
-      if (sidebarEl && sidebarEl.classList.contains('mobile-open')) {
-        sidebarEl.classList.remove('mobile-open');
-        if (sidebarBackdrop) sidebarBackdrop.classList.remove('active');
-      }
-
-      if (tab.dataset.tab === 'files') loadFilesTree();
-      if (tab.dataset.tab === 'diffs') loadWorkspaceDiff();
-      if (tab.dataset.tab === 'upstream') checkUpstreamStatus();
-      if (tab.dataset.tab === 'preview') {
-        if (typeof refreshTabs === 'function') refreshTabs();
-        if (typeof refreshBrowserState === 'function') refreshBrowserState();
-        if (typeof startBrowserScreencast === 'function') startBrowserScreencast();
-        const previewImg = document.getElementById('browserLiveScreenshot');
-        if (previewImg) previewImg.src = `/api/browser/preview?t=${Date.now()}`;
-      } else if (!isSplitModeActive) {
-        if (typeof stopBrowserScreencast === 'function') stopBrowserScreencast();
-      }
-      if (tab.dataset.tab === 'skills') loadSkillsHub();
-      if (tab.dataset.tab === 'history') loadHistoryTab();
-      if (tab.dataset.tab === 'mcp') loadMcpServers();
+      activateTab(tab.dataset.tab);
     });
   });
 

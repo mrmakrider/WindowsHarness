@@ -14,6 +14,11 @@ test('parseHash handles the default and named routes', () => {
   assert.deepEqual(parseHash('#/browser'), { name: 'browser', params: {} });
   assert.deepEqual(parseHash('#/diffs'), { name: 'diffs', params: {} });
   assert.deepEqual(parseHash('#/terminal'), { name: 'terminal', params: {} });
+  assert.deepEqual(parseHash('#/history'), { name: 'history', params: {} });
+  assert.deepEqual(parseHash('#/upstream'), { name: 'upstream', params: {} });
+  assert.deepEqual(parseHash('#/doctor'), { name: 'doctor', params: {} });
+  assert.deepEqual(parseHash('#/files'), { name: 'files', params: {} });
+  assert.deepEqual(parseHash('#/settings'), { name: 'settings', params: {} });
   assert.deepEqual(parseHash('#/mcp'), { name: 'mcp', params: {} });
   assert.deepEqual(parseHash('#/skills'), { name: 'skills', params: {} });
   assert.deepEqual(parseHash('#/chat/abc123'), { name: 'chat', params: { sessionId: 'abc123' } });

@@ -1,12 +1,12 @@
 // Initialize
 document.addEventListener('DOMContentLoaded', async () => {
-  // Migration substrate (T1.5a): opt-in via
-  // localStorage['harness.migration.worker'] = '1' | 'true'. Loads the
-  // Phase 1 facade + worker bridge behind the flag; no-ops otherwise.
+  // Migration substrate (T1.5a / Step 1.3): enabled by default.
+  // Opt-out / rollback via localStorage['harness.migration.worker'] = '0' | 'false'.
   // Never throws — a failure here must not break the classic bootstrap.
   try {
     const flag = localStorage.getItem('harness.migration.worker');
-    if ((flag === '1' || flag === 'true') && !window.__harnessSubstrate__) {
+    const enabled = flag !== '0' && flag !== 'false';
+    if (enabled && !window.__harnessSubstrate__) {
       const [{ createSubstrate }, { createWorkerBridge }, { createApiClient }] = await Promise.all([
         import('../src/shared/substrate.js'),
         import('../src/worker/bridge.js'),
@@ -50,7 +50,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       // at the DOM write point. Falls back to main-thread rendering if the
       // worker cannot start.
       try {
-        const { createRenderWorkerClient } = await import('../src/render/renderWorkerClient.js');
+        const [{ createRenderWorkerClient }, { createMarkdownRenderer }, { escapeHtml }, { installComponents }] = await Promise.all([
+          import('../src/render/renderWorkerClient.js'),
+          import('../src/render/markdown.js'),
+          import('../src/render/escape.js'),
+          import('../src/render/components/index.js'),
+        ]);
+        installComponents(window);
         const renderClient = createRenderWorkerClient({
           WorkerCtor: Worker,
           workerUrl: '/src/worker/render.worker.js',
@@ -59,6 +65,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         substrate.renderTask = renderClient.render.bind(renderClient);
         substrate.renderWorkerReady = () => renderClient.ready;
         substrate.disposeRenderWorker = () => renderClient.dispose();
+        window.__harnessMarkdownRenderer__ = createMarkdownRenderer();
+        window.__harnessEscapeHtml = escapeHtml;
       } catch (err) {
         console.warn('[migration] render worker unavailable:', err);
       }
@@ -73,6 +81,30 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (typeof setupAuth === 'function') setupAuth();
   setupThemeToggle();
   setupNavigation();
+
+  // Client-side router (T3.1)
+  try {
+    const { createRouter } = await import('../src/shared/router.js');
+    window.__harnessRouter__ = createRouter({
+      location: window.location,
+      onRoute: route => {
+        if (!route) return;
+        const tabName = route.name === 'browser' ? 'preview' : route.name;
+        if (typeof window.activateTab === 'function') {
+          window.activateTab(tabName, true);
+        }
+        if (route.name === 'chat' && route.params.sessionId) {
+          if (typeof window.selectConversationTab === 'function') {
+            window.selectConversationTab(route.params.sessionId);
+          }
+        }
+      },
+    });
+    window.__harnessRouter__.start();
+  } catch (err) {
+    console.warn('[router] failed to initialize:', err);
+  }
+
   setupComposer();
   setupSettingsModal();
   setupWorkspaceModal();

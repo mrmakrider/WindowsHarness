@@ -46,10 +46,10 @@ test('renders images with resolved URL and escaped alt', () => {
 
 test('parses markdown tables', () => {
   const out = parseMarkdownTable('| a | b |\n|--- |---|\n| 1 | 2 |');
-  assert.ok(out.includes('<th>a</th>'));
-  assert.ok(out.includes('<th>b</th>'));
-  assert.ok(out.includes('<td>1</td>'));
-  assert.ok(out.includes('<td>2</td>'));
+  assert.ok(out.includes('>a</th>'));
+  assert.ok(out.includes('>b</th>'));
+  assert.ok(out.includes('>1</td>'));
+  assert.ok(out.includes('>2</td>'));
 });
 
 test('extracts think blocks into a collapsible box', () => {

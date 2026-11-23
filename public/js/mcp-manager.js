@@ -9,6 +9,7 @@
   let allTools = [];
 
   function escapeHtml(s) {
+    if (window.__harnessEscapeHtml) return window.__harnessEscapeHtml(s);
     return String(s ?? '').replace(
       /[&<>"']/g,
       c =>

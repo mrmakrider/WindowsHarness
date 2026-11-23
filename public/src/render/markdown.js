@@ -25,33 +25,84 @@ function defaultChart(lang, code) {
   return `<pre><code class="language-${escapeHtml(lang)}">${escapeHtml(code)}</code></pre>`;
 }
 
-/** Minimal markdown table parser → <table> with header + rows. */
+/** Enhanced markdown table parser → .table-card with header, metadata & CSV button. */
 export function parseMarkdownTable(text) {
-  const lines = text
+  let normalized = String(text).replace(/\|\s*\|\s*(?=[^|\r\n]+)/g, '|\n| ');
+  const lines = normalized
+    .trim()
     .split('\n')
-    .map(l => l.trim())
-    .filter(l => l.startsWith('|') && l.endsWith('|'));
+    .filter(l => l.trim().length > 0);
   if (lines.length < 2) return `<pre>${escapeHtml(text)}</pre>`;
 
-  const cell = s =>
-    s
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map(c => c.trim());
-  const header = cell(lines[0]);
-  const body = lines.slice(2).filter(l => !/^\|[\s:\-|]+\|$/.test(l)).map(cell);
+  const headerCells = lines[0]
+    .split('|')
+    .slice(1, -1)
+    .map(c => c.trim());
+  const alignSpecs = (lines[1] || '')
+    .split('|')
+    .slice(1, -1)
+    .map(c => {
+      const s = c.trim();
+      if (s.startsWith(':') && s.endsWith(':')) return 'text-center';
+      if (s.endsWith(':')) return 'text-right';
+      return 'text-left';
+    });
 
-  const esc = escapeHtml;
-  const thead = header.length
-    ? `<thead><tr>${header.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>`
-    : '';
-  const tbody = body.length
-    ? `<tbody>${body
-        .map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`)
-        .join('')}</tbody>`
-    : '';
-  return `<div class="table-wrapper"><table>${thead}${tbody}</table></div>`;
+  const headerHtml = headerCells
+    .map((h, i) => {
+      const align = alignSpecs[i] || 'text-left';
+      return `<th class="${align}">${escapeHtml(h)}</th>`;
+    })
+    .join('');
+
+  const bodyRows = lines
+    .slice(2)
+    .map(rowLine => {
+      const cells = rowLine.split('|').slice(1, -1);
+      const cellsHtml = cells
+        .map((cell, i) => {
+          const align = alignSpecs[i] || 'text-left';
+          return `<td class="${align}">${escapeHtml(cell.trim())}</td>`;
+        })
+        .join('');
+      return `<tr>${cellsHtml}</tr>`;
+    })
+    .join('');
+
+  const rowCount = lines.length - 2;
+  const colCount = headerCells.length;
+
+  return `
+    <div class="table-card">
+      <div class="table-card-header">
+        <div class="table-card-title-area">
+          <span>📊</span>
+          <span class="table-card-title">Data Table</span>
+          <span class="table-card-badge">${rowCount} rows × ${colCount} cols</span>
+        </div>
+        <div class="table-card-actions">
+          <button class="table-action-btn" onclick="copyTableMarkdown(this)" title="Copy raw markdown table">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span>Copy</span>
+          </button>
+          <button class="table-action-btn" onclick="exportTableToCsv(this)" title="Export as CSV file">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>CSV</span>
+          </button>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table class="md-table" data-raw="${encodeURIComponent(text)}">
+          <thead>
+            <tr>${headerHtml}</tr>
+          </thead>
+          <tbody>
+            ${bodyRows}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
 }
 
 export function createMarkdownRenderer({
@@ -105,13 +156,15 @@ export function createMarkdownRenderer({
       }
       const langDisplay = rawLang ? rawLang.toUpperCase() : 'CODE';
       codeBlocks.push(
-        `<div class="code-block-wrapper">` +
-          `<div class="code-block-header">` +
-          `<span class="code-lang-badge">${escapeHtml(langDisplay)}</span>` +
-          `<button class="btn-copy-code" onclick="copyCodeSnippet(this)">` +
-          `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>` +
-          `<span>Copy</span></button></div>` +
-          `<pre><code class="language-${escapeHtml(rawLang)}">${escapeHtml(code)}</code></pre>` +
+        `<div class="code-block-wrapper">\n` +
+          `  <div class="code-block-header">\n` +
+          `    <span class="code-lang-badge">${escapeHtml(langDisplay)}</span>\n` +
+          `    <button class="btn-copy-code" onclick="copyCodeSnippet(this)">\n` +
+          `      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>\n` +
+          `      <span>Copy</span>\n` +
+          `    </button>\n` +
+          `  </div>\n` +
+          `  <pre><code class="language-${escapeHtml(rawLang)}">${escapeHtml(code)}</code></pre>\n` +
           `</div>`,
       );
       return token;
@@ -250,13 +303,20 @@ export function createMarkdownRenderer({
     // Prepend collapsible thinking box if present.
     if (extractedThinking.trim()) {
       return (
-        `<div class="chatgpt-thinking collapsed">` +
-        `<div class="chatgpt-thinking-header" role="button" tabindex="0" aria-expanded="false" title="Click to view agent thought process">` +
-        `<div class="chatgpt-thinking-title"><span class="chatgpt-thinking-brain">🧠</span><span class="chatgpt-thinking-label">Thought Process</span><span class="chatgpt-thinking-timer done">Reasoning</span></div>` +
-        `<div class="chatgpt-thinking-toggle"><span class="toggle-text">Show</span><svg class="chevron-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></div>` +
-        `</div>` +
-        `<div class="chatgpt-thinking-content">${escapeHtml(extractedThinking.trim())}</div>` +
-        `</div>` +
+        `<div class="chatgpt-thinking collapsed">\n` +
+        `  <div class="chatgpt-thinking-header" role="button" tabindex="0" aria-expanded="false" title="Click to view agent thought process">\n` +
+        `    <div class="chatgpt-thinking-title">\n` +
+        `      <span class="chatgpt-thinking-brain">🧠</span>\n` +
+        `      <span class="chatgpt-thinking-label">Thought Process</span>\n` +
+        `      <span class="chatgpt-thinking-timer done">Reasoning</span>\n` +
+        `    </div>\n` +
+        `    <div class="chatgpt-thinking-toggle">\n` +
+        `      <span class="toggle-text">Show</span>\n` +
+        `      <svg class="chevron-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>\n` +
+        `    </div>\n` +
+        `  </div>\n` +
+        `  <div class="chatgpt-thinking-content">${escapeHtml(extractedThinking.trim())}</div>\n` +
+        `</div>\n` +
         html
       );
     }

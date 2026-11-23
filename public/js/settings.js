@@ -206,6 +206,111 @@ function setupSettingsModal() {
     });
   }
 
+  // ---- Settings search (searchable by name across all panes) ----
+  const settingsSearchInput = document.getElementById('settingsSearchInput');
+  const settingsSearchClear = document.getElementById('settingsSearchClear');
+
+  function settingsSearchFilter(rawQuery) {
+    const q = (rawQuery || '').trim().toLowerCase();
+    const panes = document.querySelectorAll('.settings-tab-pane');
+    const tabBtns = document.querySelectorAll('#settingsTabList .ws-subtab');
+
+    if (!q) {
+      // Reset: show all panes/sections, restore default active tab
+      panes.forEach(p => p.classList.remove('active'));
+      const chatPane = document.getElementById('settingsPaneChat');
+      if (chatPane) chatPane.classList.add('active');
+      tabBtns.forEach(t => t.classList.remove('active'));
+      const chatTab = document.querySelector('#settingsTabList .ws-subtab[data-tab="chat"]');
+      if (chatTab) chatTab.classList.add('active');
+      document.querySelectorAll('.settings-section-card').forEach(card => {
+        card.classList.remove('search-hidden');
+      });
+      document.querySelectorAll('.settings-tab-pane').forEach(p => {
+        p.classList.remove('search-has-matches');
+        p.classList.remove('search-pane-hidden');
+      });
+      if (settingsSearchClear) settingsSearchClear.classList.add('hidden');
+      return;
+    }
+
+    const paneKeyOrder = ['chat', 'image', 'video', 'audio', 'adaptive', 'general'];
+    const paneIds = {
+      chat: 'settingsPaneChat',
+      image: 'settingsPaneImage',
+      video: 'settingsPaneVideo',
+      audio: 'settingsPaneAudio',
+      adaptive: 'settingsPaneAdaptive',
+      general: 'settingsPaneGeneral',
+    };
+    let firstMatchPane = null;
+
+    // For each pane, decide which section cards match on the query.
+    paneKeyOrder.forEach(key => {
+      const pane = document.getElementById(paneIds[key]);
+      if (!pane) return;
+      const cards = pane.querySelectorAll('.settings-section-card, .form-group');
+      let paneMatch = false;
+      cards.forEach(card => {
+        const labelEl = card.querySelector('label, .settings-section-title, h4, h5, legend');
+        const text = (card.textContent || '').toLowerCase();
+        const label = labelEl ? (labelEl.textContent || '').toLowerCase() : '';
+        // Match if the label OR any text within the card contains the query.
+        const hit = label.includes(q) || text.includes(q);
+        card.classList.toggle('search-hidden', !hit);
+        if (hit) {
+          paneMatch = true;
+          if (!firstMatchPane) firstMatchPane = key;
+        }
+      });
+
+      pane.classList.toggle('search-has-matches', paneMatch);
+      // Hide panes with no matches entirely while searching.
+      pane.classList.toggle('search-pane-hidden', !paneMatch);
+    });
+
+    // Switch to the first pane that contains a match (unless already active).
+    if (firstMatchPane) {
+      const targetId = paneIds[firstMatchPane];
+      panes.forEach(p => p.classList.remove('active'));
+      const target = document.getElementById(targetId);
+      if (target) target.classList.add('active');
+      tabBtns.forEach(t => t.classList.remove('active'));
+      const tb = document.querySelector(`#settingsTabList .ws-subtab[data-tab="${firstMatchPane}"]`);
+      if (tb) tb.classList.add('active');
+    } else {
+      // No matches anywhere: show a "no results" state.
+      const emptyMsg = document.getElementById('settingsSearchEmpty');
+      if (emptyMsg) emptyMsg.classList.remove('hidden');
+      panes.forEach(p => p.classList.add('search-pane-hidden'));
+    }
+
+    document.querySelectorAll('.settings-tab-pane .search-has-matches').forEach(p => {
+      p.style.display = '';
+    });
+
+    if (settingsSearchClear) settingsSearchClear.classList.remove('hidden');
+  }
+
+  if (settingsSearchInput) {
+    settingsSearchInput.addEventListener('input', () => settingsSearchFilter(settingsSearchInput.value));
+  }
+  if (settingsSearchClear) {
+    settingsSearchClear.addEventListener('click', () => {
+      if (settingsSearchInput) { settingsSearchInput.value = ''; settingsSearchFilter(''); }
+      if (settingsSearchInput) settingsSearchInput.focus();
+    });
+  }
+  if (settingsSearchInput) {
+    settingsSearchInput.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        settingsSearchInput.value = '';
+        settingsSearchFilter('');
+        settingsSearchInput.blur();
+      }
+    });
+  }
+
   // Media API Key input listeners to track edits
   const imgKeyInput = document.getElementById('imgSettingApiKeyInput');
   if (imgKeyInput) {

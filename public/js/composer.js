@@ -25,6 +25,7 @@ const SLASH_COMMANDS = [
   { cmd: '/cost', title: 'Token & Cost Stats', desc: 'Inspect context usage and estimates' },
   { cmd: '/clear', title: 'Clear History', desc: 'Clear conversation chat history' },
   { cmd: '/help', title: 'Help & Shortcuts', desc: 'List all commands and developer tips' },
+  { cmd: '/btw', title: 'Quick Side Question', desc: 'Ask a side question without disturbing the current conversation' },
 ];
 
 // Conversation Type State & Manager
@@ -456,6 +457,9 @@ function setupComposer() {
   if (modeToggleBtn) modeToggleBtn.addEventListener('click', toggleAgentMode);
   if (copyConversationBtn) copyConversationBtn.addEventListener('click', copyConversationText);
 
+  const subagentBtn = document.getElementById('subagentBtn');
+  if (subagentBtn) subagentBtn.addEventListener('click', spawnSubagent);
+
   // Quick Chips
   document.querySelectorAll('.chip-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -628,6 +632,75 @@ async function runAutoCompactCommand(commandText = '/autocompact') {
     `;
   }
 }
+
+/**
+ * Subagent — spawn a parallel opencode run to handle a task independently.
+ * Uses the same `subagent_run` tool the agent can call, but exposed as a
+ * one-click UI button. Respects the subagents-enabled setting and reports
+ * progress inline in the chat.
+ */
+async function spawnSubagent() {
+  const settingAllowSubagents = document.getElementById('settingAllowSubagents');
+  if (settingAllowSubagents && !settingAllowSubagents.checked) {
+    showToast('Subagents are disabled in Settings → Autonomy & General. Enable "Allow Subagents" first.', 'warning');
+    return;
+  }
+
+  const task = await showPrompt('Describe the task for the sub-agent (it runs in parallel via opencode):', {
+    title: 'Spawn Subagent',
+    placeholder: 'e.g. Generate a unit test for server/lib/backup.js',
+    multiLine: true,
+  });
+  if (!task || !task.trim()) return;
+
+  const container = document.getElementById('chatMessages');
+  const card = document.createElement('div');
+  card.className = 'chatgpt-message assistant';
+  card.id = 'subagentProgressCard';
+  const escapedTask = escapeHtml(task.trim());
+  card.innerHTML = `
+    <div class="chatgpt-bubble">
+      <div class="chatgpt-tag-badge">🛠️ Subagent · running</div>
+      <div class="chatgpt-bubble-content">
+        <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">Task: ${escapedTask}</div>
+        <div class="subagent-progress">⏳ Spawning sub-agent…</div>
+      </div>
+    </div>
+  `;
+  container.appendChild(card);
+  container.scrollTop = container.scrollHeight;
+
+  try {
+    const res = await fetch('/api/tools/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tool: 'subagent_run', args: { task: task.trim() } }),
+    });
+    const data = await res.json();
+    const bodyEl = card.querySelector('.chatgpt-bubble-content');
+    if (data.success && data.result && data.result.success) {
+      bodyEl.innerHTML = `
+        <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">Task: ${escapedTask}</div>
+        <div class="subagent-progress" style="color:#10b981;">✅ Sub-agent finished (exit ${data.result.exitCode})</div>
+        <pre class="subagent-output">${escapeHtml((data.result.output || '').slice(0, 4000))}</pre>
+      `;
+      showToast('Subagent completed', 'success');
+    } else {
+      const err = (data.result && data.result.error) || data.error || 'Subagent failed';
+      bodyEl.innerHTML = `
+        <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">Task: ${escapedTask}</div>
+        <div class="subagent-progress" style="color:#ef4444;">⚠️ ${escapeHtml(String(err))}</div>
+      `;
+      showToast(err, 'error');
+    }
+  } catch (err) {
+    const bodyEl = card.querySelector('.chatgpt-bubble-content');
+    if (bodyEl) bodyEl.innerHTML = `<p style="color:#ef4444;">Error: ${escapeHtml(err.message)}</p>`;
+    showToast(err.message, 'error');
+  }
+  container.scrollTop = container.scrollHeight;
+}
+window.spawnSubagent = spawnSubagent;
 
 function setupContextMeter() {
   const badge = document.getElementById('contextMeterBadge');

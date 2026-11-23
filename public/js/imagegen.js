@@ -331,21 +331,6 @@ async function refreshAudioModels(btnEl) {
   }
 }
 
-    if (btn) {
-      btn.textContent = `✓ Refreshed (${ttsModels.length + sttModels.length})`;
-    }
-  } catch (err) {
-    if (btn) btn.textContent = '⚠️ Refresh Failed';
-  } finally {
-    if (btn) {
-      setTimeout(() => {
-        btn.textContent = origText;
-        btn.disabled = false;
-      }, 2500);
-    }
-  }
-}
-
 function getImageDraft() {
   const ig = (typeof currentSettings !== 'undefined' && currentSettings && currentSettings.imageGen) || {};
   const ov = chatImageOverride;

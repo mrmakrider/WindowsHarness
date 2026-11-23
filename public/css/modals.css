@@ -1040,14 +1040,83 @@
 
 .queued-message-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   padding: 7px 12px;
   background: var(--bg-elevated);
   border: 1px dashed var(--accent);
   border-radius: 9px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.queued-tray-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 0;
+}
+.queued-tray-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-1);
+}
+.queued-tray-hint {
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.queued-reorder {
+  display: inline-flex;
+  gap: 3px;
+}
+.btn-queue-mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid var(--border-color);
+  color: var(--text-1);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.btn-queue-mini:hover {
+  background: rgba(99, 102, 241, 0.25);
+  border-color: var(--accent);
+}
+.btn-queue-mini:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.queued-edit-input {
+  flex: 1 1 100%;
+  resize: vertical;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-inset, #0d1320);
+  color: var(--text-1);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+}
+.queued-edit-input:focus {
+  border-color: var(--accent);
+}
+.queued-edit-actions {
+  flex: 1 1 100%;
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
 }
 
 .queued-card-left {
@@ -1168,3 +1237,50 @@
    Windows Harness 2.0 Modernization Enhancements
    Responsive, Micro-interactions, Accessibility & In-App Alerts
    ═══════════════════════════════════════════════════════════════ */
+
+/* ── Settings Search ───────────────────────────────────────────── */
+.settings-searchbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0 0 14px;
+}
+.settings-search-icon {
+  position: absolute;
+  left: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--text-dim, #8b95a7);
+  pointer-events: none;
+}
+.settings-search-input {
+  width: 100%;
+  padding: 9px 34px 9px 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #2c3444);
+  background: var(--bg-inset, #0d1320);
+  color: var(--text-primary, #e6ebf4);
+  font-size: 13px;
+  outline: none;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.settings-search-input:focus {
+  border-color: var(--accent, #4f8cff);
+  box-shadow: 0 0 0 3px rgba(79, 140, 255, .18);
+}
+.settings-search-clear {
+  position: absolute;
+  right: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-dim, #8b95a7);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.settings-search-clear:hover { color: var(--text-primary, #e6ebf4); }
+.settings-section-card.search-hidden { display: none !important; }
+.settings-tab-pane.search-pane-hidden { display: none !important; }
+.settings-tab-pane.search-has-matches { display: block !important; }

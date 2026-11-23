@@ -10,6 +10,9 @@ document.addEventListener('keydown', e => {
  */
 function renderMarkdown(md) {
   if (!md) return '';
+  if (typeof window !== 'undefined' && window.__harnessMarkdownRenderer__) {
+    return window.__harnessMarkdownRenderer__(md);
+  }
 
   // 0. Unwrap any raw JSON envelopes or AndroidHarness RichResponse blocks into clean markdown text
   md = unwrapClientJson(md);

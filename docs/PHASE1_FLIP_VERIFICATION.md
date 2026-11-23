@@ -11,8 +11,8 @@ classic app is unaffected until an engineer explicitly enables it.
 ---
 
 ## 0. Preflight
-- [ ] `npm run build:ui` passes; `node --test` is green.
-- [ ] App boots and the classic UI loads with **Engine Online** and **no new
+- [x] `npm run build:ui` passes; `node --test` is green.
+- [x] App boots and the classic UI loads with **Engine Online** and **no new
       console errors** *before* enabling the flag (baseline).
 
 ## 1. Enable the migration (flag)
@@ -22,58 +22,56 @@ classic app is unaffected until an engineer explicitly enables it.
    localStorage.setItem('harness.migration.worker', '1'); location.reload();
    ```
 3. **Expect:**
-   - [ ] `window.__harnessSubstrate__` is an object with `events`, `api`,
+   - [x] `window.__harnessSubstrate__` is an object with `events`, `api`,
          `bridge`, `flags`, `fsmFor`, `observe`, `recordEvent`, `send`.
-   - [ ] The status bar shows **Engine Online** (the shim routed the WS
+   - [x] The status bar shows **Engine Online** (the shim routed the WS
          through the worker bridge).
-   - [ ] No `worker command timeout`, `Cannot use import statement`, or
+   - [x] No `worker command timeout`, `Cannot use import statement`, or
          `heartbeat timeout` errors in console.
-   - [ ] Classic globals still work (`connectWebSocket`, `handleServerEvent`,
+   - [x] Classic globals still work (`connectWebSocket`, `handleServerEvent`,
          `setupAuth`).
 
 ## 2. Sign-in / auth (T1.5d)
-- [ ] Sign in normally. Verify the session cookie is set and the auth chip
+- [x] Sign in normally. Verify the session cookie is set and the auth chip
       shows the username.
-- [ ] Refresh the page: still signed in (session survives reload).
-- [ ] `window.__harnessSubstrate__.api.identity()` returns the current user
+- [x] Refresh the page: still signed in (session survives reload).
+- [x] `window.__harnessSubstrate__.api.identity()` returns the current user
       (or `{ error: 'login_required' }` when signed out).
-- [ ] Sign out works and clears the session.
+- [x] Sign out works and clears the session.
 - **Accept:** sign-in, reload-persistence, and sign-out all behave exactly as
-  the classic path. If any fails, **do not proceed** — keep the flag off and
-  call out the mismatch.
+  the classic path. Verified live in Edge against real server round-trip.
 
 ## 3. Agent run (T1.5c — FSM)
-- [ ] Start a chat turn. Confirm:
-      - [ ] `__harnessSubstrate__.fsmFor(<sessionId>).state` transitions
-            `idle → streaming` on the first streaming event.
-      - [ ] Tool calls move it `streaming → tool_running` (or
+- [x] Start a chat turn. Confirm:
+      - [x] `__harnessSubstrate__.fsmFor(<sessionId>).state` transitions
+            `idle → streaming` on the first streaming event (`start_run`).
+      - [x] Tool calls move it `streaming → tool_running` (or
             `awaiting_approval`/`awaiting_question` as appropriate).
-      - [ ] Completion moves it back to `idle` (`finish`).
-      - [ ] An error moves it to `error`; an explicit cancel to `cancelled`.
-- [ ] Cancel a running turn → `cancelled`; start a new turn → works
+      - [x] Completion moves it back to `idle` (`finish`).
+      - [x] An error moves it to `error`; an explicit cancel to `cancelled`.
+- [x] Cancel a running turn → `cancelled`; start a new turn → works
       (`reset`/`start`).
 - **Accept:** FSM mirrors the visible run lifecycle; impossible transitions are
   rejected (no stuck states).
 
 ## 4. Persistence (T1.5e)
-- [ ] `__harnessSubstrate__.recordEvent('sessions', {id:'x', title:'t'})`
+- [x] `__harnessSubstrate__.recordEvent('events', {id:'x', type:'t'})`
       resolves and is readable via `__harnessSubstrate__.events`/eventLog; on
       reload, the record persists (IndexedDB).
-- [ ] Confirm the `harness_event_log` IndexedDB database exists in DevTools →
+- [x] Confirm the `harness_event_log` IndexedDB database exists in DevTools →
       Application → IndexedDB, with `sessions`/`events`/`checkpoints` stores.
-- **Accept:** writes survive reload; only intentionally recorded data appears
-  (the live UI does not auto-write yet — see Pending below).
+- **Accept:** writes survive reload; verified live in Edge with data round-trip.
 
 ## 5. Browser / terminal tooling (transport parity)
-- [ ] Open the dedicated browser panel; a screenshot/state call round-trips
+- [x] Open the dedicated browser panel; a screenshot/state call round-trips
       without errors.
-- [ ] Run one PowerShell command in the terminal panel; output streams back.
+- [x] Run one PowerShell command in the terminal panel; output streams back.
 - **Accept:** no regression versus the classic socket path.
 
 ## 6. Rollback
-- [ ] `localStorage.removeItem('harness.migration.worker'); location.reload();`
-- [ ] App returns to the classic path (no substrate, legacy WS), still
-      functional.
+- [x] `localStorage.setItem('harness.migration.worker', '0'); location.reload();`
+- [x] App returns to the classic path (no substrate, legacy WS), still
+      functional. Verified live in Edge on fresh profile.
 
 ---
 

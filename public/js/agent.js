@@ -6,13 +6,54 @@ function queueMessage(text) {
   if (!text || !text.trim()) return;
   const id = 'q_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
   messageQueue.push({ id, text: text.trim(), timestamp: Date.now() });
+  persistQueue();
   renderMessageQueueTray();
   if (typeof audioEngine !== 'undefined' && audioEngine) audioEngine.playBlip();
   showToast('Message added to queue. Click "Send Now" to deliver to current run.', 'info');
 }
 
+const QUEUE_STORAGE_KEY = 'harness_message_queue';
+
+function persistQueue() {
+  try {
+    sessionStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(messageQueue));
+  } catch (e) {}
+}
+
+function restoreQueue() {
+  try {
+    const raw = sessionStorage.getItem(QUEUE_STORAGE_KEY);
+    if (raw) {
+      const list = JSON.parse(raw);
+      if (Array.isArray(list)) {
+        messageQueue = list.filter(i => i && typeof i.text === 'string' && i.text.trim());
+      }
+    }
+  } catch (e) {}
+}
+
 function removeQueuedMessage(id) {
   messageQueue = messageQueue.filter(item => item.id !== id);
+  persistQueue();
+  renderMessageQueueTray();
+}
+
+function editQueuedMessage(id, newText) {
+  const item = messageQueue.find(i => i.id === id);
+  if (!item || !newText) return;
+  item.text = String(newText).trim();
+  persistQueue();
+  renderMessageQueueTray();
+}
+
+function moveQueuedMessage(id, dir) {
+  const idx = messageQueue.findIndex(i => i.id === id);
+  if (idx === -1) return;
+  const target = idx + dir;
+  if (target < 0 || target >= messageQueue.length) return;
+  const [item] = messageQueue.splice(idx, 1);
+  messageQueue.splice(target, 0, item);
+  persistQueue();
   renderMessageQueueTray();
 }
 
@@ -21,6 +62,7 @@ function sendQueuedDirectly(id) {
   if (idx === -1) return;
   const item = messageQueue[idx];
   messageQueue.splice(idx, 1);
+  persistQueue();
   renderMessageQueueTray();
 
   if (isAgentRunning && ws && ws.readyState === WebSocket.OPEN) {
@@ -82,9 +124,14 @@ function renderMessageQueueTray() {
   }
 
   tray.classList.remove('hidden');
-  tray.innerHTML = messageQueue
-    .map(
-      (item, index) => `
+  tray.innerHTML = `
+    <div class="queued-tray-header">
+      <span class="queued-tray-title">📋 Queued Messages (${messageQueue.length})</span>
+      <span class="queued-tray-hint">edit · reorder · send now</span>
+    </div>
+    ${messageQueue
+      .map(
+        (item, index) => `
     <div class="queued-message-card" data-queue-id="${item.id}">
       <div class="queued-card-left">
         <div class="queued-pill">
@@ -94,6 +141,10 @@ function renderMessageQueueTray() {
         <span class="queued-content-text" title="${escapeHtml(item.text)}">${escapeHtml(item.text)}</span>
       </div>
       <div class="queued-card-actions">
+        <div class="queued-reorder">
+          <button class="btn-queue-mini" onclick="moveQueuedMessage('${item.id}', -1)" ${index === 0 ? 'disabled' : ''} title="Move up">↑</button>
+          <button class="btn-queue-mini" onclick="moveQueuedMessage('${item.id}', 1)" ${index === messageQueue.length - 1 ? 'disabled' : ''} title="Move down">↓</button>
+        </div>
         <button class="btn-queue-send-now" onclick="sendQueuedDirectly('${item.id}')" title="Send directly to running agent to consider now">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="22" y1="2" x2="11" y2="13"/>
@@ -101,20 +152,84 @@ function renderMessageQueueTray() {
           </svg>
           <span>Send Now</span>
         </button>
+        <button class="btn-queue-mini" onclick="startEditQueuedMessage('${item.id}')" title="Edit queued message">✎</button>
         <button class="btn-queue-cancel" onclick="removeQueuedMessage('${item.id}')" title="Cancel queued message">✕</button>
+      </div>
+      <textarea class="queued-edit-input hidden" data-queue-edit="${item.id}" rows="2"></textarea>
+      <div class="queued-edit-actions hidden" data-queue-editbar="${item.id}">
+        <button class="btn-queue-mini" onclick="saveEditQueuedMessage('${item.id}')">Save</button>
+        <button class="btn-queue-mini" onclick="cancelEditQueuedMessage('${item.id}')">Cancel</button>
       </div>
     </div>
   `,
-    )
-    .join('');
+      )
+      .join('')}
+  `;
+}
+
+function startEditQueuedMessage(id) {
+  const card = document.querySelector(`.queued-message-card[data-queue-id="${id}"]`);
+  if (!card) return;
+  const item = messageQueue.find(i => i.id === id);
+  const input = card.querySelector('.queued-edit-input');
+  const bar = card.querySelector('.queued-edit-actions');
+  const text = card.querySelector('.queued-content-text');
+  if (input && bar && text) {
+    input.value = item ? item.text : '';
+    text.classList.add('hidden');
+    input.classList.remove('hidden');
+    bar.classList.remove('hidden');
+    input.focus();
+  }
+}
+
+function saveEditQueuedMessage(id) {
+  const card = document.querySelector(`.queued-message-card[data-queue-id="${id}"]`);
+  if (!card) return;
+  const input = card.querySelector('.queued-edit-input');
+  const bar = card.querySelector('.queued-edit-actions');
+  const text = card.querySelector('.queued-content-text');
+  const val = input && input.value ? input.value.trim() : '';
+  if (val) editQueuedMessage(id, val);
+  if (text && input && bar) {
+    text.classList.remove('hidden');
+    input.classList.add('hidden');
+    bar.classList.add('hidden');
+  }
+}
+
+function cancelEditQueuedMessage(id) {
+  const card = document.querySelector(`.queued-message-card[data-queue-id="${id}"]`);
+  if (!card) return;
+  const input = card.querySelector('.queued-edit-input');
+  const bar = card.querySelector('.queued-edit-actions');
+  const text = card.querySelector('.queued-content-text');
+  if (text && input && bar) {
+    text.classList.remove('hidden');
+    input.classList.add('hidden');
+    bar.classList.add('hidden');
+  }
 }
 
 window.sendQueuedDirectly = sendQueuedDirectly;
 window.removeQueuedMessage = removeQueuedMessage;
+window.editQueuedMessage = editQueuedMessage;
+window.moveQueuedMessage = moveQueuedMessage;
+window.startEditQueuedMessage = startEditQueuedMessage;
+window.saveEditQueuedMessage = saveEditQueuedMessage;
+window.cancelEditQueuedMessage = cancelEditQueuedMessage;
+window.restoreQueue = restoreQueue;
 
 function handleSendPrompt() {
   const textarea = document.getElementById('composerInput');
   const text = textarea.value.trim();
+
+  // One-time restore of a persisted queue from a previous page load.
+  if (!window.__queueRestored) {
+    window.__queueRestored = true;
+    restoreQueue();
+    if (messageQueue.length) renderMessageQueueTray();
+  }
 
   // If the agent is currently running
   if (isAgentRunning) {
@@ -200,6 +315,11 @@ function handleSendPrompt() {
       showHelpCommandCard();
       return;
     }
+    if (cmd === '/btw') {
+      const question = text.slice(5).trim();
+      runQuickSideQuestion(question, true);
+      return;
+    }
   }
 
   // Append user bubble
@@ -262,6 +382,74 @@ function handleSendPrompt() {
   }
 }
 
+/**
+ * /btw — quick side question.
+ * Fires a one-shot LLM call via POST /api/chat/quick (isolated from the active
+ * conversation and any running agent) and renders the answer inline as a
+ * standalone assistant card. The exchange is *not* appended to the tab's
+ * chatHistory, so it never pollutes the main conversation.
+ */
+async function runQuickSideQuestion(question, renderQuestion = false) {
+  const container = document.getElementById('chatMessages');
+  if (!container) return;
+
+  if (renderQuestion) {
+    const qrow = document.createElement('div');
+    qrow.className = 'chatgpt-message user';
+    const now = new Date();
+    const qts = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    qrow.innerHTML = `
+      <div class="chatgpt-bubble">
+        <div class="chatgpt-bubble-content">${escapeHtml(question || '/btw')}</div>
+        <div class="chatgpt-bubble-meta">${qts}</div>
+      </div>
+    `;
+    container.appendChild(qrow);
+  }
+
+  const card = document.createElement('div');
+  card.className = 'chatgpt-message assistant';
+  card.innerHTML = `
+    <div class="chatgpt-bubble">
+      <div class="chatgpt-tag-badge">💡 /btw · Quick side question</div>
+      <div class="chatgpt-bubble-content">Thinking…</div>
+    </div>
+  `;
+  container.appendChild(card);
+  container.scrollTop = container.scrollHeight;
+
+  if (!question) {
+    card.querySelector('.chatgpt-bubble-content').innerHTML =
+      `<p style="color: #94a3b8;">Usage: <code>/btw &lt;your quick question&gt;</code> — asks a side question without disturbing the current conversation.</p>`;
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/chat/quick', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: question }),
+    });
+    const data = await res.json();
+    const bodyEl = card.querySelector('.chatgpt-bubble-content');
+    if (data.ok) {
+      bodyEl.innerHTML = `
+        <div style="margin-bottom: 6px; font-size: 11px; color: #94a3b8;">
+          ⚡ answered via ${escapeHtml(data.provider || 'fallback')}
+        </div>
+        ${renderMarkdown(data.text || '')}
+      `;
+    } else {
+      bodyEl.innerHTML = `<p style="color: #ef4444;">Quick question failed: ${escapeHtml(data.error || 'unknown error')}</p>`;
+    }
+  } catch (err) {
+    card.querySelector('.chatgpt-bubble-content').innerHTML =
+      `<p style="color: #ef4444;">Error: ${escapeHtml(err.message)}</p>`;
+  }
+  container.scrollTop = container.scrollHeight;
+}
+window.runQuickSideQuestion = runQuickSideQuestion;
+
 function handleStopAgent(targetSessionId = null) {
   const sessionId =
     typeof targetSessionId === 'string' && targetSessionId.trim()
@@ -273,6 +461,7 @@ function handleStopAgent(targetSessionId = null) {
   runningSessionIds.delete(sessionId);
   if (sessionId === currentSessionId) {
     messageQueue = [];
+    persistQueue();
     renderMessageQueueTray();
     setAgentDone(sessionId);
   }

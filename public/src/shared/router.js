@@ -18,11 +18,18 @@
 
 const SPECS = [
   ['chat', /^chat\/([^/]+)$/, p => ({ sessionId: p })],
+  ['chat', /^chat$/, () => ({})],
   ['browser', /^browser$/, () => ({})],
+  ['browser', /^preview$/, () => ({})],
   ['files', /^files\/(.+)$/, p => ({ path: decodeURIComponent(p) })],
+  ['files', /^files$/, () => ({})],
   ['diffs', /^diffs$/, () => ({})],
   ['terminal', /^terminal$/, () => ({})],
+  ['history', /^history$/, () => ({})],
+  ['upstream', /^upstream$/, () => ({})],
+  ['doctor', /^doctor$/, () => ({})],
   ['settings', /^settings\/([^/]+)$/, s => ({ section: s })],
+  ['settings', /^settings$/, () => ({})],
   ['mcp', /^mcp$/, () => ({})],
   ['skills', /^skills$/, () => ({})],
 ];
@@ -58,8 +65,12 @@ export function serializeRoute(route) {
     case 'settings':
       return params.section ? `#/settings/${encodeURIComponent(params.section)}` : '#/settings';
     case 'browser': return '#/browser';
+    case 'preview': return '#/browser';
     case 'diffs': return '#/diffs';
     case 'terminal': return '#/terminal';
+    case 'history': return '#/history';
+    case 'upstream': return '#/upstream';
+    case 'doctor': return '#/doctor';
     case 'mcp': return '#/mcp';
     case 'skills': return '#/skills';
     default: return '#/';
