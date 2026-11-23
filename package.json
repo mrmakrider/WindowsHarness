@@ -12,10 +12,14 @@
     "triage:write": "node server/scripts/triage-updates.js --write",
     "test": "node --test --test-force-exit \"tests/*.test.js\"",
     "test:watch": "node --test --watch \"tests/*.test.js\"",
+    "test:protocol": "node --test --test-force-exit tests/protocol.test.js",
     "coverage": "node --test --experimental-test-coverage \"tests/*.test.js\"",
     "coverage:lcov": "node --test --experimental-test-coverage --test-reporter=lcov \"tests/*.test.js\" > coverage/lcov.info",
-    "lint": "eslint server/ public/ tests/",
-    "lint:fix": "eslint --fix server/ public/ tests/",
+    "dev:ui": "vite",
+    "build:ui": "vite build",
+    "preview:ui": "vite preview",
+    "lint": "eslint server/ public/ tests/ protocol/",
+    "lint:fix": "eslint --fix server/ public/ tests/ protocol/",
     "tsc": "tsc --noEmit",
     "assess": "node scripts/self-assessment.mjs",
     "assess:write": "node scripts/self-assessment.mjs --write",
@@ -26,8 +30,8 @@
     "claw:recover": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/claw-recover.ps1",
     "claw:rotate": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/claw-recover.ps1 -Rotate",
     "claw:worker-demo": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/claw-mcp-worker.ps1 -Demo",
-    "format": "prettier --write \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"*.{js,json}\"",
-    "format:check": "prettier --check \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"*.{js,json}\"",
+    "format": "prettier --write \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"protocol/**/*.js\" \"*.{js,json}\"",
+    "format:check": "prettier --check \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"protocol/**/*.js\" \"*.{js,json}\"",
     "verify": "npm run lint && npm run tsc && npm test"
   },
   "keywords": [
@@ -56,6 +60,11 @@
     "eslint": "^10.0.0",
     "prettier": "^3.3.0",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
   }
 }
