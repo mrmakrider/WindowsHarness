@@ -147,3 +147,38 @@ test('substrate works without bridge/eventLog (safe path)', async () => {
   assert.equal(fsm.transition('start'), true);
   substrate.dispose();
 });
+
+test('substrate.observe persists events and session records when eventLog present', async () => {
+  class FakeWorker {
+    constructor() {
+      this.posted = [];
+      this.onmessage = null;
+    }
+    postMessage(msg) {
+      this.posted.push(msg);
+    }
+    emitWorkerReady() {
+      if (this.onmessage) this.onmessage({ data: { type: 'worker_ready' } });
+    }
+    terminate() {}
+  }
+  const worker = new FakeWorker();
+  const bridge = createWorkerBridge({ workerFactory: () => worker });
+  worker.emitWorkerReady();
+  const eventLog = createEventLogDb({ backend: createMemoryBackend() });
+  const substrate = createSubstrate({ bridge, eventLog });
+  await substrate.init();
+
+  substrate.observe('start_run', { sessionId: 'p1', title: 'build it' });
+  substrate.observe('agent_text', { sessionId: 'p1' });
+
+  assert.equal(await eventLog.count('events'), 2);
+  assert.equal(await eventLog.count('sessions'), 1);
+  const sessions = await eventLog.all('sessions');
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].id, 'p1');
+  assert.equal(sessions[0].title, 'build it');
+  const events = await eventLog.all('events');
+  assert.equal(events[0].type, 'agent_text'); // newest first
+  assert.equal(events[1].type, 'start_run');
+});

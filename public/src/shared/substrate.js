@@ -82,6 +82,24 @@ export function createSubstrate({
     if (typeof type !== 'string') return null;
     if (!sid) return null;
     const fsm = fsmFor(sid);
+
+    // T1.5e: append-only persistence when an event log backend is present.
+    if (eventLog) {
+      try {
+        eventLog.append('events', { type, sessionId: sid, ts: Date.now() });
+        if (type === 'start_run' || type === 'session_started') {
+          eventLog.append('sessions', {
+            id: sid,
+            title: payload.title || 'Untitled',
+            createdAt: Date.now(),
+            status: 'running',
+          });
+        }
+      } catch {
+        /* persistence must never break the observer */
+      }
+    }
+
     if (fsm.isTerminal) {
       if (type === 'reset_session') fsm.reset(type);
       return fsm.state;
