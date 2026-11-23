@@ -51,6 +51,7 @@ export function createSubstrate({
   return {
     events,
     api,
+    bridge,
     flags,
     init,
     fsmFor,

@@ -1,4 +1,4 @@
-function connectWebSocket() {
+function connectLegacySocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${protocol}//${window.location.host}`;
   ws = new WebSocket(wsUrl);
@@ -15,7 +15,7 @@ function connectWebSocket() {
   ws.onclose = () => {
     console.log('Disconnected from Windows Harness Engine. Reconnecting...');
     updateConnectionStatus(false);
-    setTimeout(connectWebSocket, 2000);
+    setTimeout(connectLegacySocket, 2000);
   };
 
   ws.onerror = err => {
@@ -30,6 +30,49 @@ function connectWebSocket() {
       console.error('Failed to parse WebSocket message:', e);
     }
   };
+}
+
+// Migration socket (T1.5b): route through the worker transport bridge when the
+// opt-in flag is set and the substrate is loaded. Falls back to the classic
+// WebSocket on any failure.
+function connectWebSocket() {
+  const flag = localStorage.getItem('harness.migration.worker');
+  const wantShim = window.__harnessSubstrate__ && (flag === '1' || flag === 'true');
+  if (!wantShim) {
+    connectLegacySocket();
+    return;
+  }
+  import('../src/shared/wsCompat.js')
+    .then(({ createWsCompat }) => {
+      ws = createWsCompat({ bridge: window.__harnessSubstrate__.bridge });
+      ws.onopen = () => {
+        console.log('Connected to Windows Harness Engine (shim)');
+        updateConnectionStatus(true);
+        if (isBrowserScreencastActive || document.getElementById('panel-preview')?.classList.contains('active')) {
+          startBrowserScreencast();
+          refreshBrowserState();
+        }
+      };
+      ws.onclose = () => {
+        console.log('Disconnected (shim); transport will auto-reconnect.');
+        updateConnectionStatus(false);
+      };
+      ws.onerror = err => {
+        console.error('WebSocket Error (shim):', err);
+      };
+      ws.onmessage = event => {
+        try {
+          const { type, payload } = JSON.parse(event.data);
+          handleServerEvent(type, payload);
+        } catch (e) {
+          console.error('Failed to parse WebSocket message:', e);
+        }
+      };
+    })
+    .catch(err => {
+      console.warn('[migration] shim load failed, using legacy socket:', err);
+      connectLegacySocket();
+    });
 }
 
 function updateConnectionStatus(online) {

@@ -37,6 +37,19 @@ export function createEventBus({ onError = () => {}, onEmit = () => {} } = {}) {
 
   function emit(type, payload) {
     onEmit(type, payload);
+
+    // Wildcard channel: listeners on '__all' receive every (type, payload).
+    const all = handlers.get('__all');
+    if (all) {
+      for (const fn of [...all]) {
+        try {
+          fn(type, payload);
+        } catch (err) {
+          onError(err);
+        }
+      }
+    }
+
     const set = handlers.get(type);
     if (!set) return false;
     for (const fn of [...set]) {

@@ -50,6 +50,9 @@ class FakeWorker {
   emitEvent(type, payload) {
     if (this.onmessage) this.onmessage({ data: { kind: 'event', type, payload } });
   }
+  emitWorkerReady() {
+    if (this.onmessage) this.onmessage({ data: { type: 'worker_ready' } });
+  }
 }
 
 function coreHarness() {
@@ -128,6 +131,7 @@ test('core: unknown command returns a failed ack; heartbeat ping not forwarded',
 test('bridge: connect/send are ack-backed and deliver events', async () => {
   const worker = new FakeWorker();
   const bridge = createWorkerBridge({ workerFactory: () => worker });
+  worker.emitWorkerReady();
 
   const connectP = bridge.connect();
   assert.equal(worker.posted.length, 1);
@@ -151,6 +155,7 @@ test('bridge: connect/send are ack-backed and deliver events', async () => {
 test('bridge: failed ack rejects the command', async () => {
   const worker = new FakeWorker();
   const bridge = createWorkerBridge({ workerFactory: () => worker });
+  worker.emitWorkerReady();
   const p = bridge.send('nothing', {});
   worker.ack(worker.posted[0].cmdId, false, 'not connected');
   await assert.rejects(p, /not connected/);
@@ -159,10 +164,25 @@ test('bridge: failed ack rejects the command', async () => {
 test('bridge: dispose terminates the worker and rejects pending commands', async () => {
   const worker = new FakeWorker();
   const bridge = createWorkerBridge({ workerFactory: () => worker });
+  worker.emitWorkerReady();
   const pending = bridge.connect();
   bridge.dispose();
   assert.equal(worker.terminated, true);
   await assert.rejects(pending, /disposed/);
+});
+
+test('bridge: buffers commands until worker_ready then flushes', async () => {
+  const worker = new FakeWorker();
+  const bridge = createWorkerBridge({ workerFactory: () => worker });
+  const p = bridge.connect();
+  assert.equal(worker.posted.length, 0); // buffered, not yet posted
+
+  worker.emitWorkerReady();
+  assert.equal(worker.posted.length, 1);
+  assert.equal(worker.posted[0].type, 'connect');
+
+  worker.ack(worker.posted[0].cmdId, true);
+  await p;
 });
 
 test('bridge: requires a worker factory', () => {

@@ -51,11 +51,15 @@ test('substrate composes bus, per-session FSM, event log, and bridge', async () 
     emitEvent(type, payload) {
       if (this.onmessage) this.onmessage({ data: { kind: 'event', type, payload } });
     }
+    emitWorkerReady() {
+      if (this.onmessage) this.onmessage({ data: { type: 'worker_ready' } });
+    }
     terminate() {}
   }
 
   const worker = new FakeWorker();
   const bridge = createWorkerBridge({ workerFactory: () => worker });
+  worker.emitWorkerReady();
   const eventLog = createEventLogDb({ backend: createMemoryBackend() });
   const api = { identity: async () => ({ userId: 'u1' }) };
 

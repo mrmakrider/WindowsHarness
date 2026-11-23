@@ -10,14 +10,20 @@
  * Pure module: the socket factory and timer callbacks are injected so the
  * reconnect/heartbeat logic is unit-testable without a browser.
  */
-import { buildBinaryFrame, parseBinaryFrame, isKnownChannel } from '../../../protocol/index.js';
+// Import the pure binary-frames module directly (not the protocol barrel) so
+// the browser worker graph stays dependency-free — the barrel pulls in Zod,
+// which is not servable statically and would break the worker.
+import { buildBinaryFrame, parseBinaryFrame, isKnownChannel } from '../../../protocol/binary/frames.js';
 import { createEventBus } from './eventBus.js';
 
 const DEFAULT_OPTS = {
   baseBackoffMs: 500,
   maxBackoffMs: 15000,
   backoffFactor: 2,
-  heartbeatIntervalMs: 20000,
+  // App-level ping/pong heartbeat is opt-in. The harness gateway has no
+  // ping/pong application protocol (it relies on ws-level pings), so enabling
+  // this against it would falsely time out idle sockets. Set >0 to enable.
+  heartbeatIntervalMs: 0,
   heartbeatTimeoutMs: 8000,
 };
 
@@ -63,7 +69,7 @@ export function createTransport({
     attempt = 0;
     lastActivityAt = now();
     events.emit('connected');
-    scheduleHeartbeat();
+    if (cfg.heartbeatIntervalMs > 0) scheduleHeartbeat();
   }
 
   function handleClose() {
@@ -131,6 +137,7 @@ export function createTransport({
   }
 
   function scheduleHeartbeat() {
+    if (cfg.heartbeatIntervalMs <= 0) return;
     if (hbTimer !== null) clearTimeoutFn(hbTimer);
     hbTimer = setTimeoutFn(() => {
       if (!connected) return;

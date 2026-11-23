@@ -353,7 +353,7 @@ Each phase is structured with explicit **Prerequisites**, **Tasks** (mapped to R
 
 Cutover checklist (runtime-verified):
 - [x] **T1.5a** bootstrap: load `substrate`; create worker bridge; respect feature flags (verified in-browser: flag `harness.migration.worker=1` loads `window.__harnessSubstrate__` without disturbing legacy globals; `/protocol` mount added so the ESM graph resolves).
-- [ ] **T1.5b** connection: route WS through `transport`/bridge, keep legacy fallback.
+- [x] **T1.5b** connection: route WS through `transport`/bridge, keep legacy fallback (verified in-browser: flag on routes the app's `ws` through a WebSocket-compatible shim spanning the worker bridge; `readyState=1`, engine online, stable >30s). Requires the worker `type:'module'`, a worker-ready handshake, and heartbeat opt-in (the gateway has no ping/pong protocol). Follow-up: the page appears to boot two bootstrap sequences (duplicated logs) → one `worker command timeout` pair at load; consolidate the double-boot.
 - [ ] **T1.5c** agent: drive per-session `SessionFsm` and consume bus events.
 - [ ] **T1.5d** auth: replace the global `fetch` monkey-patch with `apiClient`.
 - [ ] **T1.5e** persistence: append sessions/events to `eventLogDb` (IndexedDB).

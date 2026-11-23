@@ -6,6 +6,10 @@
  * worker events out onto a typed event bus (same bus shape as the worker).
  *
  * `workerFactory` is injected so the bridge is testable with a fake worker.
+ *
+ * Ready handshake: the worker posts `worker_ready` once its message handler is
+ * live. Commands issued before that are buffered and flushed on ready, so a
+ * slow-loading worker can never drop a command (no spurious timeouts).
  */
 import { createEventBus } from './eventBus.js';
 
@@ -22,10 +26,25 @@ export function createWorkerBridge({ workerFactory, timeoutMs = 8000 } = {}) {
 
   const events = createEventBus();
   const pending = new Map();
+  const queue = [];
+  let ready = false;
+
+  function flush() {
+    for (const item of queue) {
+      worker.postMessage(item.message, item.transfer ? [item.transfer] : undefined);
+    }
+    queue.length = 0;
+  }
 
   worker.onmessage = evt => {
     const msg = evt.data;
     if (!msg || typeof msg !== 'object') return;
+
+    if (msg.type === 'worker_ready') {
+      ready = true;
+      flush();
+      return;
+    }
 
     if (msg.type === 'ack') {
       const p = pending.get(msg.cmdId);
@@ -48,9 +67,7 @@ export function createWorkerBridge({ workerFactory, timeoutMs = 8000 } = {}) {
 
   function command(req, transfer) {
     const cmdId = ++seq;
-    let body = req;
-    if (typeof req === 'string') body = { type: req };
-    const message = { cmdId, ...body };
+    const message = { cmdId, ...req };
     const promise = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(cmdId);
@@ -58,7 +75,10 @@ export function createWorkerBridge({ workerFactory, timeoutMs = 8000 } = {}) {
       }, timeoutMs);
       pending.set(cmdId, { resolve, reject, timer });
     });
-    worker.postMessage(message, transfer ? [transfer] : undefined);
+
+    if (ready) worker.postMessage(message, transfer ? [transfer] : undefined);
+    else queue.push({ message, transfer: transfer || undefined });
+
     return promise;
   }
 
@@ -77,6 +97,7 @@ export function createWorkerBridge({ workerFactory, timeoutMs = 8000 } = {}) {
         p.reject(new Error('bridge disposed'));
       });
       pending.clear();
+      queue.length = 0;
       if (typeof worker.terminate === 'function') worker.terminate();
     },
   };

@@ -13,7 +13,7 @@ function defaultWsUrl() {
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${scheme}//${location.host}`;
   } catch {
-    return process.env.HARNESS_WS_URL || 'ws://localhost:38888';
+    return 'ws://localhost:38888';
   }
 }
 
@@ -26,3 +26,6 @@ self.onmessage = evt => {
   const reply = core.handleCommand(evt.data);
   if (reply) self.postMessage(reply);
 };
+
+// Signal readiness so the bridge can flush buffered commands (handshake).
+self.postMessage({ type: 'worker_ready' });
