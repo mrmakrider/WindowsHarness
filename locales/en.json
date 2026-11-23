@@ -1,0 +1,42 @@
+{
+  "app": {
+    "name": "Windows Harness",
+    "tagline": "Autonomous AI Engineering Studio"
+  },
+  "chat": {
+    "new": "New Chat",
+    "history": "Chat History",
+    "composerPlaceholder": "Type a message or task…",
+    "copyMessage": "Copy message",
+    "sessions": "Sessions",
+    "sessionEmpty": "No messages yet — describe what you'd like to build.",
+    "threads": "{count} messages"
+  },
+  "common": {
+    "cancel": "Cancel",
+    "copy": "Copy",
+    "close": "Close",
+    "download": "Download",
+    "save": "Save",
+    "delete": "Delete",
+    "retry": "Retry",
+    "search": "Search",
+    "status": "Status",
+    "engine": "Engine",
+    "online": "Online",
+    "offline": "Offline"
+  },
+  "tool": {
+    "running": "Running…",
+    "completed": "Completed",
+    "failed": "Failed",
+    "copyOutput": "Copy output"
+  },
+  "settings": {
+    "title": "Settings",
+    "sectionGeneral": "General",
+    "sectionAppearance": "Appearance",
+    "sectionProvider": "Provider",
+    "sectionSecurity": "Security"
+  }
+}
