@@ -17,6 +17,14 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
+    <style>
+      /* T4.1: skip-link visibility is handled in CSS (:focus), not inline JS handlers. */
+      .skip-to-content:focus {
+        left: 0 !important;
+        width: auto !important;
+        height: auto !important;
+      }
+    </style>
     <!-- Stylesheets split into ordered partials (same cascade order as the legacy style.css monolith). -->
     <link rel="stylesheet" href="css/base.css?v=6.0" />
     <link rel="stylesheet" href="css/themes.css?v=6.0" />
@@ -53,16 +61,6 @@
         border-radius: 0 0 8px 0;
         text-decoration: none;
         font-size: 14px;
-      "
-      onfocus="
-        this.style.left = '0';
-        this.style.width = 'auto';
-        this.style.height = 'auto';
-      "
-      onblur="
-        this.style.left = '-9999px';
-        this.style.width = '1px';
-        this.style.height = '1px';
       "
       >Skip to main content</a
     >
@@ -3500,7 +3498,7 @@ tags: [test, automation]
 
     <!-- ══════════════ IMAGE LIGHTBOX MODAL ══════════════ -->
     <div class="lightbox-modal hidden" id="imageLightboxModal">
-      <div class="lightbox-backdrop" onclick="closeImageLightbox()"></div>
+      <div class="lightbox-backdrop"></div>
       <div class="lightbox-content">
         <div class="lightbox-toolbar">
           <div class="lightbox-title-area">
@@ -3569,7 +3567,7 @@ tags: [test, automation]
     <script src="js/files.js?v=6.0"></script>
     <script src="js/diff.js?v=6.0"></script>
     <script src="js/sysinfo.js?v=6.0"></script>
-    <script src="js/settings.js?v=6.5"></script>
+    <script src="js/settings.js?v=6.6"></script>
     <script src="js/workspace.js?v=6.2"></script>
     <script src="js/tabs.js?v=6.0"></script>
     <script src="js/history.js?v=6.0"></script>

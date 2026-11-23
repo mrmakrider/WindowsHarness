@@ -28,6 +28,8 @@ jobs:
         run: npm run tsc
       - name: Build UI
         run: npm run build:ui
+      - name: Inline event-handler guardrail (CSP)
+        run: npm run lint:inline
       - name: Bundle budget (< 300 KB gzip)
         run: npm run budget
       - name: Coverage gate (>= 80% on public/src + protocol)

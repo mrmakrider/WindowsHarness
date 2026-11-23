@@ -48,6 +48,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('lightboxZoomOutBtn')?.addEventListener('click', () => zoomLightbox(-0.2));
   document.getElementById('lightboxZoomResetBtn')?.addEventListener('click', () => resetLightboxZoom());
   document.getElementById('lightboxCloseBtn')?.addEventListener('click', () => closeImageLightbox());
+document.querySelector('.lightbox-backdrop')?.addEventListener('click', () => closeImageLightbox());
 });
 
 // ==========================================================================

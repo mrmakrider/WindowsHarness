@@ -17,6 +17,7 @@
     "test:e2e": "node --test --test-force-exit \"tests/e2e/*.spec.mjs\"",
     "coverage": "node --test --experimental-test-coverage \"tests/*.test.js\"",
     "coverage:check": "node scripts/coverage-check.mjs",
+    "lint:inline": "node scripts/lint-inline-handlers.mjs",
     "coverage:lcov": "node --test --experimental-test-coverage --test-reporter=lcov \"tests/*.test.js\" > coverage/lcov.info",
     "dev:ui": "vite",
     "build:ui": "vite build",
