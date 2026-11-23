@@ -32,15 +32,23 @@
  * a deterministic extractive summarizer is used so the module stays
  * dependency-free and unit-testable offline.
  */
-import fs from 'fs';
 import path from 'path';
 import { estimateMessagesTokens } from './contextBudget.js';
+import { SqliteStore } from './sqliteStore.js';
 
 const DEFAULT_SOFT_LIMIT = 100000; // ~78% of 128k
 const DEFAULT_HARD_LIMIT = 124000; // never exceed this in the resident view
 const DEFAULT_RECENT_TOKEN_BUDGET = 42000; // max tokens of verbatim recent tail
 const DEFAULT_EPOCH_TOKEN_TARGET = 18000; // grouped epoch size before summarizing
 const DEFAULT_SUMMARY_TOKEN_BUDGET = 1600; // cap per generated summary block
+
+// One row per session; payload holds the full serialized tiered-memory state.
+const TIERED_MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS tiered_sessions (
+     session_id TEXT PRIMARY KEY,
+     payload TEXT NOT NULL
+   );`,
+];
 
 // Stop-words used by the deterministic extractive summarizer.
 const STOPWORDS = new Set(
@@ -282,7 +290,10 @@ export class TieredSessionMemory {
     this.summarizer = opts.summarizer || extractiveSummarizer;
 
     const baseDir = opts.dataDir || path.join(process.cwd(), '.harness-data', 'tiered');
-    this.file = path.join(baseDir, `${this.sessionId.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`);
+    // P1-3: per-session JSON files replaced by a single WAL-backed SQLite DB
+    // inside the same directory, keyed by session_id.
+    this.dbPath = path.join(baseDir, 'tiered-memory.sqlite3');
+    this.store = new SqliteStore(this.dbPath, { migrations: TIERED_MIGRATIONS });
 
     // --- state ---
     this.archive = []; // COLD: full verbatim conversation (lossless)
@@ -298,40 +309,36 @@ export class TieredSessionMemory {
 
   load() {
     try {
-      if (fs.existsSync(this.file)) {
-        const raw = JSON.parse(fs.readFileSync(this.file, 'utf-8'));
+      const row = this.store.get('SELECT payload FROM tiered_sessions WHERE session_id = ?', [this.sessionId]);
+      if (row && row.payload) {
+        const raw = JSON.parse(row.payload);
         if (Array.isArray(raw.archive)) this.archive = raw.archive;
         if (Array.isArray(raw.epochs)) this.epochs = raw.epochs;
         if (Array.isArray(raw.facts)) this.facts = raw.facts;
         if (typeof raw.summarizedThrough === 'number') this.summarizedThrough = raw.summarizedThrough;
         if (raw.lastCompactAt) this.lastCompactAt = raw.lastCompactAt;
       }
-    } catch (e) {
+    } catch {
       /* tolerate corrupt state */
     }
   }
 
   save() {
     try {
-      const dir = path.dirname(this.file);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(
-        this.file,
-        JSON.stringify(
-          {
-            sessionId: this.sessionId,
-            archive: this.archive,
-            epochs: this.epochs,
-            facts: this.facts,
-            summarizedThrough: this.summarizedThrough,
-            lastCompactAt: this.lastCompactAt,
-          },
-          null,
-          2,
-        ),
-        'utf-8',
+      const payload = JSON.stringify({
+        sessionId: this.sessionId,
+        archive: this.archive,
+        epochs: this.epochs,
+        facts: this.facts,
+        summarizedThrough: this.summarizedThrough,
+        lastCompactAt: this.lastCompactAt,
+      });
+      this.store.exec(
+        `INSERT INTO tiered_sessions (session_id, payload) VALUES (?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET payload = excluded.payload`,
+        [this.sessionId, payload],
       );
-    } catch (e) {
+    } catch {
       /* fail soft */
     }
   }
