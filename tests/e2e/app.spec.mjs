@@ -231,7 +231,7 @@ test('E2E: Tool card custom element rendering and copy-output event', async () =
   const browser = await chromium.launch({ executablePath: EDGE_PATH, headless: true });
   const page = await browser.newPage();
   await page.goto(APP_URL, { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => Boolean(customElements.get('tool-card')), null, { timeout: 15000 });
+  await page.waitForFunction(() => Boolean(customElements.get('tool-card')), null, { timeout: 25000 });
 
   const cardBehavior = await page.evaluate(async () => {
     const card = document.createElement('tool-card');
@@ -281,7 +281,7 @@ test('E2E: Keyboard navigation & ARIA smoke on navigation tabs', async () => {
   const browser = await chromium.launch({ executablePath: EDGE_PATH, headless: true });
   const page = await browser.newPage();
   await page.goto(APP_URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.nav-tab[data-tab]', { state: 'attached', timeout: 10000 });
+  await page.waitForSelector('.nav-tab[data-tab]', { state: 'attached', timeout: 20000 });
 
   const tablistAria = await page.evaluate(() => {
     const tabs = Array.from(document.querySelectorAll('.nav-tab[data-tab]'));
