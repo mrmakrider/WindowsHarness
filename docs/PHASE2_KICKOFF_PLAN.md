@@ -1,0 +1,132 @@
+# Phase 2 — Kickoff Plan: Component Library & Off-Thread Sanitized Rendering
+
+**Status:** planning (slice 0 not started). Outlines how to break up
+`index.html` (~3,578 lines) and `rendering.js` (322 lines, `renderMarkdown` +
+`escapeHtml`) into encapsulated, testable components with a **single-boundary
+sanitizer**.
+
+---
+
+## 1. Why this phase
+- `index.html` is a monolithic 3.5k-line document mixing markup, inline scripts,
+  and panel definitions.
+- Rendering is spread across many classic scripts (`agent.js`, `app-extra.js`,
+  `rendering.js`, …) that write HTML via string interpolation + `innerHTML`.
+- A grep of `public/js` found **600+ `innerHTML` / template sites** — safe today
+  largely because of consistent `escapeHtml()` use, but the discipline is
+  implicit and not enforced by a single choke point.
+- The migration substrate (Phase 1) gives us a testable module boundary; Phase 2
+  gives rendering the same treatment.
+
+## 2. Goals
+1. **One sanitizer choke point** — all HTML entering the DOM goes through a
+   single, audited module (no ad-hoc `innerHTML`).
+2. **Encapsulated components** — each major UI panel/region is a self-contained,
+   testable component (Lit + Signals).
+3. **Off-thread sanitized rendering** — heavy markup builders (markdown,
+   tool-output cards, tables) are pure, unit-testable functions that never touch
+   the DOM; the DOM boundary is thin.
+4. **No UX regression** — pixel/behavior parity with today's UI at each slice.
+
+## 3. Key decisions (with rationale)
+
+| Decision | Choice | Trade-offs |
+|---|---|---|
+| Component runtime | **Lit + Signals** (+ `@lit/localize` later) | Lightweight, no virtual-DOM diffing overhead, web-component-based, first-class integration with `<agent-widget>` / custom elements. Preact+Signals is the fallback if team prefers a React-like model. |
+| Sanitizer | **DOMPurify** as the single boundary (trusted types where available) | Established, hardened; provides allow-list config; avoids hand-rolled sanitizers. We keep `escapeHtml` for inline escaping *inside* the boundary. |
+| Testing | `node:test` for all pure render functions; Playwright smoke for DOM-boundary integration | Matches existing `node --test` convention; no new runner. |
+| Delivery | Slice-by-slice under the existing **feature-flag gate** (Phase 1 flags) | Each slice flips independently; regression is isolated. |
+
+Decisions marked **needs-owner confirmation** (D1 runtime, D2 sanitizer) should
+be ratified in the first kickoff meeting.
+
+## 4. Architecture target
+
+```
+public/src/render/
+  sanitize.js        <- SINGLE boundary: sanitize(str, allowlist) -> safe HTML
+  escape.js          <- escapeHtml / escapeJs / escapeAttr (pure)
+  markdown.js        <- renderMarkdown -> AST -> HTML (pure, no DOM)
+  toolOutput.js      <- tool-result card builders (pure)
+  components/
+    chatBubble.js    <- <chat-bubble>
+    toolCard.js      <- <tool-card>
+    thinkingBlock.js <- <thinking-block>
+    fileTree.js      <- <file-tree>
+    ...
+  index.js           <- registers custom elements, wires to substrate events
+```
+
+- Components receive **data** (plain objects) + emit **events**; they never call
+  `fetch`, `ws`, or global state directly — they talk to the substrate.
+- The browser/browser `innerHTML` is banned except inside `components/*` and via
+  `sanitize.js`.
+
+## 5. Slice plan (each slice is a milestone with invariants + regression gates)
+
+### Slice 0 — Foundation: sanitizer + render test harness
+- [ ] Add `sanitize.js` (DOMPurify configured with a project allow-list).
+- [ ] Add `escape.js`; move existing `escapeHtml` into it (export kept for the
+      classic scripts until they migrate).
+- [ ] Create `tests/render/` harness for pure render functions.
+- [ ] **Audit:** run the 600+ `innerHTML` grep; classify each site as
+      (a) trusted-static, (b) escapeHtml-escaped, (c) unsafe/unvalidated.
+      Report the (c) list — those are the first to route through `sanitize`.
+- **Invariants:** sanitizer is the only module that may output raw HTML from
+  untrusted input; all render tests green.
+- **Gate:** `npm run build:ui` + `node --test` green; no existing UI change.
+
+### Slice 1 — Extract markdown renderer (highest leverage, most reuse)
+- [ ] Move `renderMarkdown` out of `rendering.js` into `render/markdown.js` as a
+      pure function returning an AST → string.
+- [ ] Route its output through `sanitize.js` at the DOM boundary.
+- [ ] Unit-test: fenced code, inline code, links, lists, tables, image embeds,
+      HTML-in-markdown injection attempts.
+- [ ] Swap `rendering.js` to call the new module (behavior-identical).
+- **Gate:** existing chat render tests + manual chat smoke unchanged.
+
+### Slice 2 — Chat bubbles & tool/tool cards as components
+- [ ] `chat-bubble`, `tool-card`, `thinking-block` custom elements; take
+      `{role, text, ts}` / `{call, status, output}` data, render via sanitize.
+- [ ] Replace `agent.js` bubble/card builders with component usage.
+- [ ] Event wiring: components emit `copy`, `retry`, `cancel` → handler attached
+      by the container (no inline `onclick=` attribute strings).
+- **Gate:** message history renders identically; copy/lightbox still work.
+
+### Slice 3 — Panels split (index.html decomposition)
+- [ ] Split `index.html` into panel components: chat, sessions, files/editor,
+      library/media, terminal, diffs, repo-sync, diagnostics, MCP, settings-
+      modal, command palette, image-gallery.
+- [ ] Each panel becomes a component file; `index.html` shrinks to a shell that
+      imports/registers them.
+- [ ] Keep `id`/class contract stable so CSS and existing JS selectors keep
+      working during migration.
+- **Gate:** panel-by-panel visual parity checklist + feature smoke.
+
+### Slice 4 — Off-thread sanitized rendering
+- [ ] Move heavy renderers (markdown, tables, tool JSON) into the **worker**
+      (reuse Phase 1 transport) or compute off the critical path; the main
+      thread only does the thin DOM write via the sanitizer.
+- [ ] Measure: time-to-first-bubble and interaction responsiveness on a long
+      session.
+- **Gate:** no regression in scroll/typing latency; 60fps target on chat
+      streaming.
+
+### Slice 5 — Hardening & enforcement
+- [ ] Add an ESLint rule / build-time scan that bans `innerHTML` outside
+      `render/components/*` and `sanitize.js`.
+- [ ] Unify remaining classic `escapeHtml` callers onto `render/escape.js`.
+- [ ] Security regression tests: XSS vectors through every component.
+- **Gate:** lint + tests green; secret_scan clean.
+
+## 6. Cross-cutting
+- **Accessibility (Phase 3 prep):** components use semantic elements + ARIA
+  from the start; no keyboard traps.
+- **Types:** add JSDoc `@typedef` for component props to ease later TS rollout.
+- **Docs:** keep a `docs/render-components.md` index as components land.
+
+## 7. First actions on kickoff
+1. Ratify D1 (runtime) and D2 (sanitizer) in a 10-min decision.
+2. Start **Slice 0**, step 4 (the `innerHTML` audit) — it produces the concrete
+   worklist that drives every later slice.
+3. Spin up the `node:test` render harness.
