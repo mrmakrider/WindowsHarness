@@ -22,6 +22,14 @@ jobs:
         run: npm run format:check
       - name: Tests
         run: npm test
+      - name: Modernization unit suite
+        run: npm run test:unit
+      - name: Typecheck
+        run: npm run tsc
+      - name: Build UI
+        run: npm run build:ui
+      - name: Bundle budget (< 300 KB gzip)
+        run: npm run budget
       - name: Coverage summary
         run: npm run coverage
       - name: Dependency audit
@@ -45,6 +53,36 @@ jobs:
       - name: Route/DIAG integration test
         shell: pwsh
         run: node --test --test-force-exit tests/diagnose-browser-auth.test.js
+
+  e2e-windows:
+    name: E2E (Windows / Edge)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Start server
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath node -ArgumentList 'server/main.js' -PassThru -RedirectStandardOutput e2e_srv_out.txt -RedirectStandardError e2e_srv_err.txt
+          Set-Content e2e_srv.pid $p.Id
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-WebRequest -Uri 'http://localhost:38888/healthz' -UseBasicParsing -TimeoutSec 3; if ($r.StatusCode -eq 200) { $ok = $true; break } } catch {}
+          }
+          if (-not $ok) { Get-Content e2e_srv_err.txt -ErrorAction SilentlyContinue; throw 'server did not become healthy' }
+      - name: Run E2E suite
+        shell: pwsh
+        run: npm run test:e2e
+      - name: Stop server
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path e2e_srv.pid) { $id = Get-Content e2e_srv.pid; Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
 
   build-launcher:
     name: Build .NET launcher
