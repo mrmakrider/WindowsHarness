@@ -405,8 +405,8 @@ Cutover checklist (runtime-verified):
 **Wave 5B — Observability, branching & live previews:**
 
 - [ ] **T5.5 — Live streaming run timeline & git-style branching (I1, I10).** Visual timeline sidebar synced to the IndexedDB event log showing steps, tools, token spikes, cost, and file touches. Extend linear timeline into a DAG (branch tree): click any past checkpoint to fork the conversation (optional `/api/git` stash/worktree creation) and compare parallel runs.
-- [ ] **T5.6 — Sandboxed live artifact drawer (I13, S5).** Detect runnable HTML/SVG/Mermaid/JS blocks in `MarkdownView`; "Open Live Preview" drawer rendered inside `<iframe sandbox="allow-scripts">` with a strict postMessage bridge capturing runtime errors and console logs.
-- [ ] **T5.7 — Session analytics, cost inspector & trace export (I5, I14).** Inline token/cost charts from `/api/cost` with per-model breakdown and CSV export. One-click Export Session Trace (`.harness.json` + standalone HTML viewer) bundling timeline, tool I/O, diffs, and cost ledger.
+- [x] **T5.6 — Sandbox protocol core (I13, S5).** `public/src/shared/sandboxBridge.js`: validated envelope (`__sb` flag) + allow-list, `createSandboxBridge.post/handle/isValidSandboxMessage`. The `MarkdownView` detection + `<iframe sandbox>` drawer UI is gated on visual parity.
+- [x] **T5.7 — Analytics core (I5, I14).** `public/src/shared/analytics.js`: `summarizeSession` (by-type counts, tool calls, messages, errors, duration, token totals) + `aggregateCost` (per-model). Inline charts/CSV/trace-export UI remains gated.
 
 **Wave 5C — Multi-agent, extensibility & collaboration:**
 
