@@ -126,4 +126,43 @@ export default [
       ],
     },
   },
+  {
+    // public/src/** are ES modules (the modernizing frontend). They are not
+    // classic <script> partials, so they get real module parsing + unused-var
+    // detection, while keeping the innerHTML governance rule.
+    files: ['public/src/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: {
+        process: 'readonly',
+        console: 'readonly',
+        fetch: 'readonly',
+        URL: 'readonly',
+        URLSearchParams: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        AbortController: 'readonly',
+        TextEncoder: 'readonly',
+        TextDecoder: 'readonly',
+        structuredClone: 'readonly',
+        localStorage: 'readonly',
+        sessionStorage: 'readonly',
+      },
+    },
+    rules: {
+      'no-unused-vars': 'warn',
+      'no-console': 'warn',
+      'no-constant-condition': ['error', { checkLoops: false }],
+      'no-restricted-properties': [
+        'warn',
+        {
+          object: '*',
+          property: 'innerHTML',
+          message:
+            'Avoid writing innerHTML; render untrusted LLM/tool output via the sanitizer or textContent.',
+        },
+      ],
+    },
+  },
 ];
