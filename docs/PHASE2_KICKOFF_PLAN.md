@@ -102,11 +102,18 @@ public/src/render/
 - **Gate:** existing chat render tests + manual chat smoke unchanged.
 
 ### Slice 2 — Chat bubbles & tool/tool cards as components
-- [ ] `chat-bubble`, `tool-card`, `thinking-block` custom elements; take
-      `{role, text, ts}` / `{call, status, output}` data, render via sanitize.
-- [ ] Replace `agent.js` bubble/card builders with component usage.
-- [ ] Event wiring: components emit `copy`, `retry`, `cancel` → handler attached
-      by the container (no inline `onclick=` attribute strings).
+- [x] `<chat-bubble>`, `<tool-card>`, `<thinking-block>` custom elements under
+      `public/src/render/components/`, registered via `installComponents(host)`
+      (no global side effects; jsdom-testable). They render through the single
+      `sanitize` boundary and wire interactions via `addEventListener` (copy /
+      copy-output / keyboard-accessible toggle) — no inline `onclick`, so a
+      DOMPurify sweep is now safe.
+- [x] Event wiring: components emit `copy`, `copy-output`, `toggle`.
+- [x] jsdom tests: registration, sanitization (script stripping), copy event
+      payloads, error/tool-card variants, thinking-block collapse toggle +
+      keyboard handling. 28 render tests green.
+- [ ] Replace `agent.js` bubble/card builders with the components — gated on a
+      manual visual regression pass (same discipline as the rendering.js swap).
 - **Gate:** message history renders identically; copy/lightbox still work.
 
 ### Slice 3 — Panels split (index.html decomposition)
