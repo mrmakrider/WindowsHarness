@@ -21,7 +21,10 @@ export class ApiError extends Error {
 export function createApiClient({
   baseUrl = '',
   getToken = null,
+  getCsrf = null,
   fetchImpl = fetch,
+  withCredentials = true,
+  onUnauthorized = null,
 } = {}) {
   async function doFetch(method, path, { query, body, headers, allowAuth = true } = {}) {
     let url = baseUrl + path;
@@ -38,22 +41,28 @@ export function createApiClient({
       if (token) h.Authorization = `Bearer ${token}`;
     }
 
-    let res = await fetchImpl(url, {
+    // Session-cookie parity: inject the CSRF token on state-changing requests,
+    // and send credentials so same-origin auth cookies are honored.
+    const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
+    if (mutating && typeof getCsrf === 'function') {
+      const csrf = await getCsrf();
+      if (csrf) h['X-XSRF-TOKEN'] = csrf;
+    }
+    const init = {
       method,
       headers: h,
+      credentials: withCredentials ? 'include' : 'same-origin',
       body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    };
+
+    let res = await fetchImpl(url, init);
 
     // One retry with a refreshed token on 401.
     if (res.status === 401 && allowAuth && getToken) {
       const token = await getToken(true);
       if (token) {
         h.Authorization = `Bearer ${token}`;
-        res = await fetchImpl(url, {
-          method,
-          headers: h,
-          body: body !== undefined ? JSON.stringify(body) : undefined,
-        });
+        res = await fetchImpl(url, init);
       }
     }
 
@@ -65,6 +74,11 @@ export function createApiClient({
     }
 
     if (!res.ok) {
+      if (res.status === 401 && typeof onUnauthorized === 'function') {
+        try {
+          onUnauthorized({ status: res.status, path });
+        } catch { /* observer must not mask the real error */ }
+      }
       throw new ApiError(`HTTP ${res.status} ${method} ${path}`, {
         status: res.status,
         body: parsed,

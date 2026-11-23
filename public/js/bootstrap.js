@@ -7,13 +7,40 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     const flag = localStorage.getItem('harness.migration.worker');
     if ((flag === '1' || flag === 'true') && !window.__harnessSubstrate__) {
-      const [{ createSubstrate }, { createWorkerBridge }] = await Promise.all([
+      const [{ createSubstrate }, { createWorkerBridge }, { createApiClient }] = await Promise.all([
         import('../src/shared/substrate.js'),
         import('../src/worker/bridge.js'),
+        import('../src/shared/apiClient.js'),
       ]);
+
+      // T1.5d: API client wired for cookie/CSRF parity (same-origin credentials,
+      // XSRF token on state-changing calls). Exposed via substrate.api.
+      const api = createApiClient({
+        fetchImpl: window.fetch.bind(window),
+        getCsrf: () => {
+          const m = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+          return m ? decodeURIComponent(m[1]) : '';
+        },
+      });
+
+      // T1.5e: persistent event log backend (IndexedDB) when available.
+      let eventLog = null;
+      try {
+        const [{ createIndexedDbBackend }, { createEventLogDb }] = await Promise.all([
+          import('../src/worker/backend/indexeddb.js'),
+          import('../src/worker/eventLogDb.js'),
+        ]);
+        eventLog = createEventLogDb({ backend: createIndexedDbBackend() });
+      } catch (err) {
+        console.warn('[migration] indexeddb event log unavailable:', err);
+      }
+
       const substrate = createSubstrate({
+        api,
+        eventLog,
         bridge: createWorkerBridge({
-          workerFactory: () => new Worker('/src/worker/transport.worker.js'),
+          // Module worker: transport.worker.js uses ES imports.
+          workerFactory: () => new Worker('/src/worker/transport.worker.js', { type: 'module' }),
         }),
       });
       await substrate.init();
