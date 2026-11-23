@@ -30,6 +30,8 @@ jobs:
         run: npm run build:ui
       - name: Bundle budget (< 300 KB gzip)
         run: npm run budget
+      - name: Coverage gate (>= 80% on public/src + protocol)
+        run: npm run coverage:check
       - name: Coverage summary
         run: npm run coverage
       - name: Dependency audit

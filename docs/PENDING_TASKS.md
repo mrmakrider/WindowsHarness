@@ -46,9 +46,9 @@ Legend if **F** = behind a feature flag, **V** = needs visual/UX review,
       (`fonts.googleapis.com`) — optional self-host later.
 - [ ] **P4.3 [C] Lighthouse CI job.** Add a CI step (accessibility ≥ 90,
       performance ≥ 75). *Done when:* gate present and green.
-- [ ] **P4.4 [C] Coverage gate.** Enforce ≥ 80% statement coverage on
-      `public/src/` and `protocol/` via `node --experimental-test-coverage`.
-      *Done when:* gate active and green.
+- [x] **[DONE] P4.4 — Coverage gate.** `scripts/coverage-check.mjs` + `npm run
+      coverage:check` (lcov scoped to `public/src/` + `protocol/`, default ≥80%).
+      Current: **91.8%** (41 files) — gate green; wired into CI.
 - [x] **[DONE] P4.5 — Wire existing gates into CI.** Added `test:unit` (120
       self-contained tests) to `package.json`; `ci.yml` `test-lint` job now runs
       Typecheck, Build UI, Bundle budget + `test:unit`; added `e2e-windows` job
