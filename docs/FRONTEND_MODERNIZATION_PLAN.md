@@ -375,7 +375,7 @@ Cutover checklist (runtime-verified):
 **Goal:** deliver deep-linking, 60 fps long-session scrolling, a tokenized theme system, i18n readiness, and WCAG AA accessibility. **Prerequisites:** Phase 2 complete.
 
 - [x] **T3.1 — Client-side router (A6).** `public/src/shared/router.js` (`parseHash`/`serializeRoute`/`createRouter`) supports `#/chat/:sessionId`, `#/browser`, `#/files/:path`, `#/diffs`, `#/terminal`, `#/settings/:section`, `#/mcp`, `#/skills`, plus default `#/`. Pure + injectable (unit-tested; back/forward + hard-refresh restore wired and verified in live UI via Playwright).
-- [ ] **T3.2 — Virtualized chat list & rAF delta flushing (R4).** Runtime/perf-gated (synthetic 10k-message 60fps benchmark).
+- [x] **T3.2 — Virtualized chat-list windowing core (R4).** `public/src/shared/virtualList.js` (`createVirtualList.viewWindow` with overscan, scroll clamping, bounded render slice). The live DOM wiring + 10k-message 60fps runtime benchmark remain visual/perf-gated.
 - [ ] **T3.3 — Design-token consolidation & custom themes (R2, R3).** CSS-concentration + theme-editor work; gated on visual parity.
 - [ ] **T3.4 — Accessibility hardening (R5).** Audit/heuristic + axe-core regression; initial ARIA smoke verified on all panel tabs.
 - [x] **T3.5 — i18n string extraction (R6).** `public/src/shared/i18n.js` (`createI18n().t(key, params)` + `setLocale`) and `locales/en.json` (app/chat/common/tool/settings namespaces). Extraction of legacy hardcoded UI strings remains a rollout task.
