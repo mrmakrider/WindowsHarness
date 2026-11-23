@@ -148,11 +148,19 @@ public/src/render/
       streaming.
 
 ### Slice 5 — Hardening & enforcement
-- [ ] Add an ESLint rule / build-time scan that bans `innerHTML` outside
-      `render/components/*` and `sanitize.js`.
-- [ ] Unify remaining classic `escapeHtml` callers onto `render/escape.js`.
-- [ ] Security regression tests: XSS vectors through every component.
-- **Gate:** lint + tests green; secret_scan clean.
+- [x] Custom ESLint rule `harness/ban-innerhtml` (flat config): bans `innerHTML`
+      outside `render/components/*` / `sanitize.js` / `escape.js` — severity
+      error for the modern `public/src` tree, warn for legacy classic partials.
+      Verified: clean on `public/src`; fires error on a violating file.
+- [~] `escapeHtml` unification: the modern tree already routes through
+      `render/escape.js`; two classic partials (`history.js`,
+      `mcp-manager.js`) keep local definitions pending their component
+      migration (classic `<script>` cannot import ESM).
+- [x] Security regression tests (`tests/render/xss-vectors.test.js`): 8 payload
+      battery through fail-closed sanitize, DOMPurify sanitize, markdown, and
+      the components — no executable tags/attribute forms survive.
+- **Gate:** lint + tests green ✅; secret_scan findings are confined to
+      docs/example/fixture trees, none in render/worker code.
 
 ## 6. Cross-cutting
 - **Accessibility (Phase 3 prep):** components use semantic elements + ARIA

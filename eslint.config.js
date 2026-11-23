@@ -1,4 +1,41 @@
 // Flat ESLint configuration (ESLint v9+/v10).
+
+// Slice 5 hardening: precise innerHTML governance. Only the render components
+// and the sanitize/escape primitives are allowed to touch innerHTML (they do so
+// through the sanitize boundary). Everything else in the modern tree (public/src)
+// is banned at error severity; legacy classic partials keep a warn-level report.
+const harnessPlugin = {
+  meta: { name: 'harness-local', version: '1.0.0' },
+  rules: {
+    'ban-innerhtml': {
+      meta: { type: 'problem', docs: { description: 'Ban innerHTML outside render/components/* and sanitize.js', recommended: false }, schema: [] },
+      create(context) {
+        const file = (context.filename || '').replace(/\\/g, '/');
+        const allowed = /\/render\/components\//.test(file) || /sanitize\.js$/.test(file) || /escape\.js$/.test(file);
+        if (allowed) return {};
+        const reported = new Set();
+        const isInnerHTML = node =>
+          node && node.type === 'MemberExpression' && !node.computed &&
+          node.property.type === 'Identifier' && node.property.name === 'innerHTML';
+        const check = node => {
+          if (!reported.has(node)) {
+            reported.add(node);
+            context.report({ node, message: 'Ban innerHTML outside render/components/* and sanitize.js; use textContent or route through the sanitizer.' });
+          }
+        };
+        return {
+          AssignmentExpression(node) {
+            if (isInnerHTML(node.left)) check(node.left);
+          },
+          MemberExpression(node) {
+            if (isInnerHTML(node)) check(node);
+          },
+        };
+      },
+    },
+  },
+};
+
 export default [
   {
     ignores: [
@@ -150,19 +187,12 @@ export default [
         sessionStorage: 'readonly',
       },
     },
+    plugins: { harness: harnessPlugin },
     rules: {
       'no-unused-vars': 'warn',
       'no-console': 'warn',
       'no-constant-condition': ['error', { checkLoops: false }],
-      'no-restricted-properties': [
-        'warn',
-        {
-          object: '*',
-          property: 'innerHTML',
-          message:
-            'Avoid writing innerHTML; render untrusted LLM/tool output via the sanitizer or textContent.',
-        },
-      ],
+      'harness/ban-innerhtml': 'error',
     },
   },
 ];
