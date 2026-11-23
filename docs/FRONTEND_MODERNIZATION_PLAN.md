@@ -399,7 +399,7 @@ Cutover checklist (runtime-verified):
 
 - [ ] **T5.1 — Tiling / docking workspace & browser PiP (A8, I9).** Resizable split-pane layout manager (Chat + Diff + Terminal presets, drag-to-resize dividers, saved per user). Floating, draggable Picture-in-Picture mini-view for `panel-preview` so users can watch browser automation while editing/chatting.
 - [ ] **T5.2 — Inline approval diffs & scoped session policies (I12).** Enhance `PermissionGateCard` to render inline unified/split mini-diffs for file mutations and parsed risk badges for shell commands. One-click session policy buttons ("Allow npm test this session", "Auto-approve writes in public/src/") synced to the agent engine.
-- [ ] **T5.3 — Command Palette 2.0 (I3).** Fuzzy, keyboard-first palette (Ctrl/Cmd+K) backed by an extensible `CommandRegistry` where every feature module registers actions, navigation targets, tools, and settings.
+- [x] **T5.3 — CommandRegistry engine (I3).** `public/src/shared/commandRegistry.js` (`createCommandRegistry`): register/unregister/get/all, fuzzy subsequence search with consecutive-match ranking, safe execute dispatch. Unit-tested. The Ctrl/Cmd+K palette UI wiring is gated on visual/UX parity.
 - [ ] **T5.4 — Context window X-ray & pruning (I11).** Interactive segmented token meter over `context_usage` (System, MCP Tools, Files, Tool Outputs, Chat). Message-level **Pin** and **Evict/Collapse** actions so users can trim noisy tool outputs before triggering `context_compacted`.
 
 **Wave 5B — Observability, branching & live previews:**
