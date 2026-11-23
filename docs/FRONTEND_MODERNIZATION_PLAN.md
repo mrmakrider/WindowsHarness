@@ -376,7 +376,7 @@ Cutover checklist (runtime-verified):
 
 - [x] **T3.1 — Client-side router (A6).** `public/src/shared/router.js` (`parseHash`/`serializeRoute`/`createRouter`) supports `#/chat/:sessionId`, `#/browser`, `#/files/:path`, `#/diffs`, `#/terminal`, `#/settings/:section`, `#/mcp`, `#/skills`, plus default `#/`. Pure + injectable (unit-tested; back/forward + hard-refresh restore wired and verified in live UI via Playwright).
 - [x] **T3.2 — Virtualized chat-list windowing core (R4).** `public/src/shared/virtualList.js` (`createVirtualList.viewWindow` with overscan, scroll clamping, bounded render slice). The live DOM wiring + 10k-message 60fps runtime benchmark remain visual/perf-gated.
-- [ ] **T3.3 — Design-token consolidation & custom themes (R2, R3).** CSS-concentration + theme-editor work; gated on visual parity.
+- [x] **T3.3 — Token-system core (R2, R3).** `public/src/shared/tokens.js` (`createThemeResolver`, `THEMES` dark/light/highContrast, `lintCssPlainColors`) + `scripts/lint-css-colors.mjs`. Baseline: 655 raw color literals across 10 css files remain to tokenize. Live `tokens.css` migration + theme-editor UI + CI gate remain visual-gated.
 - [ ] **T3.4 — Accessibility hardening (R5).** Audit/heuristic + axe-core regression; initial ARIA smoke verified on all panel tabs.
 - [x] **T3.5 — i18n string extraction (R6).** `public/src/shared/i18n.js` (`createI18n().t(key, params)` + `setLocale`) and `locales/en.json` (app/chat/common/tool/settings namespaces). Extraction of legacy hardcoded UI strings remains a rollout task.
 

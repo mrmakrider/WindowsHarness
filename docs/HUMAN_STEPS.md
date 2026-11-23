@@ -44,7 +44,8 @@ Source of truth: `docs/FRONTEND_MODERNIZATION_PLAN.md` + `docs/PHASE2_KICKOFF_PL
 - [x] **[DONE] Router → live tab UI** — back/forward + hard refresh restore exact tab/session.
 - [x] **[DONE] Virtualized chat-list windowing core** — `virtualList.js` (bounded slice, overscan, scroll clamp). **60fps runtime benchmark + live DOM wiring still pending.**
 
-- [ ] **Design-token consolidation + theme editor** — `tokens.css`, no-raw-hex lint, editor persisting to `/api/settings`.
+- [x] **[DONE] Design-token system core** — `tokens.js` (themes + linter) + `scripts/lint-css-colors.mjs`. **CSS migration still pending (baseline 655 raw color literals across 10 css files); theme-editor UI + CI gate after migration.**
+
 - [x] **[DONE] Initial ARIA smoke** — `role="button"`/`aria-haspopup` on media-library toggle; keyboard nav on tabs covered by E2E. **Full axe-core critical/serious=0 sweep across all views still pending.**
 
 ---
