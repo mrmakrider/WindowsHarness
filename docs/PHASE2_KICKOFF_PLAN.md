@@ -78,16 +78,27 @@ public/src/render/
 - **Invariants:** sanitizer is the only module that may output raw HTML from
   untrusted input; all render tests green.
 - **Gate:** `npm run build:ui` + `node --test` green; no existing UI change.
-- **Next (D2):** install/configure DOMPurify, `configureSanitizer(...)` it, and
-  tag the 200 sites.
+- [x] **D2 ratified:** `dompurify` + `jsdom` (dev) installed; vendored
+      `public/vendor/dompurify/purify.min.js` and loaded via
+      `public/index.html` so the browser exposes `window.DOMPurify`;
+      `configureSanitizer` verified against the real DOMPurify (script/event-
+      handler stripping + allow-list) in `tests/render/sanitize-dompurify.test.js`.
+- [ ] Tag the 200 sites (a)/(b)/(c); migrate every (c) through `sanitize`.
 
 ### Slice 1 — Extract markdown renderer (highest leverage, most reuse)
-- [ ] Move `renderMarkdown` out of `rendering.js` into `render/markdown.js` as a
-      pure function returning an AST → string.
-- [ ] Route its output through `sanitize.js` at the DOM boundary.
-- [ ] Unit-test: fenced code, inline code, links, lists, tables, image embeds,
-      HTML-in-markdown injection attempts.
-- [ ] Swap `rendering.js` to call the new module (behavior-identical).
+- [x] Port `renderMarkdown` → `render/markdown.js` as a pure, injectable
+      pipeline (`createMarkdownRenderer` with hooks: resolveMediaUrl, mermaid,
+      chart, parseTable, onLinkPreview). Safe-by-construction (escapes
+      untrusted input before injection).
+- [~] Output routed through `sanitize.js` at the DOM boundary — **deferred to
+      Slice 2**: the emitted HTML still uses inline `onclick` handlers that a
+      DOMPurify sweep would strip; the sweep lands when components replace them.
+- [x] Unit-tested (24 render tests green): fenced code (escapes embedded
+      script), inline code, bold/italic/strike, links, lists, tables, images,
+      think-box extraction, callouts, math, and XSS neutralization.
+- [ ] Swap `rendering.js` to call the new module — **gated on a manual visual
+      regression pass** (cannot be proven headless; deferred to keep the live
+      chat renderer stable).
 - **Gate:** existing chat render tests + manual chat smoke unchanged.
 
 ### Slice 2 — Chat bubbles & tool/tool cards as components

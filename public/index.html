@@ -749,6 +749,18 @@
                       </button>
                       <button
                         class="btn-quick-tool"
+                        id="subagentBtn"
+                        title="Spawn a sub-agent (parallel opencode run) to handle a task independently"
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <path d="M12 2a7 7 0 0 1 7 7c0 2.4-1.2 4.5-3 5.7V17a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2v-2.3C6.2 13.5 5 11.4 5 9a7 7 0 0 1 7-7z" />
+                          <circle cx="12" cy="9" r="2.5" />
+                          <path d="M9 22h6" />
+                        </svg>
+                        <span>Subagent</span>
+                      </button>
+                      <button
+                        class="btn-quick-tool"
                         id="genImageBtn"
                         title="Generate an image — choose provider & model (overrides settings for this chat)"
                       >
@@ -1812,6 +1824,21 @@
             <button class="close-modal" id="closeSettingsBtn" aria-label="Close settings">&times;</button>
           </div>
           <div class="modal-body">
+            <div class="settings-searchbar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="settings-search-icon" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input
+                type="search"
+                id="settingsSearchInput"
+                class="settings-search-input"
+                placeholder="Search settings…  (name, e.g. provider, tokens, voice, memory)"
+                autocomplete="off"
+                aria-label="Search settings"
+              />
+              <button type="button" class="settings-search-clear hidden" id="settingsSearchClear" aria-label="Clear search">&times;</button>
+            </div>
             <div class="workspace-tabs settings-tabs" id="settingsTabList" role="tablist">
               <button type="button" class="ws-subtab active" data-tab="chat">💬 Chat & Models</button>
               <button type="button" class="ws-subtab" data-tab="image">🖼️ Image Studio</button>
@@ -3521,6 +3548,7 @@ tags: [test, automation]
     <!-- Mermaid is loaded lazily on demand (see ensureMermaidLoaded in app.js). -->
     <!-- Terminal (xterm.js + addon-fit) for native Windows ConPTY terminal -->
     <script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/dompurify/purify.min.js"></script>
     <script src="vendor/xterm/addon-fit.js"></script>
 
     <!-- Frontend split into ordered classic partials (same load order as the legacy app.js monolith). -->
