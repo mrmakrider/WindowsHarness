@@ -44,6 +44,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         }),
       });
       await substrate.init();
+
+      // T1.5f: off-thread markdown rendering (Phase 2 · Slice 4). The render
+      // worker computes HTML off the critical path; main thread still sanitizes
+      // at the DOM write point. Falls back to main-thread rendering if the
+      // worker cannot start.
+      try {
+        const { createRenderWorkerClient } = await import('../src/render/renderWorkerClient.js');
+        const renderClient = createRenderWorkerClient({
+          WorkerCtor: Worker,
+          workerUrl: '/src/worker/render.worker.js',
+          workerOptions: { type: 'module' },
+        });
+        substrate.renderTask = renderClient.render.bind(renderClient);
+        substrate.renderWorkerReady = () => renderClient.ready;
+        substrate.disposeRenderWorker = () => renderClient.dispose();
+      } catch (err) {
+        console.warn('[migration] render worker unavailable:', err);
+      }
+
       window.__harnessSubstrate__ = substrate;
     }
   } catch (err) {

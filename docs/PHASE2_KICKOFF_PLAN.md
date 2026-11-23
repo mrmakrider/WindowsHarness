@@ -132,11 +132,18 @@ public/src/render/
 - **Gate:** panel-by-panel visual parity checklist + feature smoke.
 
 ### Slice 4 — Off-thread sanitized rendering
-- [ ] Move heavy renderers (markdown, tables, tool JSON) into the **worker**
-      (reuse Phase 1 transport) or compute off the critical path; the main
-      thread only does the thin DOM write via the sanitizer.
-- [ ] Measure: time-to-first-bubble and interaction responsiveness on a long
-      session.
+- [x] Markdown render moved into a dedicated worker: `worker/renderCore.js`
+      (pure handler) + `worker/render.worker.js` (module worker host) +
+      `render/renderWorkerClient.js` (promise client with main-thread fallback).
+      Exposed under the flag as `substrate.renderTask` (T1.5f); main thread only
+      does the thin DOM write via the sanitizer.
+- [x] Unit tests: handler renders/errors/XSS-escapes; client uses the worker and
+      falls back when the worker is unavailable.
+- [x] Live-verified in-browser: worker reports ready; `renderTask` returns
+      sanitized HTML off the critical path.
+- [ ] Runtime profiling (time-to-first-bubble / 60fps on a long session) — a
+      continuous measurement gate, not a one-shot flip; deferred to the visual/
+      interaction profiling pass.
 - **Gate:** no regression in scroll/typing latency; 60fps target on chat
       streaming.
 
