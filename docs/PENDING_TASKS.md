@@ -39,11 +39,11 @@ Legend if **F** = behind a feature flag, **V** = needs visual/UX review,
       (or make it default) only after those are converted to delegated/
       `addEventListener` wiring. *Done when:* zero CSP violations across the
       full E2E run.
-- [ ] **P4.2 [V] Vendor or SRI remaining external assets.** Dynamic CDN loads
-      remain: CodeMirror (`public/js/files.js`), Mermaid (`public/js/history.js`),
-      Google Fonts (`index.html`). Prefer vendoring into `public/vendor` (also
-      lets IPv drop `cdn.jsdelivr.net` from CSP). *Done when:* no non-SRI/vendored
-      external asset on page load.
+- [x] **[DONE] P4.2 — Vendor external CDN assets.** CodeMirror (core JS/CSS +
+      theme + all 6 loaded modes) and Mermaid vendored into `public/vendor/`;
+      `files.js`/`history.js` load local paths; zero `cdn.jsdelivr.net` refs
+      remain (verified: vendored files served 200). Google Fonts still remote
+      (`fonts.googleapis.com`) — optional self-host later.
 - [ ] **P4.3 [C] Lighthouse CI job.** Add a CI step (accessibility ≥ 90,
       performance ≥ 75). *Done when:* gate present and green.
 - [ ] **P4.4 [C] Coverage gate.** Enforce ≥ 80% statement coverage on

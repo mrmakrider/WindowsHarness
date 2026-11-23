@@ -1293,7 +1293,7 @@ function ensureMermaidLoaded() {
       };
       if (window.mermaid) return init();
       const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js';
+      s.src = 'vendor/mermaid/mermaid.min.js';
       s.async = true;
       s.onload = init;
       s.onerror = () => resolve(false); // offline -> keep source visible

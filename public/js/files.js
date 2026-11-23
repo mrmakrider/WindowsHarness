@@ -211,19 +211,19 @@ function ensureCodeMirrorLoaded() {
       }
       const link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = 'https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.css';
+      link.href = 'vendor/codemirror/codemirror.css';
       document.head.appendChild(link);
       const theme = document.createElement('link');
       theme.rel = 'stylesheet';
-      theme.href = 'https://cdn.jsdelivr.net/npm/codemirror@5.65.16/theme/material-darker.css';
+      theme.href = 'vendor/codemirror/theme/material-darker.css';
       document.head.appendChild(theme);
       const core = document.createElement('script');
-      core.src = 'https://cdn.jsdelivr.net/npm/codemirror@5.65.16/lib/codemirror.min.js';
+      core.src = 'vendor/codemirror/codemirror.min.js';
       core.onload = () => {
         const paths = ['xml', 'javascript', 'css', 'htmlmixed', 'python', 'markdown'];
         const modes = paths.map(m => {
           const s = document.createElement('script');
-          s.src = 'https://cdn.jsdelivr.net/npm/codemirror@5.65.16/mode/' + m + '/' + m + '.min.js';
+          s.src = 'vendor/codemirror/mode/' + m + '/' + m + '.min.js';
           return s;
         });
         let remaining = modes.length;
