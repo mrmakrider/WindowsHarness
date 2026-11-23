@@ -15,6 +15,7 @@
 import { WebSocket } from 'ws';
 import { RunSessionRegistry } from './sessionRegistry.js';
 import { parseInbound, sendFrame } from './protocol.js';
+import { guardClientToServerMessage } from '../lib/protocolGuard.js';
 
 /**
  * Attach the WebSocket connection handler and forwarders to a server.
@@ -65,6 +66,10 @@ export function attachWebSocketGateway(opts) {
     ws.on('message', async raw => {
       try {
         const { type, payload } = parseInbound(raw);
+
+        // Optional dev-mode contract check (HARNESS_PROTOCOL_VALIDATION=1).
+        // Non-blocking: logs a warning on violated, already-frozen types.
+        guardClientToServerMessage({ type, payload });
 
         if (type === 'start_run') {
           const runSessionId = payload.sessionId || `session_${Date.now()}`;
