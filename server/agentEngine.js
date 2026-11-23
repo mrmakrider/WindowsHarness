@@ -20,6 +20,7 @@ import { RunRecovery } from './lib/runRecovery.js';
 import { unwrapJsonToText, emptyArgumentsHint, formatJsonObjectToText } from './lib/formatUtils.js';
 import { applySlashCommand } from './agent/slashCommands.js';
 import { steerConversation } from './agent/conversation.js';
+import { buildToolSchemaMap } from './agent/toolSchema.js';
 
 // Re-export the extracted formatting utilities so existing importers of this
 // module (e.g. tests/emptyArgumentsHint.test.js) are unaffected.
@@ -395,10 +396,7 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
 
     // Build a name -> parameters lookup so we can hint required fields when the
     // agent sends empty arguments (ported from upstream ToolFailurePolicy).
-    const toolSchemaMap = new Map();
-    for (const t of tools || []) {
-      if (t && t.name) toolSchemaMap.set(t.name, t.parameters || null);
-    }
+    const toolSchemaMap = buildToolSchemaMap(tools);
 
     const activePlugins = PluginHooks.loadPlugins(workspaceRoot);
     const workingMessages = [...history];
