@@ -117,9 +117,14 @@ public/src/render/
 - **Gate:** message history renders identically; copy/lightbox still work.
 
 ### Slice 3 — Panels split (index.html decomposition)
-- [ ] Split `index.html` into panel components: chat, sessions, files/editor,
-      library/media, terminal, diffs, repo-sync, diagnostics, MCP, settings-
-      modal, command palette, image-gallery.
+- [x] Inventory produced (`docs/indexhtml-panel-map.md`): 10 `tab-panel`
+      sections (chat/history/files/terminal/diffs/preview/upstream/doctor/mcp/
+      skills) with line spans, plus overlays (browser/empty/live/auth). Other
+      UI (palette, gallery, settings) lives in dedicated modules.
+- [x] Shell mechanism built + tested: `components/panels/index.js`
+      (`createPanelShell`/`createAllPanelShells`) preserves the id/class/aria
+      contract; jsdom tests + a live browser mount prove it builds detached
+      without touching the live DOM.
 - [ ] Each panel becomes a component file; `index.html` shrinks to a shell that
       imports/registers them.
 - [ ] Keep `id`/class contract stable so CSS and existing JS selectors keep
