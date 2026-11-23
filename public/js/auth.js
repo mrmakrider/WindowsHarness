@@ -17,6 +17,14 @@
     }
   }
 
+  // T1.5d: when the migration substrate is active, route auth through the
+  // apiClient (cookie/CSRF parity, 401 one-retry, ApiError normalization).
+  // Falls back to the legacy fetch path otherwise.
+  function getMigrationApi() {
+    const s = window.__harnessSubstrate__;
+    return s && s.api && typeof s.api.post === 'function' ? s.api : null;
+  }
+
   function getCsrfCookie() {
     const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
     return match ? decodeURIComponent(match[1]) : '';
@@ -76,7 +84,12 @@
       btn.title = `${user.username} — click to sign out`;
       btn.onclick = async () => {
         try {
-          await fetch('/api/auth/logout', { method: 'POST' });
+          const api = getMigrationApi();
+          if (api) {
+            await api.post('/api/auth/logout');
+          } else {
+            await fetch('/api/auth/logout', { method: 'POST' });
+          }
         } catch (e) {}
         window.location.reload();
       };
@@ -133,12 +146,25 @@
       return;
     }
     try {
-      const r = await fetch(`/api/auth/${mode}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      });
-      const data = await r.json().catch(() => ({}));
+      const api = getMigrationApi();
+      let r;
+      let data;
+      if (api) {
+        try {
+          data = await api.post(`/api/auth/${mode}`, { username, password });
+          r = { ok: true };
+        } catch (e) {
+          data = (e && e.body) || { error: (e && e.message) || 'Authentication failed.' };
+          r = { ok: false };
+        }
+      } else {
+        r = await fetch(`/api/auth/${mode}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        data = await r.json().catch(() => ({}));
+      }
       if (!r.ok) {
         if (errEl) errEl.textContent = data.error || 'Authentication failed.';
         return;
@@ -158,16 +184,30 @@
     if (form) form.addEventListener('submit', submitAuth);
     document.querySelectorAll('.auth-tab').forEach(t => t.addEventListener('click', () => setMode(t.dataset.authmode)));
 
-    fetch('/api/auth/me')
-      .then(r => r.json())
-      .then(d => {
-        setAuthUI(d.user);
-        if (!d.user) openAuthModal();
-      })
-      .catch(() => {
-        setAuthUI(null);
-        openAuthModal();
-      });
+    const api = getMigrationApi();
+    if (api) {
+      api
+        .get('/api/auth/me')
+        .then(d => {
+          setAuthUI(d.user);
+          if (!d.user) openAuthModal();
+        })
+        .catch(() => {
+          setAuthUI(null);
+          openAuthModal();
+        });
+    } else {
+      fetch('/api/auth/me')
+        .then(r => r.json())
+        .then(d => {
+          setAuthUI(d.user);
+          if (!d.user) openAuthModal();
+        })
+        .catch(() => {
+          setAuthUI(null);
+          openAuthModal();
+        });
+    }
   }
 
   window.setupAuth = setupAuth;
