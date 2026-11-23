@@ -12,7 +12,8 @@
  */
 import { Router } from 'express';
 import { configManager, REDACTED_SECRET } from '../config.js';
-import { getProviderInstance, HarnessKeylessProvider } from '../llm/providers.js';
+import { HarnessKeylessProvider } from '../llm/adapters/index.js';
+import { getProviderInstance } from '../llm/router.js';
 
 const router = Router();
 

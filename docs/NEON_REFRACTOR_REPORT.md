@@ -132,6 +132,22 @@ The monolithic `server/index.js` HTTP surface was progressively split into focus
 
 The core `run()` orchestrator, `cancel`, `askLive`, `resolveApproval`, `resolveQuestion`, `injectUserMessage`, and the `activeRuns` map remain in `agentEngine.js` by design (see §7).
 
+### 3.8 LLM provider-class → adapters/ split
+`server/llm/providers.js` went from **~1,108 → 24 lines** (a pure re-export barrel). The provider implementations moved into `server/llm/adapters/` and the factory into `server/llm/router.js`:
+
+| Module | Exports | What it encapsulates |
+|---|---|---|
+| `server/llm/adapters/base.js` | `LlmProvider` | base class + shared `handleImageGeneration` / `handleVideoGeneration` media helpers |
+| `server/llm/adapters/parseSse.js` | `parseOpenAiSseStream` | universal OpenAI-compatible SSE parser (kilo/Pollinations + OpenAI-compat) |
+| `server/llm/adapters/harness-keyless.js` | `HarnessKeylessProvider` | Kilo Gateway + Pollinations fallback |
+| `server/llm/adapters/openai-compat.js` | `OpenAiCompatProvider` | OpenAI-compatible (Cloudflare, MAI/Foundry, OpenRouter, Kilo, local) |
+| `server/llm/adapters/anthropic.js` | `AnthropicProvider` | Anthropic Messages API |
+| `server/llm/adapters/gemini.js` | `GeminiProvider` | Gemini streamGenerateContent + thought-signature handling |
+| `server/llm/adapters/index.js` | — | adapter barrel |
+| `server/llm/router.js` | `getProviderInstance(providerType)` | factory mapping provider type → adapter instance |
+
+All code moved **verbatim**. `providers.js` re-exports the full historical public surface, so `agentEngine.js`, `ai-utils.routes.js`, and the existing suites are unaffected (production importers were pointed at the canonical modules directly). Public `getProviderInstance` + provider classes remain importable from `providers.js`.
+
 ---
 
 ## 4. Tests added in this engagement
@@ -158,6 +174,13 @@ Existing suites used as regression gates: `phase1-autonomy`, `stop-agent-action`
 - **Boot smoke:** `server/main.js` starts; `GET /healthz` → **HTTP 200** (`{ok:true, uptime, version:"1.1.0"}`), no stderr.
 - **Import smoke:** new modules import cleanly (e.g. `executeToolCalls` resolves and is callable).
 
+**LLM provider split verification (3.8):**
+- **New suite** `tests/llm-router.test.js` (6 cases): factory→adapter mapping, base-class inheritance + `streamChat` presence, barrel identity (re-exports identical class refs), factory/helper re-exports, classifier behavior via barrel. → **all pass**.
+- **Regression gates** re-run against the barrel: `tests/llm-provider-wire.test.js`, `tests/mai-llm-provider.test.js`, `tests/custom-media-llm.test.js`, `tests/mediaSelfHealing.test.js` → **all pass** (only the known pre-existing `openrouterGate` env failure, see §6).
+- **Agent seams** re-run (agentEngine imports now resolve from canonical modules): `agent-seams`, `approvalGate`, `toolExecutor`, `custom-settings-routes`, `verify` → **24/24 pass**.
+- **Syntax/lint:** `node --check` on all 12 new/changed files (0 failures); `eslint` on `server/llm/`, `agentEngine.js`, `ai-utils.routes.js`, `tests/llm-router.test.js` → **0 errors** (only 2 pre-existing `no-console` warnings in `agentEngine.js`/`ai-utils.routes.js`).
+- **Boot smoke (post-split):** `server/main.js` starts; `GET /healthz` → **HTTP 200** (`{ok:true, ...}`).
+
 ---
 
 ## 6. Known pre-existing failure (NOT caused by this work)
@@ -169,7 +192,7 @@ Existing suites used as regression gates: `phase1-autonomy`, `stop-agent-action`
 ## 7. Outstanding / remaining (recommended next steps)
 
 1. ✅ **`agentEngine.js` — guided seams 5–7 are COMPLETE** (memory orchestration `89fa22a`, RunContext + approvalGate `fc46f71`, toolExecutor `c7f0aaa`). The core `run()` loop, `cancel`, `askLive`, `resolveApproval`, `resolveQuestion`, `injectUserMessage`, and the `activeRuns` map remain in `agentEngine.js` by design (**STOP rule**).
-2. **LLM provider-class → adapters/ split** — `HarnessKeylessProvider`/`OpenAiCompatProvider`/`AnthropicProvider`/`GeminiProvider` remain in `providers.js`; move to `llm/adapters/*` with a `llm/router.js` factory.
+2. ✅ **LLM provider-class → adapters/ split is COMPLETE** — `HarnessKeylessProvider`/`OpenAiCompatProvider`/`AnthropicProvider`/`GeminiProvider` moved to `llm/adapters/*`; `llm/router.js` hosts the `getProviderInstance` factory; `providers.js` is now a thin re-export barrel (public surface unchanged; §3.8).
 3. **Week 4 frontend** — modularize `public/js/agent.js|settings.js|composer.js|imagegen.js|bootstrap.js` + `public/css/*`.
 
 ## Anti-pattern guardrails (from the guide, to respect for all later steps)

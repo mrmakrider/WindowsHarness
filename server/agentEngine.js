@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
-import { getProviderInstance, HarnessKeylessProvider } from './llm/providers.js';
+import { HarnessKeylessProvider } from './llm/adapters/index.js';
+import { getProviderInstance } from './llm/router.js';
 import { checkpointManager } from './checkpoint.js';
 import { agentMemory } from './memory.js';
 import { estimateContext } from './lib/contextBudget.js';
