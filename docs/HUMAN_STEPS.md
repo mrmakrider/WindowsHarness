@@ -46,7 +46,7 @@ Source of truth: `docs/FRONTEND_MODERNIZATION_PLAN.md` + `docs/PHASE2_KICKOFF_PL
 
 - [x] **[DONE] Design-token system core** — `tokens.js` (themes + linter) + `scripts/lint-css-colors.mjs`. **CSS migration still pending (baseline 655 raw color literals across 10 css files); theme-editor UI + CI gate after migration.**
 
-- [x] **[DONE] Initial ARIA smoke** — `role="button"`/`aria-haspopup` on media-library toggle; keyboard nav on tabs covered by E2E. **Full axe-core critical/serious=0 sweep across all views still pending.**
+- [x] **[DONE] Initial ARIA smoke + a11y scanner core** — `role="button"`/`aria-haspopup` on media-library toggle; keyboard nav on tabs covered by E2E; `a11y.js` violation scanner built + jsdom-tested. **Full visual axe-core critical/serious=0 sweep across all views still pending.**
 
 ---
 
