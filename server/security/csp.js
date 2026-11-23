@@ -42,9 +42,13 @@ export function buildCsp({ mode = 'permissive' } = {}) {
 export function cspMiddleware({ mode = 'permissive' } = {}) {
   const permissive = buildCsp({ mode: 'permissive' });
   return (req, res, next) => {
-    res.setHeader('Content-Security-Policy', permissive);
-    if (mode === 'strict') {
-      res.setHeader('Content-Security-Policy-Report-Only', buildCsp({ mode: 'strict' }));
+    if (mode === 'enforce') {
+      res.setHeader('Content-Security-Policy', buildCsp({ mode: 'strict' }));
+    } else {
+      res.setHeader('Content-Security-Policy', permissive);
+      if (mode === 'strict') {
+        res.setHeader('Content-Security-Policy-Report-Only', buildCsp({ mode: 'strict' }));
+      }
     }
     next();
   };

@@ -82,29 +82,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupThemeToggle();
   setupNavigation();
 
-  // Client-side router (T3.1)
-  try {
-    const { createRouter } = await import('../src/shared/router.js');
-    window.__harnessRouter__ = createRouter({
-      location: window.location,
-      onRoute: route => {
-        if (!route) return;
-        const tabName = route.name === 'browser' ? 'preview' : route.name;
-        if (typeof window.activateTab === 'function') {
-          window.activateTab(tabName, true);
-        }
-        if (route.name === 'chat' && route.params.sessionId) {
-          if (typeof window.selectConversationTab === 'function') {
-            window.selectConversationTab(route.params.sessionId);
-          }
-        }
-      },
-    });
-    window.__harnessRouter__.start();
-  } catch (err) {
-    console.warn('[router] failed to initialize:', err);
-  }
-
   setupComposer();
   setupSettingsModal();
   setupWorkspaceModal();
@@ -126,6 +103,31 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (typeof setupConversationTabs === 'function') setupConversationTabs();
   setupImageGallery();
   setupImageGen();
+
+  // Client-side router (T3.1)
+  try {
+    const { createRouter } = await import('../src/shared/router.js');
+    window.__harnessRouter__ = createRouter({
+      location: window.location,
+      onRoute: route => {
+        if (!route) return;
+        const tabName = route.name === 'browser' ? 'preview' : route.name;
+        if (typeof window.activateTab === 'function') {
+          window.activateTab(tabName, true);
+        }
+        if (route.name === 'chat' && route.params.sessionId) {
+          if (window.convTabs && typeof window.convTabs.activateTab === 'function') {
+            window.convTabs.activateTab(route.params.sessionId, false);
+          } else if (typeof window.selectConversationTab === 'function') {
+            window.selectConversationTab(route.params.sessionId);
+          }
+        }
+      },
+    });
+    window.__harnessRouter__.start();
+  } catch (err) {
+    console.warn('[router] failed to initialize:', err);
+  }
 
   // Restore a persisted message queue from a previous page load (if any).
   if (typeof restoreQueue === 'function') {

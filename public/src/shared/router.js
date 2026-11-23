@@ -85,6 +85,10 @@ export function serializeRoute(route) {
 export function createRouter({ location = null, onRoute = null } = {}) {
   let current = null;
   let started = false;
+  const eventTarget = (location && typeof location.addEventListener === 'function')
+    ? location
+    : (typeof window !== 'undefined' ? window : null);
+
   const onhashchange = () => {
     const r = parseHash(location ? location.hash : '');
     if (r) {
@@ -99,8 +103,8 @@ export function createRouter({ location = null, onRoute = null } = {}) {
     start() {
       if (started) return this;
       started = true;
-      if (location && typeof location.addEventListener === 'function') {
-        location.addEventListener('hashchange', onhashchange);
+      if (eventTarget && typeof eventTarget.addEventListener === 'function') {
+        eventTarget.addEventListener('hashchange', onhashchange);
       }
       onhashchange();
       return this;
@@ -108,8 +112,8 @@ export function createRouter({ location = null, onRoute = null } = {}) {
     stop() {
       if (!started) return this;
       started = false;
-      if (location && typeof location.removeEventListener === 'function') {
-        location.removeEventListener('hashchange', onhashchange);
+      if (eventTarget && typeof eventTarget.removeEventListener === 'function') {
+        eventTarget.removeEventListener('hashchange', onhashchange);
       }
       return this;
     },

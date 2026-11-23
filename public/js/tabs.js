@@ -233,7 +233,7 @@
     return t ? t.messages : null;
   }
 
-  async function activateTab(sessionId) {
+  async function activateTab(sessionId, switchNav = true) {
     if (!openTabs.has(sessionId)) ensureTab(sessionId);
 
     // Save outgoing tab's messages into memory cache and archive (asynchronously so UI does not block)
@@ -324,13 +324,15 @@
       }
     }
 
-    // Ensure Chat tab is active in the nav header
-    const chatTab = document.querySelector('.nav-tab[data-tab="chat"]');
-    if (chatTab && !chatTab.classList.contains('active')) chatTab.click();
+    // Ensure Chat tab is active in the nav header only when switchNav requested
+    if (switchNav) {
+      const chatTab = document.querySelector('.nav-tab[data-tab="chat"]');
+      if (chatTab && !chatTab.classList.contains('active')) chatTab.click();
 
-    // Focus composer input
-    const textarea = document.getElementById('composerInput');
-    if (textarea) textarea.focus();
+      // Focus composer input
+      const textarea = document.getElementById('composerInput');
+      if (textarea) textarea.focus();
+    }
 
     persistTabs();
     renderTabBar();
@@ -545,7 +547,10 @@
         : openTabs.keys().next().value || currentSessionId || mintSessionId();
 
     ensureTab(activeToSet);
-    activateTab(activeToSet);
+    const hash = window.location.hash;
+    const isOtherTabDeepLink =
+      hash && !hash.startsWith('#/chat') && hash !== '#/' && hash !== '#';
+    activateTab(activeToSet, !isOtherTabDeepLink);
   }
 
   window.convTabs = {

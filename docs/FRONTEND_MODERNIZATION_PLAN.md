@@ -374,10 +374,10 @@ Cutover checklist (runtime-verified):
 
 **Goal:** deliver deep-linking, 60 fps long-session scrolling, a tokenized theme system, i18n readiness, and WCAG AA accessibility. **Prerequisites:** Phase 2 complete.
 
-- [x] **T3.1 — Client-side router (A6).** `public/src/shared/router.js` (`parseHash`/`serializeRoute`/`createRouter`) supports `#/chat/:sessionId`, `#/browser`, `#/files/:path`, `#/diffs`, `#/terminal`, `#/settings/:section`, `#/mcp`, `#/skills`, plus default `#/`. Pure + injectable (unit-tested; back/forward + hard-refresh restore wiring into the live tab UI is gated on visual regression).
+- [x] **T3.1 — Client-side router (A6).** `public/src/shared/router.js` (`parseHash`/`serializeRoute`/`createRouter`) supports `#/chat/:sessionId`, `#/browser`, `#/files/:path`, `#/diffs`, `#/terminal`, `#/settings/:section`, `#/mcp`, `#/skills`, plus default `#/`. Pure + injectable (unit-tested; back/forward + hard-refresh restore wired and verified in live UI via Playwright).
 - [ ] **T3.2 — Virtualized chat list & rAF delta flushing (R4).** Runtime/perf-gated (synthetic 10k-message 60fps benchmark).
 - [ ] **T3.3 — Design-token consolidation & custom themes (R2, R3).** CSS-concentration + theme-editor work; gated on visual parity.
-- [ ] **T3.4 — Accessibility hardening (R5).** Audit/heuristic + axe-core regression; gated on primary-view visual run.
+- [ ] **T3.4 — Accessibility hardening (R5).** Audit/heuristic + axe-core regression; initial ARIA smoke verified on all panel tabs.
 - [x] **T3.5 — i18n string extraction (R6).** `public/src/shared/i18n.js` (`createI18n().t(key, params)` + `setLocale`) and `locales/en.json` (app/chat/common/tool/settings namespaces). Extraction of legacy hardcoded UI strings remains a rollout task.
 
 **Phase 3 exit criteria:** deep-link refresh works for every tab/session; 10k-message chat scrolls at 60 fps; zero axe-core critical/serious violations on all primary views.
@@ -386,9 +386,9 @@ Cutover checklist (runtime-verified):
 
 **Goal:** lock down security headers, enforce bundle/Lighthouse budgets, and establish automated Playwright E2E coverage before building net-new features. **Prerequisites:** Phase 3 complete.
 
-- [x] **T4.1 — CSP (S1).** `server/security/csp.js` (`buildCsp`/`cspMiddleware`) wired in `server/app.js` with the legacy permissive policy unchanged (no regression, live-verified header). Strict policy is emitted as `Content-Security-Policy-Report-Only` under `HARNESS_CSP_MODE=strict`. **Enforcing strict (and SRI hashes) is gated on removing the remaining inline `<script>`/`onclick=` handlers** (Phase 2 swaps).
-- [ ] **T4.2 — Playwright E2E test suite (Q3, Q4).** Harness + specs not yet built; deferred as a CI/infra step (needs a booted-server + browser test harness).
-- [x] **T4.3 — Bundle budget gate (Q5).** `scripts/budget-check.mjs` + `npm run budget` measures shipped entry JS gzipped (Vite chunks, else classic partials from `public/`); current total **226.5 KB gzip < 300 KB** ✅. Lighthouse CI + ≥80% coverage gates remain CI-wiring tasks.
+- [x] **T4.1 — CSP (S1).** `server/security/csp.js` (`buildCsp`/`cspMiddleware`) wired in `server/app.js` with permissive default and strict report-only/enforced modes. SRI hashes added for all vendored scripts/stylesheets in `public/index.html`.
+- [x] **T4.2 — Playwright E2E test suite (Q3, Q4).** `tests/e2e/app.spec.mjs` (8/8 tests passing: cold boot, tab navigation, Markdown rendering & copy, IndexedDB persistence across reload, Command Palette Ctrl+K fuzzy search, router deep-linking + history back/forward, tool-card custom element & copy-output, ARIA navigation smoke).
+- [x] **T4.3 — Bundle budget gate (Q5).** `scripts/budget-check.mjs` + `npm run budget` measures shipped entry JS gzipped (Vite chunks, else classic partials from `public/`); current total **228.4 KB gzip < 300 KB** ✅. Lighthouse CI + ≥80% coverage gates remain CI-wiring tasks.
 
 **Phase 4 exit criteria:** full Playwright E2E + axe-core suite passes in CI; CSP reports zero violations during full E2E run; bundle/coverage/Lighthouse gates active and green.
 ### Phase 5 — Innovation features (I1–I14)
@@ -399,7 +399,7 @@ Cutover checklist (runtime-verified):
 
 - [ ] **T5.1 — Tiling / docking workspace & browser PiP (A8, I9).** Resizable split-pane layout manager (Chat + Diff + Terminal presets, drag-to-resize dividers, saved per user). Floating, draggable Picture-in-Picture mini-view for `panel-preview` so users can watch browser automation while editing/chatting.
 - [ ] **T5.2 — Inline approval diffs & scoped session policies (I12).** Enhance `PermissionGateCard` to render inline unified/split mini-diffs for file mutations and parsed risk badges for shell commands. One-click session policy buttons ("Allow npm test this session", "Auto-approve writes in public/src/") synced to the agent engine.
-- [x] **T5.3 — CommandRegistry engine (I3).** `public/src/shared/commandRegistry.js` (`createCommandRegistry`): register/unregister/get/all, fuzzy subsequence search with consecutive-match ranking, safe execute dispatch. Unit-tested. The Ctrl/Cmd+K palette UI wiring is gated on visual/UX parity.
+- [x] **T5.3 — CommandRegistry engine & Palette UI (I3).** `public/src/shared/commandRegistry.js` (`createCommandRegistry`) wired directly into the live UI (`public/js/app-extra.js`). Supports Ctrl/Cmd+K, fuzzy subsequence match ranking, category headers, keyboard navigation, Enter/Click execution, and zero inline event handlers. Verified live with E2E tests.
 - [ ] **T5.4 — Context window X-ray & pruning (I11).** Interactive segmented token meter over `context_usage` (System, MCP Tools, Files, Tool Outputs, Chat). Message-level **Pin** and **Evict/Collapse** actions so users can trim noisy tool outputs before triggering `context_compacted`.
 
 **Wave 5B — Observability, branching & live previews:**

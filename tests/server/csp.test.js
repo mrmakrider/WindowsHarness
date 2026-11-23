@@ -34,6 +34,14 @@ test('cspMiddleware sets permissive by default; strict adds report-only', () => 
   assert.ok(headers['Content-Security-Policy']);
   assert.ok(headers['Content-Security-Policy-Report-Only']);
   assert.ok(!headers['Content-Security-Policy-Report-Only'].includes("'unsafe-inline'"));
+
+  delete headers['Content-Security-Policy'];
+  delete headers['Content-Security-Policy-Report-Only'];
+  cspMiddleware({ mode: 'enforce' })({}, res, () => {});
+  assert.ok(headers['Content-Security-Policy']);
+  assert.equal(headers['Content-Security-Policy-Report-Only'], undefined);
+  assert.ok(!headers['Content-Security-Policy'].includes("'unsafe-inline'"));
+  assert.ok(headers['Content-Security-Policy'].includes("object-src 'none'"));
 });
 
 test('strict report-only policy would flag unsafe-inline usage', () => {

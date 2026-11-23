@@ -28,7 +28,11 @@
     <link rel="stylesheet" href="css/responsive.css?v=6.0" />
     <link rel="stylesheet" href="css/modern.css?v=6.2" />
     <link rel="stylesheet" href="css/media-library.css?v=1.0" />
-    <link rel="stylesheet" href="vendor/xterm/xterm.css" />
+    <link
+      rel="stylesheet"
+      href="vendor/xterm/xterm.css"
+      integrity="sha384-n2n7twoohnW+d3myBKaUgl7DSiwidw6MkQy9oesGzkPpMjejKRR3XlnD+5yCdtBD"
+    />
   </head>
   <body class="dark-theme">
     <a
@@ -405,6 +409,8 @@
               <button
                 class="nav-tab"
                 id="openMediaLibraryNavBtn"
+                role="button"
+                aria-haspopup="dialog"
                 title="Media Library — browse all generated images, videos & audio on disk"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -3547,9 +3553,9 @@ tags: [test, automation]
 
     <!-- Mermaid is loaded lazily on demand (see ensureMermaidLoaded in app.js). -->
     <!-- Terminal (xterm.js + addon-fit) for native Windows ConPTY terminal -->
-    <script src="vendor/xterm/xterm.js"></script>
-<script src="vendor/dompurify/purify.min.js"></script>
-    <script src="vendor/xterm/addon-fit.js"></script>
+    <script src="vendor/xterm/xterm.js" integrity="sha384-Uo4PVU44yT4ZVJ3kEUeM3/yJUXkZvCeVPs2+nnx7Cj4y+Kado80ecHMtlfgiRjEp"></script>
+    <script src="vendor/dompurify/purify.min.js" integrity="sha384-DOUwTXbuiiQxlONuue5N42674XXDfjIJ/LTPtJMZ2ZV1Ir4NRQ3OnM/yM505YQAc"></script>
+    <script src="vendor/xterm/addon-fit.js" integrity="sha384-gBrQpL0234yomrCwjpp1eU9hIa26DFNsfa+26JlQJrA45WbstGVqwcybxfCmqZom"></script>
 
     <!-- Frontend split into ordered classic partials (same load order as the legacy app.js monolith). -->
     <script src="js/core.js?v=6.0"></script>

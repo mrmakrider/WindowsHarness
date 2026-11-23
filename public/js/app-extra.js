@@ -974,6 +974,16 @@ function setupCommandPalette() {
   const closeBtn = document.getElementById('closeCmdPaletteBtn');
   if (closeBtn) closeBtn.addEventListener('click', closeCommandPalette);
 
+  const listEl = document.getElementById('cmdPaletteList');
+  if (listEl) {
+    listEl.addEventListener('click', e => {
+      const itemEl = e.target.closest('.cmd-palette-item');
+      if (itemEl && itemEl.dataset.index != null) {
+        executeCommandPaletteItem(Number(itemEl.dataset.index));
+      }
+    });
+  }
+
   const input = document.getElementById('cmdPaletteInput');
   if (input) {
     input.addEventListener('input', () => {
@@ -1003,179 +1013,76 @@ function setupCommandPalette() {
       }
     });
   }
+
+  // Pre-initialize registry asynchronously so first Ctrl+K is instant
+  initCommandRegistry().catch(() => {});
+}
+
+let commandRegistryInstance = null;
+async function initCommandRegistry() {
+  if (commandRegistryInstance) return commandRegistryInstance;
+  try {
+    const { createCommandRegistry } = await import('../src/shared/commandRegistry.js');
+    commandRegistryInstance = createCommandRegistry();
+  } catch (err) {
+    console.warn('[command-palette] failed to load CommandRegistry module:', err);
+    return null;
+  }
+  window.__harnessCommandRegistry__ = commandRegistryInstance;
+
+  const initialCommands = [
+    // Navigation Targets
+    { id: 'nav_chat', title: 'Switch to Chat', category: 'Navigation', icon: '💬', desc: 'Agent conversation view', keywords: ['chat', 'agent', 'talk'], handler: () => activateTab('chat') },
+    { id: 'nav_terminal', title: 'Switch to Terminal', category: 'Navigation', icon: '💻', desc: 'Integrated PowerShell terminal', keywords: ['terminal', 'cli', 'console', 'bash', 'powershell'], handler: () => activateTab('terminal') },
+    { id: 'nav_files', title: 'Switch to Files & Editor', category: 'Navigation', icon: '📁', desc: 'Workspace file browser and editor', keywords: ['files', 'editor', 'code', 'workspace'], handler: () => activateTab('files') },
+    { id: 'nav_diffs', title: 'Switch to Workspace Diffs', category: 'Navigation', icon: '🔀', desc: 'Git status and unstaged changes', keywords: ['diff', 'git', 'changes', 'staging'], handler: () => activateTab('diffs') },
+    { id: 'nav_browser', title: 'Switch to Browser Preview', category: 'Navigation', icon: '🌐', desc: 'Live web preview and screencast', keywords: ['browser', 'preview', 'web', 'viewport'], handler: () => activateTab('preview') },
+    { id: 'nav_skills', title: 'Switch to Skills & Tools Hub', category: 'Navigation', icon: '⭐', desc: 'Browse available skills and methodologies', keywords: ['skills', 'tools', 'hub'], handler: () => activateTab('skills') },
+    { id: 'nav_mcp', title: 'Switch to MCP Manager', category: 'Navigation', icon: '🔌', desc: 'Model Context Protocol server manager', keywords: ['mcp', 'servers', 'protocol'], handler: () => activateTab('mcp') },
+    { id: 'nav_history', title: 'Switch to Chat History', category: 'Navigation', icon: '📜', desc: 'Browse and resume previous sessions', keywords: ['history', 'sessions', 'archive'], handler: () => activateTab('history') },
+    { id: 'nav_doctor', title: 'Switch to System Diagnostics', category: 'Navigation', icon: '🩺', desc: 'Environment and tool diagnostics', keywords: ['doctor', 'diagnostics', 'health'], handler: () => activateTab('doctor') },
+    { id: 'nav_upstream', title: 'Switch to Repo Sync', category: 'Navigation', icon: '🐙', desc: 'Synchronize upstream repository', keywords: ['upstream', 'git', 'pull', 'sync', 'remote'], handler: () => activateTab('upstream') },
+
+    // Power Tools
+    { id: 'tool_tests', title: 'Run Test Suites', category: 'Direct Power Tools', icon: '🧪', desc: 'Auto-detect and run workspace test suites', keywords: ['test', 'unit', 'e2e', 'jest', 'vitest', 'node'], handler: () => executeDirectTool('run_tests', {}, 'Test Suite Execution') },
+    { id: 'tool_secrets', title: 'Secret & Credential Audit', category: 'Direct Power Tools', icon: '🔒', desc: 'Scan workspace for leaked API keys and tokens', keywords: ['secret', 'security', 'leak', 'token', 'key'], handler: () => executeDirectTool('secret_scan', {}, 'Security & Secret Scan') },
+    { id: 'tool_lint', title: 'Code Linter Execution', category: 'Direct Power Tools', icon: '🧹', desc: 'Run workspace linters (ESLint, Prettier, Ruff, Clippy)', keywords: ['lint', 'eslint', 'format', 'prettier', 'clippy'], handler: () => executeDirectTool('code_lint', {}, 'Code Linter Execution') },
+    { id: 'tool_sysinfo', title: 'Windows System Telemetry', category: 'Direct Power Tools', icon: '💻', desc: 'Inspect Windows OS, CPU, RAM and hardware status', keywords: ['sysinfo', 'telemetry', 'hardware', 'cpu', 'memory'], handler: () => executeDirectTool('system_info', {}, 'Windows System Telemetry') },
+
+    // Built-in Skills
+    { id: 'skill_tdd', title: 'TDD Workflow', category: 'Engineering Skills', icon: '🧪', desc: 'Test-driven red-green-refactor methodology', keywords: ['tdd', 'test', 'workflow'], handler: () => runSkillInAgent('tdd-workflow') },
+    { id: 'skill_sec', title: 'Security Audit', category: 'Engineering Skills', icon: '🛡️', desc: 'Inspect vulnerabilities, injection vectors, and auth flows', keywords: ['security', 'audit', 'vulnerability'], handler: () => runSkillInAgent('security-audit') },
+    { id: 'skill_perf', title: 'Performance Profiler', category: 'Engineering Skills', icon: '⚡', desc: 'Diagnose CPU/memory hotspots, I/O bottlenecks and bundles', keywords: ['performance', 'profile', 'memory', 'cpu'], handler: () => runSkillInAgent('performance-profiler') },
+    { id: 'skill_refactor', title: 'Code Refactoring', category: 'Engineering Skills', icon: '🏗️', desc: 'Clean architecture, SOLID patterns, and deduplication', keywords: ['refactor', 'clean', 'architecture'], handler: () => runSkillInAgent('code-refactoring') },
+    { id: 'skill_research', title: 'Web Researcher', category: 'Engineering Skills', icon: '🔍', desc: 'Multi-query web exploration and technical briefing', keywords: ['web', 'research', 'search'], handler: () => runSkillInAgent('web-researcher') },
+    { id: 'skill_win', title: 'Windows Automation', category: 'Engineering Skills', icon: '🪟', desc: 'PowerShell 7/5 automation, services, and registry tools', keywords: ['windows', 'automation', 'powershell'], handler: () => runSkillInAgent('windows-automation') },
+    { id: 'skill_api', title: 'API Craft', category: 'Engineering Skills', icon: '🌐', desc: 'REST, WebSocket, OpenAPI 3.1 contracts and mock design', keywords: ['api', 'rest', 'websocket', 'openapi'], handler: () => runSkillInAgent('api-craft') },
+    { id: 'skill_git', title: 'Git Power', category: 'Engineering Skills', icon: '🐙', desc: 'Branch hygiene, squash rebasing, stashes, and changelogs', keywords: ['git', 'power', 'rebase', 'stash'], handler: () => runSkillInAgent('git-power') },
+
+    // Agent Workflows
+    { id: 'act_newchat', title: 'New Conversation', category: 'Agent Workflows', icon: '⚡', desc: 'Start a fresh agent session', keywords: ['new', 'chat', 'fresh', 'reset'], handler: () => document.getElementById('newChatBtn')?.click() },
+    { id: 'act_clearchat', title: 'Clear Chat History', category: 'Agent Workflows', icon: '🗑️', desc: 'Clear messages in active view', keywords: ['clear', 'empty', 'clean'], handler: () => clearChatHistory() },
+    { id: 'act_sessions', title: 'Chat Sessions & History', category: 'Agent Workflows', icon: '📜', desc: 'Browse, export, and resume past agent turns', keywords: ['history', 'sessions', 'archive'], handler: () => openSessionsModal() },
+    { id: 'act_split', title: 'Toggle Side-by-Side View', category: 'Agent Workflows', icon: '🖥️', desc: 'Open agent chat and browser preview concurrently', keywords: ['split', 'dual', 'side by side'], handler: () => toggleSplitMode() },
+    { id: 'act_plan', title: 'Toggle Plan / Act Mode', category: 'Agent Workflows', icon: '📋', desc: 'Switch between read-only planning and execution', keywords: ['plan', 'act', 'permission', 'mode'], handler: () => toggleAgentMode() },
+    { id: 'act_doctor', title: 'Run Diagnostics (/doctor)', category: 'Agent Workflows', icon: '🩺', desc: 'Verify PowerShell, Git, Node & Python health', keywords: ['doctor', 'diagnose', 'health'], handler: () => runDoctorCommand() },
+    { id: 'act_sound', title: 'Toggle Sound Effects', category: 'Agent Workflows', icon: '🔊', desc: 'Enable or mute synthetic audio feedback cues', keywords: ['sound', 'audio', 'fx', 'mute'], handler: () => toggleSoundFX() },
+    { id: 'act_settings', title: 'Open Settings', category: 'Agent Workflows', icon: '⚙️', desc: 'Configure AI providers, models, API keys, and workspace', keywords: ['settings', 'config', 'preferences', 'models'], handler: () => openSettingsModal() },
+  ];
+
+  for (const cmd of initialCommands) {
+    commandRegistryInstance.register(cmd);
+  }
+
+  return commandRegistryInstance;
 }
 
 function getCommandPaletteRegistry() {
-  return [
-    // Direct Tool Actions
-    {
-      id: 'tool_tests',
-      group: 'Direct Power Tools',
-      icon: '🧪',
-      title: 'Run Test Suites',
-      desc: 'Auto-detect and run workspace test suites',
-      action: () => executeDirectTool('run_tests', {}, 'Test Suite Execution'),
-    },
-    {
-      id: 'tool_secrets',
-      group: 'Direct Power Tools',
-      icon: '🔒',
-      title: 'Secret & Credential Audit',
-      desc: 'Scan workspace for leaked API keys and tokens',
-      action: () => executeDirectTool('secret_scan', {}, 'Security & Secret Scan'),
-    },
-    {
-      id: 'tool_lint',
-      group: 'Direct Power Tools',
-      icon: '🧹',
-      title: 'Code Linter Execution',
-      desc: 'Run workspace linters (ESLint, Prettier, Ruff, Clippy)',
-      action: () => executeDirectTool('code_lint', {}, 'Code Linter Execution'),
-    },
-    {
-      id: 'tool_sysinfo',
-      group: 'Direct Power Tools',
-      icon: '💻',
-      title: 'Windows System Telemetry',
-      desc: 'Inspect Windows OS, CPU, RAM and hardware status',
-      action: () => executeDirectTool('system_info', {}, 'Windows System Telemetry'),
-    },
-
-    // Built-in Skills
-    {
-      id: 'skill_tdd',
-      group: 'Engineering Skills',
-      icon: '🧪',
-      title: 'TDD Workflow',
-      desc: 'Test-driven red-green-refactor methodology',
-      action: () => runSkillInAgent('tdd-workflow'),
-    },
-    {
-      id: 'skill_sec',
-      group: 'Engineering Skills',
-      icon: '🛡️',
-      title: 'Security Audit',
-      desc: 'Inspect vulnerabilities, injection vectors, and auth flows',
-      action: () => runSkillInAgent('security-audit'),
-    },
-    {
-      id: 'skill_perf',
-      group: 'Engineering Skills',
-      icon: '⚡',
-      title: 'Performance Profiler',
-      desc: 'Diagnose CPU/memory hotspots, I/O bottlenecks and bundles',
-      action: () => runSkillInAgent('performance-profiler'),
-    },
-    {
-      id: 'skill_refactor',
-      group: 'Engineering Skills',
-      icon: '🏗️',
-      title: 'Code Refactoring',
-      desc: 'Clean architecture, SOLID patterns, and deduplication',
-      action: () => runSkillInAgent('code-refactoring'),
-    },
-    {
-      id: 'skill_research',
-      group: 'Engineering Skills',
-      icon: '🔍',
-      title: 'Web Researcher',
-      desc: 'Multi-query web exploration and technical briefing',
-      action: () => runSkillInAgent('web-researcher'),
-    },
-    {
-      id: 'skill_win',
-      group: 'Engineering Skills',
-      icon: '🪟',
-      title: 'Windows Automation',
-      desc: 'PowerShell 7/5 automation, services, and registry tools',
-      action: () => runSkillInAgent('windows-automation'),
-    },
-    {
-      id: 'skill_api',
-      group: 'Engineering Skills',
-      icon: '🌐',
-      title: 'API Craft',
-      desc: 'REST, WebSocket, OpenAPI 3.1 contracts and mock design',
-      action: () => runSkillInAgent('api-craft'),
-    },
-    {
-      id: 'skill_git',
-      group: 'Engineering Skills',
-      icon: '🐙',
-      title: 'Git Power',
-      desc: 'Branch hygiene, squash rebasing, stashes, and changelogs',
-      action: () => runSkillInAgent('git-power'),
-    },
-
-    // Agent Navigation & Workflows
-    {
-      id: 'act_newchat',
-      group: 'Agent Workflows',
-      icon: '⚡',
-      title: 'New Conversation',
-      desc: 'Start a fresh agent session',
-      action: () => document.getElementById('newChatBtn').click(),
-    },
-    {
-      id: 'act_sessions',
-      group: 'Agent Workflows',
-      icon: '📜',
-      title: 'Chat Sessions & History',
-      desc: 'Browse, export, and resume past agent turns',
-      action: () => openSessionsModal(),
-    },
-    {
-      id: 'act_skills',
-      group: 'Agent Workflows',
-      icon: '⭐',
-      title: 'Open Skills & Tools Hub',
-      desc: 'View complete library of methodologies and triggers',
-      action: () => document.querySelector('.nav-tab[data-tab="skills"]').click(),
-    },
-    {
-      id: 'act_split',
-      group: 'Agent Workflows',
-      icon: '🖥️',
-      title: 'Toggle Side-by-Side View',
-      desc: 'Open agent chat and browser preview concurrently',
-      action: () => toggleSplitMode(),
-    },
-    {
-      id: 'act_plan',
-      group: 'Agent Workflows',
-      icon: '📋',
-      title: 'Toggle Plan / Act Mode',
-      desc: 'Switch between read-only planning and execution',
-      action: () => toggleAgentMode(),
-    },
-    {
-      id: 'act_doctor',
-      group: 'Agent Workflows',
-      icon: '🩺',
-      title: 'Run Diagnostics (/doctor)',
-      desc: 'Verify PowerShell, Git, Node & Python health',
-      action: () => runDoctorCommand(),
-    },
-    {
-      id: 'act_sound',
-      group: 'Agent Workflows',
-      icon: '🔊',
-      title: 'Toggle Sound Effects',
-      desc: 'Enable or mute synthetic audio feedback cues',
-      action: () => toggleSoundFX(),
-    },
-    {
-      id: 'act_settings',
-      group: 'Agent Workflows',
-      icon: '⚙️',
-      title: 'Open Settings',
-      desc: 'Configure AI providers, models, API keys, and workspace',
-      action: () => openSettingsModal(),
-    },
-  ];
+  if (commandRegistryInstance) return commandRegistryInstance.all();
+  return [];
 }
 
-function openCommandPalette() {
+async function openCommandPalette() {
   const modal = document.getElementById('commandPaletteModal');
   const input = document.getElementById('cmdPaletteInput');
   if (!modal || !input) return;
@@ -1186,7 +1093,7 @@ function openCommandPalette() {
   input.value = '';
   input.focus();
 
-  filterCommandPaletteItems();
+  await filterCommandPaletteItems();
 }
 
 function closeCommandPalette() {
@@ -1198,20 +1105,15 @@ if (window.ModalManager) {
   window.ModalManager.registerModal('commandPaletteModal', closeCommandPalette);
 }
 
-function filterCommandPaletteItems() {
+async function filterCommandPaletteItems() {
   const input = document.getElementById('cmdPaletteInput');
-  const query = (input ? input.value : '').toLowerCase().trim();
-  const allItems = getCommandPaletteRegistry();
+  const query = (input ? input.value : '').trim();
+  const reg = await initCommandRegistry();
 
-  if (!query) {
-    cmdPaletteState.items = allItems;
+  if (reg) {
+    cmdPaletteState.items = reg.search(query);
   } else {
-    cmdPaletteState.items = allItems.filter(item => {
-      const matchTitle = item.title.toLowerCase().includes(query);
-      const matchDesc = item.desc.toLowerCase().includes(query);
-      const matchGroup = item.group.toLowerCase().includes(query);
-      return matchTitle || matchDesc || matchGroup;
-    });
+    cmdPaletteState.items = [];
   }
 
   cmdPaletteState.selectedIndex = 0;
@@ -1231,19 +1133,20 @@ function renderCommandPaletteItems() {
   let currentGroup = '';
 
   cmdPaletteState.items.forEach((item, idx) => {
-    if (item.group !== currentGroup) {
-      currentGroup = item.group;
+    const groupName = item.category || item.group || 'Commands';
+    if (groupName !== currentGroup) {
+      currentGroup = groupName;
       html += `<div class="cmd-group-label">${escapeHtml(currentGroup)}</div>`;
     }
 
     const isActive = idx === cmdPaletteState.selectedIndex;
     html += `
-      <div class="cmd-palette-item ${isActive ? 'active' : ''}" onclick="executeCommandPaletteItem(${idx})">
+      <div class="cmd-palette-item ${isActive ? 'active' : ''}" data-index="${idx}" role="option" aria-selected="${isActive ? 'true' : 'false'}">
         <div class="cmd-item-left">
-          <span class="cmd-item-icon">${item.icon}</span>
+          <span class="cmd-item-icon">${item.icon || '⚡'}</span>
           <div class="cmd-item-info">
             <span class="cmd-item-title">${escapeHtml(item.title)}</span>
-            <span class="cmd-item-desc">${escapeHtml(item.desc)}</span>
+            <span class="cmd-item-desc">${escapeHtml(item.desc || '')}</span>
           </div>
         </div>
         <div class="cmd-item-right">
@@ -1266,7 +1169,11 @@ function executeCommandPaletteItem(index) {
   const item = cmdPaletteState.items[index];
   if (!item) return;
   closeCommandPalette();
-  if (typeof item.action === 'function') {
+  if (commandRegistryInstance) {
+    commandRegistryInstance.execute(item.id);
+  } else if (typeof item.handler === 'function') {
+    item.handler();
+  } else if (typeof item.action === 'function') {
     item.action();
   }
 }

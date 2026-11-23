@@ -9,6 +9,13 @@ let isAgentRunning = false;
 // scoped with this so two users on one machine never share a session.
 let identityUserId = 'default';
 let currentSessionId = sessionStorage.getItem('harness_tab_session_id') || null;
+try {
+  Object.defineProperty(window, 'currentSessionId', {
+    get: () => currentSessionId,
+    set: val => { currentSessionId = val; },
+    configurable: true,
+  });
+} catch (_) {}
 
 /** Build a user-scoped storage key to prevent cross-user collisions. */
 function hsScopeKey(base) {
