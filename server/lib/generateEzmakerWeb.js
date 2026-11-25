@@ -261,7 +261,7 @@ async function collectTempResultUrls(browserController) {
       browserController,
       `(() => {
         const out = [];
-        const re = /temp\\.ezmaker\\.ai\\/demo\\/ezmaker\\/text2image\\/([a-f0-9]+)/i;
+        const re = /(?:temp\\.ezmaker\\.ai\\/demo\\/ezmaker\\/text2image\\/|temp\\.ezmaker\\.ai\\/ai-demo\\/ez-text2image\\/|art-global\\.ezmaker\\.ai\\/demo\\/gen-temp\\/[^\\/]+\\/)([a-f0-9]+)/i;
         for (const i of document.querySelectorAll('img')) {
           const src = i.src || i.currentSrc || '';
           if (!re.test(src)) continue;
