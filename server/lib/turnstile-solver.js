@@ -50,10 +50,17 @@ async function postJson(url, body) {
   return data;
 }
 
-async function solveWithCapsolver(apiKey, websiteURL, websiteKey) {
+async function solveWithCapsolver(apiKey, websiteURL, websiteKey, proxy) {
+  const task = { websiteURL, websiteKey };
+  if (proxy) {
+    task.type = 'AntiTurnstileTask';
+    task.proxy = proxy;
+  } else {
+    task.type = 'AntiTurnstileTaskProxyLess';
+  }
   const create = await postJson('https://api.capsolver.com/createTask', {
     clientKey: apiKey,
-    task: { type: 'AntiTurnstileTaskProxyLess', websiteURL, websiteKey },
+    task,
   });
   const deadline = Date.now() + 60000;
   while (Date.now() < deadline) {
@@ -68,14 +75,19 @@ async function solveWithCapsolver(apiKey, websiteURL, websiteKey) {
   throw new Error('Capsolver timed out');
 }
 
-async function solveWithTwoCaptcha(apiKey, websiteURL, websiteKey) {
-  const create = await postJson('https://2captcha.com/in.php', {
+async function solveWithTwoCaptcha(apiKey, websiteURL, websiteKey, proxy) {
+  const body = {
     key: apiKey,
     method: 'turnstile',
     sitekey: websiteKey,
     pageurl: websiteURL,
     json: 1,
-  });
+  };
+  if (proxy) {
+    body.proxy = proxy;
+    body.proxytype = proxy.startsWith('https://') ? 'https' : 'http';
+  }
+  const create = await postJson('https://2captcha.com/in.php', body);
   if (create.status !== 1) {
     throw new Error('2Captcha create error: ' + (create['error-text'] || create.request || 'unknown'));
   }
@@ -95,10 +107,17 @@ async function solveWithTwoCaptcha(apiKey, websiteURL, websiteKey) {
   throw new Error('2Captcha timed out');
 }
 
-async function solveWithAntiCaptcha(apiKey, websiteURL, websiteKey) {
+async function solveWithAntiCaptcha(apiKey, websiteURL, websiteKey, proxy) {
+  const task = { websiteURL, websiteKey };
+  if (proxy) {
+    task.type = 'Turnstile';
+    task.proxy = proxy;
+  } else {
+    task.type = 'TurnstileProxyless';
+  }
   const create = await postJson('https://api.anticaptcha.com/createTask', {
     clientKey: apiKey,
-    task: { type: 'TurnstileProxyless', websiteURL, websiteKey },
+    task,
   });
   const deadline = Date.now() + 60000;
   while (Date.now() < deadline) {
@@ -144,14 +163,14 @@ function orderedCandidates(provider, apiKey) {
   return out;
 }
 
-async function solveOne(provider, apiKey, websiteURL, websiteKey) {
+async function solveOne(provider, apiKey, websiteURL, websiteKey, proxy) {
   switch (provider) {
     case 'capsolver':
-      return solveWithCapsolver(apiKey, websiteURL, websiteKey);
+      return solveWithCapsolver(apiKey, websiteURL, websiteKey, proxy);
     case '2captcha':
-      return solveWithTwoCaptcha(apiKey, websiteURL, websiteKey);
+      return solveWithTwoCaptcha(apiKey, websiteURL, websiteKey, proxy);
     case 'anticaptcha':
-      return solveWithAntiCaptcha(apiKey, websiteURL, websiteKey);
+      return solveWithAntiCaptcha(apiKey, websiteURL, websiteKey, proxy);
     default:
       throw new Error(`Unsupported Turnstile solver provider: ${provider}`);
   }
@@ -177,9 +196,10 @@ export async function solveTurnstile(opts = {}) {
   }
 
   const errors = [];
+  const proxy = (opts.proxy || process.env.EZMAKER_PROXY_SERVER || '').trim() || undefined;
   for (const c of candidates) {
     try {
-      const token = await solveOne(c.provider, c.apiKey, opts.websiteURL, opts.websiteKey);
+      const token = await solveOne(c.provider, c.apiKey, opts.websiteURL, opts.websiteKey, proxy);
       if (!token) throw new Error(`${c.label} returned an empty Turnstile token`);
       return { provider: c.provider, token };
     } catch (err) {
