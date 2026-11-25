@@ -84,15 +84,16 @@ MAI Web flow:
   `generated-images/`. No API key.
 - It appears as a provider in Settings and the per-chat picker (🎨).
 - ⚠️ The free tier uses a **Cloudflare Turnstile "Security verification"**
-  anti-bot check, especially after frequent automated use. It cannot be bypassed
-  reliably from an automated context by itself, but the generator now **auto-solves**
-  it when a solver API key is configured:
-  - Set `CAPSOLVER_API_KEY`, `TWOCAPTCHA_API_KEY`, or `ANTICAPTCHA_API_KEY`
-    (and optionally `TURNSTILE_SOLVER`) — the token is fetched and injected into
-    the page automatically.
+  anti-bot check, especially after frequent automated use. The generator
+  **auto-bypasses** it in two layers:
+  1. **Free, no-key:** it dispatches a real human-like mouse click (CDP /
+     Playwright `page.mouse`) at the checkbox coordinates to clear the widget.
+  2. **Fallback (if a key is configured):** `CAPSOLVER_API_KEY`,
+     `TWOCAPTCHA_API_KEY`, or `ANTICAPTCHA_API_KEY` (optionally
+     `TURNSTILE_SOLVER`) — the token is fetched and injected automatically.
   - Optionally set `EZMAKER_PROXY_SERVER` (+ user/pass) to a residential/sticky
     proxy to raise the egress IP reputation and avoid triggering the challenge.
-  - Without a solver key, the generator stops with a clear message asking you to
+  - If both fail, the generator stops with a clear message asking you to
     complete the check once in the harness browser window (or at ezmaker.ai).
 
 Manage keys with `node scripts/secret-box.mjs`; set defaults/budgets with

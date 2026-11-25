@@ -98,6 +98,53 @@ async function detectTurnstile(browserController) {
 }
 
 /**
+ * Estimate the on-screen coordinates of the Turnstile checkbox so a *real*
+ * (CDP/Playwright) mouse click can be dispatched to it. The checkbox lives in a
+ * cross-domain iframe + shadow DOM, so we fall back to layout heuristics:
+ *   1. the Turnstile <iframe> bounding box (checkbox near left edge),
+ *   2. the hidden `cf-turnstile-response` input's parent box,
+ *   3. the modal's center-left.
+ * Returns {x,y} or null.
+ */
+async function locateTurnstileCheckbox(browserController) {
+  try {
+    return await evalJson(
+      browserController,
+      `(() => {
+        const fr = [...document.querySelectorAll('iframe')].find(f => {
+          const s = (f.src || '').toLowerCase();
+          return s.includes('turnstile') || s.includes('challenges.cloudflare.com');
+        });
+        if (fr) {
+          const r = fr.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            return { x: Math.round(r.left + 22), y: Math.round(r.top + r.height / 2) };
+          }
+        }
+        const inp = document.querySelector('[name="cf-turnstile-response"]');
+        if (inp) {
+          const p = inp.parentElement || inp;
+          const r = p.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            return { x: Math.round(r.left + 25), y: Math.round(r.top + r.height / 2) };
+          }
+        }
+        const modal = document.querySelector('.turnstile-modal');
+        if (modal) {
+          const r = modal.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            return { x: Math.round(r.left + 120), y: Math.round(r.top + r.height / 2) };
+          }
+        }
+        return null;
+      })()`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Try to clear the Cloudflare Turnstile "Security verification" modal using a
  * configured third-party solver (Capsolver / 2Captcha / AntiCaptcha). If no
  * solver is configured, returns { handled: false } so the caller can surface a
@@ -105,6 +152,22 @@ async function detectTurnstile(browserController) {
  * hidden `cf-turnstile-response` input and waits for the modal to dismiss.
  */
 async function handleTurnstile(browserController) {
+  // Attempt 1 (free): a real human-like mouse click on the checkbox. This works
+  // when the widget renders a clickable checkbox, which is the common case.
+  const coords = await locateTurnstileCheckbox(browserController);
+  if (coords) {
+    try {
+      await browserController.clickCoords({ x: coords.x, y: coords.y });
+    } catch {
+      /* keep going */
+    }
+    await SLEEP(2500);
+    const open = await detectTurnstile(browserController);
+    if (!open) return { handled: true, viaMouse: true };
+  }
+
+  // Attempt 2: solve via a configured third-party solver API (Capsolver /
+  // 2Captcha / AntiCaptcha) and inject the token.
   if (process.env.EZMAKER_SKIP_SOLVER === '1') return { handled: false };
 
   let solver;
