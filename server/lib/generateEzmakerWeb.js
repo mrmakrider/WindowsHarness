@@ -446,19 +446,32 @@ export async function generateEzmakerViaBrowser(browserController, opts = {}) {
       );
     }
 
-    // Prefer an image in the main preview box, else the first fresh result.
+    // Prefer the largest *displayed* fresh result (the main preview box),
+    // falling back to the first fresh URL. This avoids grabbing a smaller
+    // thumbnail from a batch instead of the actual generated image.
     let pick = resultUrls[0];
     try {
-      const main = await evalJson(
+      const best = await evalJson(
         browserController,
         `(() => {
-          const i = document.querySelector('.main-image-wrapper img, .main-preview-box img, .preview-card img');
-          return i ? (i.src || i.currentSrc || '') : '';
+          const wanted = ${JSON.stringify(resultUrls)};
+          const set = new Set(wanted);
+          let best = null;
+          let bestArea = 0;
+          for (const i of document.querySelectorAll('img')) {
+            const src = i.src || i.currentSrc || '';
+            if (!set.has(src)) continue;
+            const r = i.getBoundingClientRect();
+            const area = (r.width || 0) * (r.height || 0);
+            if (area > bestArea) {
+              bestArea = area;
+              best = src;
+            }
+          }
+          return best;
         })()`,
       );
-      if (typeof main === 'string' && main.includes('temp.ezmaker.ai') && resultUrls.includes(main)) {
-        pick = main;
-      }
+      if (typeof best === 'string' && resultUrls.includes(best)) pick = best;
     } catch {
       /* keep default pick */
     }
