@@ -28,7 +28,9 @@ async function fetchImageModels(force, provider, extraParams) {
 function populateModelPresetDropdown(selectEl, datalistEl, models, currentVal, inputEl, defaultPlaceholder) {
   if (selectEl) {
     selectEl.innerHTML = '';
-    const placeholder = defaultPlaceholder || (models && models.length ? `-- Choose from ${models.length} Models --` : '-- No Models Discovered --');
+    const placeholder =
+      defaultPlaceholder ||
+      (models && models.length ? `-- Choose from ${models.length} Models --` : '-- No Models Discovered --');
     const defaultOpt = document.createElement('option');
     defaultOpt.value = '';
     defaultOpt.textContent = placeholder;
@@ -48,6 +50,12 @@ function populateModelPresetDropdown(selectEl, datalistEl, models, currentVal, i
         matched = true;
       }
       selectEl.appendChild(opt);
+    }
+
+    if (!matched && models && models.length > 0 && inputEl) {
+      inputEl.value = models[0].id || models[0].name;
+      selectEl.value = inputEl.value;
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
     selectEl.onchange = () => {
@@ -99,10 +107,7 @@ function populateImgDatalist(dlId, models) {
 async function refreshImgModels(targetDl, btnEl, specificProvider) {
   const isPicker = targetDl === 'imgPickerDatalist' || (!targetDl && btnEl && btnEl.id === 'imgPickerRefreshBtn');
   const btn =
-    btnEl ||
-    (isPicker
-      ? document.getElementById('imgPickerRefreshBtn')
-      : document.getElementById('imgRefreshBtn'));
+    btnEl || (isPicker ? document.getElementById('imgPickerRefreshBtn') : document.getElementById('imgRefreshBtn'));
 
   const selectEl = isPicker
     ? document.getElementById('imgPickerModelPresetSelect')
@@ -145,7 +150,7 @@ async function refreshImgModels(targetDl, btnEl, specificProvider) {
       models,
       inputEl?.value?.trim(),
       inputEl,
-      `-- Discovered ${models.length} Image Models (${provider}) --`
+      `-- Discovered ${models.length} Image Models (${provider}) --`,
     );
 
     if (btn) {
@@ -174,9 +179,12 @@ async function fetchVideoModels(force, provider, extraParams) {
       if (extraParams.baseUrl) q.set('baseUrl', extraParams.baseUrl);
       if (extraParams.apiKey) q.set('apiKey', extraParams.apiKey);
       if (extraParams.customHeaders) {
-        q.set('customHeaders', typeof extraParams.customHeaders === 'object'
-          ? JSON.stringify(extraParams.customHeaders)
-          : extraParams.customHeaders);
+        q.set(
+          'customHeaders',
+          typeof extraParams.customHeaders === 'object'
+            ? JSON.stringify(extraParams.customHeaders)
+            : extraParams.customHeaders,
+        );
       }
     }
     const r = await fetch('/api/video-models?' + q.toString());
@@ -218,7 +226,7 @@ async function refreshVideoModels(btnEl, specificProvider) {
       models,
       inputEl?.value?.trim(),
       inputEl,
-      `-- Discovered ${models.length} Video Models (${provider}) --`
+      `-- Discovered ${models.length} Video Models (${provider}) --`,
     );
     if (btn) {
       btn.textContent = models && models.length ? `✓ Refreshed (${models.length})` : '✓ Refreshed';
@@ -239,16 +247,24 @@ async function refreshVideoModels(btnEl, specificProvider) {
 async function fetchAudioModels(force, provider, type, extraParams) {
   try {
     const kind = type === 'stt' ? 'stt' : 'tts';
-    const prov = provider || (kind === 'stt' ? document.getElementById('audioSettingSttProviderSelect')?.value : document.getElementById('audioSettingProviderSelect')?.value) || 'browser';
+    const prov =
+      provider ||
+      (kind === 'stt'
+        ? document.getElementById('audioSettingSttProviderSelect')?.value
+        : document.getElementById('audioSettingProviderSelect')?.value) ||
+      'browser';
     const q = new URLSearchParams({ provider: prov, type: kind });
     if (force) q.set('refresh', '1');
     if (extraParams && typeof extraParams === 'object') {
       if (extraParams.baseUrl) q.set('baseUrl', extraParams.baseUrl);
       if (extraParams.apiKey) q.set('apiKey', extraParams.apiKey);
       if (extraParams.customHeaders) {
-        q.set('customHeaders', typeof extraParams.customHeaders === 'object'
-          ? JSON.stringify(extraParams.customHeaders)
-          : extraParams.customHeaders);
+        q.set(
+          'customHeaders',
+          typeof extraParams.customHeaders === 'object'
+            ? JSON.stringify(extraParams.customHeaders)
+            : extraParams.customHeaders,
+        );
       }
     }
     const r = await fetch('/api/audio-models?' + q.toString());
@@ -304,7 +320,7 @@ async function refreshAudioModels(btnEl) {
       ttsModels,
       ttsInput?.value?.trim(),
       ttsInput,
-      `-- Discovered ${ttsModels.length} TTS Models (${ttsProv}) --`
+      `-- Discovered ${ttsModels.length} TTS Models (${ttsProv}) --`,
     );
 
     populateModelPresetDropdown(
@@ -313,7 +329,7 @@ async function refreshAudioModels(btnEl) {
       sttModels,
       sttInput?.value?.trim(),
       sttInput,
-      `-- Discovered ${sttModels.length} STT Models (${sttProv}) --`
+      `-- Discovered ${sttModels.length} STT Models (${sttProv}) --`,
     );
 
     if (btn) {
@@ -340,7 +356,7 @@ function getImageDraft() {
   };
 }
 
-async function runGenerateImage(prompt, provider, model, video) {
+async function runGenerateImage(prompt, provider, model, video, extraOpts = {}) {
   const container = document.getElementById('chatMessages');
   const row = document.createElement('div');
   row.className = 'chatgpt-message assistant';
@@ -349,10 +365,18 @@ async function runGenerateImage(prompt, provider, model, video) {
   container.appendChild(row);
   container.scrollTop = container.scrollHeight;
   try {
+    const payload = {
+      prompt,
+      provider,
+      model,
+      video: !!video,
+      vmodel: video ? provider : undefined,
+      ...extraOpts,
+    };
     const res = await fetch('/api/generate-image', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, provider, model, video: !!video, vmodel: video ? provider : undefined }),
+      body: JSON.stringify(payload),
     });
     const data = await res.json();
     if (data.ok) {
@@ -362,7 +386,7 @@ async function runGenerateImage(prompt, provider, model, video) {
       const icon = isVideo ? '🎬' : '🖼️';
       const mediaHtml = isVideo
         ? `<video src="${escapeHtml(resolved)}" controls class="chat-image-element" style="max-width:100%;border-radius:10px;background:#000;"></video>`
-        : `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(prompt || 'generated image')}" data-original-src="${escapeHtml(data.file)}" class="chat-image-element" onclick="openImageLightbox(this.src, '${escapeJs(fn)}')" onerror="handleChatImageError(this, '${escapeJs(fn)}')" />`;
+        : `<img src="${escapeHtml(resolved)}" alt="${escapeHtml(prompt || 'generated image')}" data-original-src="${escapeHtml(data.file)}" class="chat-image-element" data-action="open-image-lightbox" data-alt="${escapeHtml(fn)}" />`;
       row.querySelector('.chatgpt-bubble-content').innerHTML = `
         <div class="chat-image-card">
           <div class="chat-image-header">
@@ -385,7 +409,8 @@ async function runGenerateImage(prompt, provider, model, video) {
         `<p style="color:#ef4444;">Generation failed: ${escapeHtml(data.error || 'unknown error')}</p>`;
     }
   } catch (err) {
-    row.querySelector('.chatgpt-bubble-content').innerHTML = `<p style="color:#ef4444;">Error: ${escapeHtml(err.message)}</p>`;
+    row.querySelector('.chatgpt-bubble-content').innerHTML =
+      `<p style="color:#ef4444;">Error: ${escapeHtml(err.message)}</p>`;
   }
   if (typeof updateContextStats === 'function') updateContextStats();
   if (typeof refreshImageGallery === 'function') refreshImageGallery();
@@ -396,14 +421,28 @@ function applyProviderHint(provider) {
   if (!hint) return;
   hint.textContent =
     provider === 'mai'
-      ? 'Microsoft MAI Image (Web) generates through your signed-in Microsoft account in the Harness browser — no API key needed. Open the browser tab, sign in on microsoft.ai once, then Generate.'
-      : 'Defaults come from Settings & Configuration; choosing here overrides for this chat only. A new chat returns to the configured defaults. Video works with fal.ai or Google Gemini (Veo 3).';
+      ? 'Microsoft MAI Image (Web) generates through your signed-in Microsoft account in the Harness browser — no API key needed.'
+      : provider === 'ezmaker'
+        ? 'EzMaker AI Image (Web) is free with no sign-up — it opens the EzMaker playground in the Harness browser and captures the result. Note: after frequent use it may ask for a Cloudflare "Security verification" once.'
+        : provider === 'custom'
+          ? 'Custom / Local endpoint uses your own OpenAI-compatible server (ComfyUI, Automatic1111, vLLM, or Ollama).'
+          : 'Defaults come from Settings & Configuration; choosing here overrides for this chat only. A new chat returns to the configured defaults. Video works with fal.ai or Google Gemini (Veo 3).';
 }
 
 function setupImageGen() {
   const genBtn = document.getElementById('genImageBtn');
   const modal = document.getElementById('imgPickerModal');
   if (!genBtn || !modal) return;
+
+  const updateCustomVisibility = p => {
+    const customPanel = document.getElementById('imgPickerCustomConfig');
+    if (!customPanel) return;
+    if (p === 'custom' || p === 'openai-compat') {
+      customPanel.classList.remove('hidden');
+    } else {
+      customPanel.classList.add('hidden');
+    }
+  };
 
   const open = async () => {
     const composer = document.getElementById('composerInput');
@@ -412,17 +451,32 @@ function setupImageGen() {
     const draft = getImageDraft();
     const ps = document.getElementById('imgPickerProviderSelect');
     if (ps) {
-      ps.value = draft.provider;
-      refreshImgModels('imgPickerDatalist', null, draft.provider);
-      applyProviderHint(draft.provider);
+      ps.value = draft.provider || 'auto';
+      refreshImgModels('imgPickerDatalist', null, ps.value);
+      applyProviderHint(ps.value);
+      updateCustomVisibility(ps.value);
     }
     const mi = document.getElementById('imgPickerModelInput');
     if (mi && draft.model) mi.value = draft.model;
+
+    // Load defaults from current settings
+    const settings = typeof currentSettings !== 'undefined' ? currentSettings : window.currentSettings || {};
+    const ig = settings.imageGen || {};
+    const bu = document.getElementById('imgPickerBaseUrlInput');
+    if (bu && !bu.value) bu.value = ig.apiBase || '';
+    const ak = document.getElementById('imgPickerApiKeyInput');
+    if (ak && !ak.value) ak.value = ig.apiKey || '';
+    const as = document.getElementById('imgPickerAspectSelect');
+    if (as && ig.aspectRatio) as.value = ig.aspectRatio;
+
     modal.classList.remove('hidden');
   };
 
   genBtn.addEventListener('click', open);
   const close = () => modal.classList.add('hidden');
+  if (window.ModalManager) {
+    window.ModalManager.registerModal('imgPickerModal', close);
+  }
   document.getElementById('imgPickerClose').onclick = close;
   document.getElementById('imgPickerCancel').onclick = close;
   document.getElementById('imgPickerRefreshBtn').onclick = e => refreshImgModels('imgPickerDatalist', e.currentTarget);
@@ -432,7 +486,43 @@ function setupImageGen() {
     psSel.addEventListener('change', () => {
       refreshImgModels('imgPickerDatalist', null, psSel.value);
       applyProviderHint(psSel.value);
+      updateCustomVisibility(psSel.value);
     });
+  }
+
+  // Quick chips for local endpoints
+  document.querySelectorAll('[data-fill-modal-img-url]').forEach(btn => {
+    btn.onclick = () => {
+      const url = btn.getAttribute('data-fill-modal-img-url');
+      const bu = document.getElementById('imgPickerBaseUrlInput');
+      if (bu) bu.value = url;
+      if (psSel) {
+        psSel.value = 'custom';
+        refreshImgModels('imgPickerDatalist', null, 'custom');
+        updateCustomVisibility('custom');
+      }
+    };
+  });
+
+  const toggleCustomBtn = document.getElementById('btnToggleCustomImgConfig');
+  if (toggleCustomBtn) {
+    toggleCustomBtn.onclick = () => {
+      const panel = document.getElementById('imgPickerCustomConfig');
+      if (panel) panel.classList.toggle('hidden');
+    };
+  }
+
+  const openSettingsBtn = document.getElementById('btnOpenFullImgSettings');
+  if (openSettingsBtn) {
+    openSettingsBtn.onclick = () => {
+      close();
+      const settingsModal = document.getElementById('settingsModal');
+      if (settingsModal) {
+        settingsModal.classList.remove('hidden');
+        const imgTab = document.querySelector('.ws-subtab[data-tab="image"]');
+        if (imgTab) imgTab.click();
+      }
+    };
   }
 
   document.getElementById('imgPickerGenerate').onclick = async () => {
@@ -444,9 +534,37 @@ function setupImageGen() {
     const provider = document.getElementById('imgPickerProviderSelect').value;
     const model = document.getElementById('imgPickerModelInput').value.trim();
     const video = document.getElementById('imgPickerVideoCheck')?.checked === true;
-    chatImageOverride = { provider, model, video }; // override for THIS chat
+    const apiBase = document.getElementById('imgPickerBaseUrlInput')?.value.trim();
+    const apiKey = document.getElementById('imgPickerApiKeyInput')?.value.trim();
+    const aspect = document.getElementById('imgPickerAspectSelect')?.value || '1:1';
+
+    let width = 1024,
+      height = 1024;
+    if (aspect === '16:9') {
+      width = 1792;
+      height = 1024;
+    } else if (aspect === '9:16') {
+      width = 1024;
+      height = 1792;
+    } else if (aspect === '4:3') {
+      width = 1152;
+      height = 864;
+    } else if (aspect === '3:4') {
+      width = 864;
+      height = 1152;
+    }
+
+    const extraOpts = {};
+    if (apiBase) extraOpts.apiBase = apiBase;
+    if (apiKey) extraOpts.apiKey = apiKey;
+    if (width && height) {
+      extraOpts.width = width;
+      extraOpts.height = height;
+    }
+
+    chatImageOverride = { provider, model, video, ...extraOpts }; // override for THIS chat
     close();
-    await runGenerateImage(prompt, provider, model, video);
+    await runGenerateImage(prompt, provider, model, video, extraOpts);
   };
 
   const genBtn2 = document.getElementById('imgPickerGenerate');

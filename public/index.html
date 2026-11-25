@@ -14,6 +14,13 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
+      rel="preload"
+      href="https://fonts.gstatic.com/s/inter/v20/UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7W0Q5nw.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
@@ -23,6 +30,128 @@
         left: 0 !important;
         width: auto !important;
         height: auto !important;
+      }
+    </style>
+    <style id="theme-tokens">
+      :root {
+        --token-bg-app: #0a0b12;
+        --token-bg-panel: #10121c;
+        --token-bg-elevated: #161a28;
+        --token-bg-elevated-hover: #1c2236;
+        --token-bg-input: #0d0f18;
+        --token-bg-hover: rgba(255, 255, 255, 0.04);
+        --token-bg-active: rgba(99, 102, 241, 0.10);
+        --token-bg-selected: rgba(99, 102, 241, 0.18);
+        --token-bg-glass: rgba(16, 18, 28, 0.72);
+        --token-bg-glass-strong: rgba(16, 18, 28, 0.92);
+        --token-border-color: rgba(255, 255, 255, 0.06);
+        --token-border-strong: rgba(255, 255, 255, 0.10);
+        --token-border-focus: rgba(99, 102, 241, 0.45);
+        --token-border-input: rgba(255, 255, 255, 0.12);
+        --token-text-1: #f8fafc;
+        --token-text-2: #cbd5e1;
+        --token-text-3: #94a3b8;
+        --token-text-4: #64748b;
+        --token-text-inverse: #0a0b12;
+        --token-accent: #4f46e5;
+        --token-accent-2: #818cf8;
+        --token-accent-3: #a5b4fc;
+        --token-accent-soft: rgba(99, 102, 241, 0.10);
+        --token-accent-glow: 0 0 32px rgba(99, 102, 241, 0.25);
+        --token-accent-gradient: linear-gradient(135deg, #6366f1, #a855f7);
+        --token-ok: #22c55e;
+        --token-ok-soft: rgba(34, 197, 94, 0.12);
+        --token-ok-glow: 0 0 20px rgba(34, 197, 94, 0.30);
+        --token-warn: #f59e0b;
+        --token-warn-soft: rgba(245, 158, 11, 0.12);
+        --token-err: #ef4444;
+        --token-err-soft: rgba(239, 68, 68, 0.12);
+        --token-err-glow: 0 0 20px rgba(239, 68, 68, 0.30);
+        --token-info: #06b6d4;
+        --token-info-soft: rgba(6, 182, 212, 0.12);
+        --token-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+        --token-shadow-2: 0 4px 12px rgba(0, 0, 0, 0.4);
+        --token-shadow-3: 0 12px 32px rgba(0, 0, 0, 0.5);
+        --token-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.6);
+        --token-shadow-glow: 0 0 40px rgba(99, 102, 241, 0.2);
+        --token-light-bg-app: #f3f4f8;
+        --token-light-bg-panel: #ffffff;
+        --token-light-bg-elevated: #eef0f5;
+        --token-light-bg-elevated-hover: #e4e7ef;
+        --token-light-bg-input: #ffffff;
+        --token-light-bg-hover: rgba(15, 23, 42, 0.055);
+        --token-light-bg-active: rgba(79, 70, 229, 0.09);
+        --token-light-bg-selected: rgba(79, 70, 229, 0.14);
+        --token-light-bg-glass: rgba(255, 255, 255, 0.78);
+        --token-light-bg-glass-strong: rgba(255, 255, 255, 0.94);
+        --token-light-border: rgba(15, 23, 42, 0.11);
+        --token-light-border-strong: rgba(15, 23, 42, 0.19);
+        --token-light-border-focus: rgba(79, 70, 229, 0.72);
+        --token-light-border-input: rgba(15, 23, 42, 0.16);
+        --token-light-text-1: #171923;
+        --token-light-text-2: #3e4352;
+        --token-light-text-3: #626b7b;
+        --token-light-text-4: #778092;
+        --token-light-text-inverse: #ffffff;
+        --token-light-accent: #4f46e5;
+        --token-light-accent-2: #4338ca;
+        --token-light-accent-3: #6366f1;
+        --token-light-accent-soft: rgba(79, 70, 229, 0.11);
+        --token-light-accent-glow: 0 0 24px rgba(79, 70, 229, 0.16);
+        --token-light-accent-gradient: linear-gradient(135deg, #4f46e5, #7c3aed);
+        --token-light-ok: #16803c;
+        --token-light-ok-soft: rgba(22, 128, 60, 0.11);
+        --token-light-warn: #a85b08;
+        --token-light-warn-soft: rgba(168, 91, 8, 0.12);
+        --token-light-err: #b4232f;
+        --token-light-err-soft: rgba(180, 35, 47, 0.1);
+        --token-light-info: #086b91;
+        --token-light-info-soft: rgba(8, 107, 145, 0.11);
+        --token-light-shadow-1: 0 1px 2px rgba(15, 23, 42, 0.08);
+        --token-light-shadow-2: 0 5px 16px rgba(15, 23, 42, 0.1);
+        --token-light-shadow-3: 0 16px 40px rgba(15, 23, 42, 0.14);
+        --token-light-shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.17);
+        --token-light-shadow-glow: 0 0 32px rgba(79, 70, 229, 0.12);
+        --token-hc-bg-app: #000000;
+        --token-hc-bg-panel: #080808;
+        --token-hc-bg-elevated: #141414;
+        --token-hc-bg-elevated-hover: #222222;
+        --token-hc-bg-input: #000000;
+        --token-hc-bg-hover: rgba(255, 255, 255, 0.12);
+        --token-hc-bg-active: rgba(255, 255, 255, 0.18);
+        --token-hc-bg-selected: rgba(255, 213, 74, 0.22);
+        --token-hc-bg-glass: #080808;
+        --token-hc-bg-glass-strong: #000000;
+        --token-hc-border-color: rgba(255, 255, 255, 0.55);
+        --token-hc-border-strong: #ffffff;
+        --token-hc-border-focus: #ffd54a;
+        --token-hc-border-input: #ffffff;
+        --token-hc-text-1: #ffffff;
+        --token-hc-text-2: #f0f0f0;
+        --token-hc-text-3: #d0d0d0;
+        --token-hc-text-4: #b8b8b8;
+        --token-hc-text-inverse: #000000;
+        --token-hc-accent: #ffd54a;
+        --token-hc-accent-2: #ffe082;
+        --token-hc-accent-3: #fff0a6;
+        --token-hc-accent-soft: rgba(255, 213, 74, 0.18);
+        --token-hc-accent-glow: none;
+        --token-hc-accent-gradient: linear-gradient(135deg, #ffd54a, #ffe082);
+        --token-hc-ok: #4ade80;
+        --token-hc-ok-soft: rgba(74, 222, 128, 0.18);
+        --token-hc-warn: #ffca55;
+        --token-hc-warn-soft: rgba(255, 202, 85, 0.18);
+        --token-hc-err: #ff7b86;
+        --token-hc-err-soft: rgba(255, 123, 134, 0.18);
+        --token-hc-info: #6fe7ff;
+        --token-hc-info-soft: rgba(111, 231, 255, 0.18);
+        --token-hc-shadow-1: none;
+        --token-hc-shadow-2: none;
+        --token-hc-shadow-3: none;
+        --token-hc-shadow-lg: none;
+        --token-hc-shadow-glow: none;
+        --token-hc-text-on-accent: #000000;
+        --token-hc-focus-ring-color: #ffd54a;
       }
     </style>
     <!-- Stylesheets split into ordered partials (same cascade order as the legacy style.css monolith). -->
@@ -36,6 +165,7 @@
     <link rel="stylesheet" href="css/responsive.css?v=6.0" />
     <link rel="stylesheet" href="css/modern.css?v=6.2" />
     <link rel="stylesheet" href="css/media-library.css?v=1.0" />
+    <link rel="stylesheet" href="css/cockpit.css?v=1.0" />
     <link
       rel="stylesheet"
       href="vendor/xterm/xterm.css"
@@ -233,7 +363,32 @@
               <span id="splitViewBtnText">Side-by-Side</span>
             </button>
 
-            <button class="icon-btn auth-user-btn" id="authUserBtn" title="Sign in" aria-label="Account"></button>
+            <button
+              class="header-action-btn"
+              id="inspectorToggleBtn"
+              aria-expanded="false"
+              aria-controls="studioInspectorDrawer"
+              title="Toggle Execution Inspector — Timeline, Context X-Ray & Cost HUD (Ctrl+I)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+                <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+              </svg>
+              <span>Inspector</span>
+            </button>
+
+            <button
+              class="icon-btn"
+              id="zenModeBtn"
+              aria-pressed="false"
+              title="Toggle Focus / Zen Mode (Ctrl+Shift+Z)"
+              aria-label="Toggle Focus Mode"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+              </svg>
+            </button>
+
+            <button class="icon-btn auth-user-btn" id="authUserBtn" title="Sign in" aria-label="Sign in"></button>
 
             <button class="icon-btn" id="openSettingsBtn" title="Settings" aria-label="Settings">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -263,6 +418,19 @@
                 <path
                   d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
                 />
+              </svg>
+            </button>
+
+            <button
+              class="icon-btn"
+              id="themeEditorBtn"
+              title="Customize Theme Tokens (Theme Editor)"
+              aria-label="Customize Theme Tokens"
+              data-action="open-theme-editor"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 2a10 10 0 0 1 10 10c0 5.523-4.477 10-10 10S2 17.523 2 12 6.477 2 12 2z" />
               </svg>
             </button>
           </div>
@@ -336,6 +504,18 @@
               </svg>
               <span>Sessions</span>
             </button>
+            <button
+              type="button"
+              class="btn-sidebar-collapse"
+              id="sidebarCollapseBtn"
+              aria-expanded="true"
+              title="Collapse sidebar (Ctrl+\)"
+              aria-label="Collapse or expand sidebar"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+            </button>
           </div>
 
           <div class="sidebar-scroll">
@@ -406,9 +586,12 @@
 
               <button
                 class="nav-tab"
-                id="openMediaLibraryNavBtn"
-                role="button"
-                aria-haspopup="dialog"
+                id="tab-library"
+                data-tab="library"
+                role="tab"
+                aria-selected="false"
+                aria-controls="panel-library"
+                tabindex="-1"
                 title="Media Library — browse all generated images, videos & audio on disk"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -556,14 +739,21 @@
                       </p>
                     </div>
                   </div>
-                  <div class="active-folder-badge">
-                    <span class="folder-pin">📁 Active Workspace:</span>
-                    <span class="folder-path-display font-mono" id="welcomeFolderText">D:\Windows Harness</span>
-                    <button class="btn-text-action" id="welcomeSwitchBtn">Change Workspace</button>
+                  <div class="welcome-card-meta-row">
+                    <div class="active-folder-badge">
+                      <span class="folder-pin">📁 Active Workspace:</span>
+                      <span class="folder-path-display font-mono" id="welcomeFolderText">D:\Windows Harness</span>
+                      <button class="btn-text-action" id="welcomeSwitchBtn">Change Workspace</button>
+                    </div>
+                    <div class="welcome-shortcuts-strip" aria-label="Keyboard shortcuts">
+                      <span><kbd>Ctrl+K</kbd> Commands</span>
+                      <span><kbd>Ctrl+I</kbd> Inspector</span>
+                      <span><kbd>Ctrl+Shift+Z</kbd> Focus</span>
+                    </div>
                   </div>
                   <div class="welcome-grid-suggestions">
                     <button class="suggestion-tile chip-btn" data-prompt="/doctor">
-                      <div class="tile-icon">🔍</div>
+                      <div class="tile-icon">🩺</div>
                       <div class="tile-text">
                         <span class="tile-title">Health Check</span>
                         <span class="tile-desc">Verify PowerShell, Git, Node & Python</span>
@@ -571,12 +761,12 @@
                     </button>
                     <button
                       class="suggestion-tile chip-btn"
-                      data-prompt="List all files in the workspace and explain the project structure."
+                      data-prompt="Map the entrypoints, architecture, and data flow of this workspace."
                     >
                       <div class="tile-icon">📂</div>
                       <div class="tile-text">
-                        <span class="tile-title">Explore Workspace</span>
-                        <span class="tile-desc">Scan architecture & key entrypoints</span>
+                        <span class="tile-title">Explore Architecture</span>
+                        <span class="tile-desc">Scan entrypoints & module topology</span>
                       </div>
                     </button>
                     <button class="suggestion-tile chip-btn" data-prompt="/init">
@@ -588,12 +778,32 @@
                     </button>
                     <button
                       class="suggestion-tile chip-btn"
-                      data-prompt="Create an interactive HTML5 dashboard concept with preview."
+                      data-prompt="Inspect current git diff for bugs, security risks, or regressions."
+                    >
+                      <div class="tile-icon">🔍</div>
+                      <div class="tile-text">
+                        <span class="tile-title">Review Pending Diff</span>
+                        <span class="tile-desc">Audit uncommitted changes before commit</span>
+                      </div>
+                    </button>
+                    <button
+                      class="suggestion-tile chip-btn"
+                      data-prompt="Run the test suite, diagnose any failures, and verify everything passes."
+                    >
+                      <div class="tile-icon">🧪</div>
+                      <div class="tile-text">
+                        <span class="tile-title">Run &amp; Verify Tests</span>
+                        <span class="tile-desc">Execute checks and fix failing specs</span>
+                      </div>
+                    </button>
+                    <button
+                      class="suggestion-tile chip-btn"
+                      data-prompt="Create an interactive HTML5 dashboard concept with live Edge preview."
                     >
                       <div class="tile-icon">🎨</div>
                       <div class="tile-text">
                         <span class="tile-title">Build Web Prototype</span>
-                        <span class="tile-desc">Generate interactive UI with Edge preview</span>
+                        <span class="tile-desc">Generate UI &amp; inspect in Web Preview</span>
                       </div>
                     </button>
                   </div>
@@ -603,14 +813,23 @@
               <div class="action-alert-box hidden" id="actionAlertBox"></div>
 
               <div class="composer-container">
-                <div class="composer-card-box">
-                  <div class="autocomplete-popover hidden" id="autocompletePopover">
-                    <div class="autocomplete-header">
-                      <span id="autocompleteTitle">Suggestions</span>
-                      <span class="autocomplete-kbd">Tab / Enter to select, Esc to dismiss</span>
-                    </div>
-                    <div class="autocomplete-list" id="autocompleteList"></div>
+                <div class="autocomplete-popover hidden" id="autocompletePopover">
+                  <div class="autocomplete-header">
+                    <span id="autocompleteTitle">Suggestions</span>
+                    <span class="autocomplete-kbd">Tab / Enter to select, Esc to dismiss</span>
                   </div>
+                  <div class="autocomplete-list" id="autocompleteList"></div>
+                </div>
+
+                <div class="composer-macros-popover hidden" id="promptTemplatesPopover" role="dialog" aria-label="Prompt Macros & Templates">
+                  <div class="composer-macros-head">
+                    <span>⚡ Engineering Prompt Macros</span>
+                    <button type="button" class="close-modal" id="closeMacrosPopoverBtn" aria-label="Close macros">&times;</button>
+                  </div>
+                  <div class="composer-macros-grid" id="promptTemplatesGrid"></div>
+                </div>
+
+                <div class="composer-card-box">
 
                   <div class="composer-folder-bar">
                     <div class="composer-folder-meta">
@@ -619,7 +838,7 @@
                       <button class="btn-text-action" id="composerSwitchBtn">Change Project</button>
                     </div>
                     <div class="composer-controls-right">
-                      <div class="composer-conv-type-bar" id="composerConvTypeBar" role="tablist" aria-label="Conversation Type">
+                      <div class="composer-conv-type-bar" id="composerConvTypeBar" role="toolbar" aria-label="Conversation Type">
                         <button type="button" class="conv-type-btn active" data-type="auto" title="✨ Auto (Adaptive) — Automatically adapts to chats, coding, image prompts, or video requests">
                           <span class="btn-icon">✨</span>
                           <span>Auto</span>
@@ -801,6 +1020,16 @@
                       </button>
                       <button
                         class="btn-quick-tool"
+                        id="composerMacrosBtn"
+                        title="Insert or run a reusable Engineering Prompt Macro"
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                        </svg>
+                        <span>Macros</span>
+                      </button>
+                      <button
+                        class="btn-quick-tool"
                         id="copyConversationBtn"
                         title="Copy entire conversation text to clipboard"
                       >
@@ -816,6 +1045,7 @@
                       id="contextStatsBadge"
                       title="Estimated conversation context window usage"
                     >
+                      <span class="composer-draft-metric" id="composerDraftMetric" title="Draft length &amp; approx tokens">0 tok</span>
                       <div class="gauge-bar-track">
                         <div class="gauge-bar-fill" id="gaugeBarFill" style="width: 2%"></div>
                       </div>
@@ -918,6 +1148,50 @@
             </div>
           </section>
 
+          <!-- ═══════ 2.5. MEDIA LIBRARY ═══════ -->
+          <section class="tab-panel" id="panel-library" role="tabpanel" aria-labelledby="tab-library">
+            <div class="media-library-panel">
+              <div class="panel-header-banner">
+                <div class="panel-header-title">
+                  <div class="panel-banner-icon">🖼️</div>
+                  <div>
+                    <h2>Media Library</h2>
+                    <p>Every generated image, video &amp; audio file on disk across sessions.</p>
+                  </div>
+                </div>
+                <div class="media-lib-header-actions">
+                  <span class="gallery-total-badge" id="mediaLibTotalBadge">0 files</span>
+                  <button type="button" class="btn-secondary-sm" id="mediaLibRefreshBtn" title="Refresh library">🔄 Refresh</button>
+                </div>
+              </div>
+              <div class="media-lib-toolbar">
+                <input
+                  type="search"
+                  id="mediaLibSearch"
+                  placeholder="Search filename or provider (e.g. mai, flux, aurora)..."
+                />
+                <select id="mediaLibTypeFilter" title="Filter by media type">
+                  <option value="all">All types</option>
+                  <option value="image">Images</option>
+                  <option value="video">Videos</option>
+                  <option value="audio">Audio</option>
+                </select>
+                <select id="mediaLibProviderFilter" title="Filter by provider/source">
+                  <option value="all">All providers</option>
+                </select>
+                <select id="mediaLibSort" title="Sort">
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="name">Name A–Z</option>
+                  <option value="size">Largest</option>
+                </select>
+              </div>
+              <div class="media-library-grid" id="mediaLibraryGrid">
+                <p class="empty-hint">Loading…</p>
+              </div>
+            </div>
+          </section>
+
           <!-- ═══════ 3. FILES & EDITOR ═══════ -->
           <section class="tab-panel" id="panel-files" role="tabpanel" aria-labelledby="tab-files">
             <div class="files-layout">
@@ -938,6 +1212,14 @@
                     >
                       ＋
                     </button>
+                    <button
+                      class="icon-btn-tiny"
+                      id="newFolderBtn"
+                      title="Create a new folder in the workspace"
+                      aria-label="Create new folder"
+                    >
+                      📁+
+                    </button>
                     <button class="icon-btn-tiny" id="refreshFilesBtn" title="Refresh files" aria-label="Refresh files">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <polyline points="23 4 23 10 17 10" />
@@ -946,7 +1228,7 @@
                     </button>
                   </div>
                 </div>
-                <div class="file-tree-list" id="fileTreeList">
+                <div class="file-tree-list" id="fileTreeList" tabindex="0" role="region" aria-label="Files tree">
                   <div class="loading-spinner">Loading files...</div>
                 </div>
               </div>
@@ -968,6 +1250,14 @@
                   <div class="editor-header-actions">
                     <button
                       class="btn-secondary-sm"
+                      id="fileHistoryBtn"
+                      disabled
+                      title="View file snapshots and restore earlier versions"
+                    >
+                      History
+                    </button>
+                    <button
+                      class="btn-secondary-sm"
                       id="markdownPreviewBtn"
                       disabled
                       title="Render this file as markdown"
@@ -977,6 +1267,7 @@
                     <button class="btn-primary-sm" id="saveFileBtn" disabled>Save File</button>
                   </div>
                 </div>
+                <div id="fileHistoryDrawer" class="file-history-drawer hidden"></div>
                 <div id="fileEditorPane">
                   <textarea
                     id="fileEditorContent"
@@ -984,6 +1275,7 @@
                     spellcheck="false"
                   ></textarea>
                   <div id="markdownPreviewPane" class="markdown-preview" hidden></div>
+                  <div id="binaryPreviewPane" class="binary-preview-pane hidden"></div>
                 </div>
               </div>
             </div>
@@ -1031,9 +1323,22 @@
           <section class="tab-panel" id="panel-diffs" role="tabpanel" aria-labelledby="tab-diffs">
             <div class="diff-container">
               <div class="diff-header">
-                <h3>Pending Workspace Changes (Git Diff)</h3>
-                <button class="btn-secondary-sm" id="refreshDiffBtn">Refresh Changes</button>
+                <div class="diff-toolbar-meta">
+                  <h3>Pending Workspace Changes</h3>
+                  <span class="diff-branch-badge" id="diffBranchBadge">clean</span>
+                </div>
+                <div class="diff-toolbar-meta">
+                  <button class="btn-secondary-sm" id="gitStageAllBtn" title="Stage all workspace changes">Stage All</button>
+                  <button class="btn-secondary-sm" id="gitUnstageAllBtn" title="Unstage all staged changes">Unstage All</button>
+                  <button class="btn-secondary-sm" id="refreshDiffBtn">Refresh</button>
+                </div>
               </div>
+              <div class="diff-commit-bar">
+                <input type="text" id="gitCommitMessageInput" placeholder="Commit message (e.g. feat: add git staging controls)..." />
+                <button class="btn-secondary-sm" id="gitCommitBtn" title="Commit staged changes">Commit Staged</button>
+                <button class="btn-primary-sm" id="gitAutoCommitBtn" title="Stage all &amp; synthesize a conventional commit">✨ AI Auto-Commit</button>
+              </div>
+              <div class="diff-status-list hidden" id="diffStatusList"></div>
               <div class="diff-viewer" id="diffViewer">No changes detected in workspace.</div>
             </div>
           </section>
@@ -1043,7 +1348,7 @@
             <div class="browser-preview-layout">
               <!-- 1. Top-Level Browser Tab Strip (Modern Chrome/Edge Style) -->
               <div class="browser-chrome-header">
-                <div class="browser-tab-strip" id="browserTabStrip" role="tablist" aria-label="Browser tabs"></div>
+                <div class="browser-tab-strip" id="browserTabStrip" role="toolbar" aria-label="Browser tabs"></div>
                 <div class="browser-window-controls">
                   <button class="btn-secondary-sm" id="browserNewTabBtn" title="Open a new tab (Ctrl+T)">
                     <span>+ New Tab</span>
@@ -1159,7 +1464,7 @@
                   <span class="meta-status" id="browserLiveStatus">Interactive • 1280×800</span>
                 </div>
                 <div class="browser-meta-right">
-                  <select class="browser-res-select" id="browserResSelect" title="Browser Internal Viewport Resolution">
+                  <select class="browser-res-select" id="browserResSelect" title="Browser Internal Viewport Resolution" aria-label="Browser Internal Viewport Resolution">
                     <option value="1280x800" selected>1280×800 (HD)</option>
                     <option value="1440x900">1440×900 (Wide)</option>
                     <option value="1600x1000">1600×1000 (2K)</option>
@@ -1244,6 +1549,7 @@
                       <textarea
                         id="browserKeyCapture"
                         class="browser-key-capture"
+                        aria-label="Browser keyboard input capture"
                         autocomplete="off"
                         autocorrect="off"
                         autocapitalize="off"
@@ -1717,7 +2023,32 @@
             </div>
           </section>
         </main>
+
+        <!-- Dockable Execution Inspector HUD (Timeline, Context X-Ray, Cost & Macros) -->
+        <aside
+          class="studio-inspector hidden"
+          id="studioInspectorDrawer"
+          aria-label="Execution Inspector"
+        >
+          <div class="inspector-header">
+            <div class="inspector-title-wrap">
+              <span>🛰️</span>
+              <h3>Execution Inspector</h3>
+            </div>
+            <button type="button" class="close-modal" id="closeInspectorBtn" title="Close Inspector (Ctrl+I)" aria-label="Close Inspector">&times;</button>
+          </div>
+          <div class="inspector-tabs" role="tablist" aria-label="Inspector views">
+            <button type="button" class="inspector-tab-btn active" data-inspector-tab="timeline" role="tab" aria-selected="true">Timeline</button>
+            <button type="button" class="inspector-tab-btn" data-inspector-tab="xray" role="tab" aria-selected="false">X-Ray &amp; Cost</button>
+            <button type="button" class="inspector-tab-btn" data-inspector-tab="macros" role="tab" aria-selected="false">Macros</button>
+          </div>
+          <div class="inspector-body" id="studioInspectorBody"></div>
+        </aside>
       </div>
+
+      <button type="button" class="zen-exit-pill hidden" id="zenExitPill" title="Exit Focus Mode (Esc)">
+        <span>✕ Exit Focus Mode</span>
+      </button>
 
       <!-- ══════════════ STATUS BAR ══════════════ -->
       <div class="app-statusbar" id="appStatusbar" role="status" aria-live="polite">
@@ -1727,6 +2058,10 @@
             <span id="statusbarEngineText">Engine Online</span>
           </span>
           <span class="statusbar-sep"></span>
+          <button type="button" class="statusbar-btn" id="statusbarRunStateBtn" title="Open Execution Timeline">
+            <span id="statusbarRunState">Ready</span>
+          </button>
+          <span class="statusbar-sep"></span>
           <span class="statusbar-item" title="Active workspace">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
               <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -1735,6 +2070,10 @@
           </span>
         </div>
         <div class="statusbar-right">
+          <button type="button" class="statusbar-btn" id="statusbarCostWrap" title="Session spend &amp; request count — click for X-Ray">
+            <span id="statusbarCostText">$0.0000 (0)</span>
+          </button>
+          <span class="statusbar-sep"></span>
           <span class="statusbar-item" id="statusbarModelWrap" title="Active model">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13">
               <circle cx="12" cy="12" r="3" />
@@ -1843,19 +2182,38 @@
               />
               <button type="button" class="settings-search-clear hidden" id="settingsSearchClear" aria-label="Clear search">&times;</button>
             </div>
-            <div class="workspace-tabs settings-tabs" id="settingsTabList" role="tablist">
-              <button type="button" class="ws-subtab active" data-tab="chat">💬 Chat & Models</button>
-              <button type="button" class="ws-subtab" data-tab="image">🖼️ Image Studio</button>
-              <button type="button" class="ws-subtab" data-tab="video">🎬 Video Studio</button>
-              <button type="button" class="ws-subtab" data-tab="audio">🎵 Audio & Media</button>
-              <button type="button" class="ws-subtab" data-tab="adaptive">⚡ Auto & Adaptive</button>
-              <button type="button" class="ws-subtab" data-tab="general">⚙️ Autonomy & General</button>
+            <div class="workspace-tabs settings-tabs" id="settingsTabList" role="tablist" aria-label="Settings categories">
+              <button type="button" class="ws-subtab active" role="tab" aria-selected="true" data-tab="chat">💬 Chat & Models</button>
+              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="image">🖼️ Image Studio</button>
+              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="video">🎬 Video Studio</button>
+              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="audio">🎵 Audio & Media</button>
+              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="adaptive">⚡ Auto & Adaptive</button>
+              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="general">⚙️ Autonomy & General</button>
             </div>
 
             <form id="settingsForm" novalidate>
               <!-- 1. CHAT & MODELS PANE -->
               <div class="settings-tab-pane active" id="settingsPaneChat">
-                <div class="form-group">
+                <!-- Live Active Engine Status Banner -->
+                <div class="active-engine-banner" id="chatActiveEngineBanner">
+                  <div class="active-engine-badge">
+                    <span class="status-dot" id="chatActiveEngineDot"></span>
+                    <span class="active-engine-label" id="chatActiveEngineText">Active Engine: <strong>Harness Keyless</strong> · kilo-auto/free</span>
+                  </div>
+                  <span class="active-engine-tag" id="chatActiveEngineTag">Standard Cloud</span>
+                </div>
+
+                <!-- Dedicated Mode Switcher: Standard Presets vs Custom Endpoint -->
+                <div class="engine-mode-segmented-bar" id="chatEngineModeBar">
+                  <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnChatModePreset">
+                    <span>🌐 Standard & Keyless Cloud</span>
+                  </button>
+                  <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnChatModeCustom">
+                    <span>⚙️ Custom / Self-Hosted Endpoint</span>
+                  </button>
+                </div>
+
+                <div class="form-group" id="settingProviderGroup">
                   <div class="label-with-action-row">
                     <label for="settingProviderSelect">AI Provider</label>
                     <div class="label-row-actions">
@@ -1890,6 +2248,7 @@
                       <option value="lmstudio">LM Studio (Local Offline Zero-Key)</option>
                     </optgroup>
                     <optgroup label="Standard & Keyed Providers">
+                      <option value="microsoftMai">Microsoft MAI (Foundry / Thinking, Code, Cyber)</option>
                       <option value="groq">Groq Cloud (Fast)</option>
                       <option value="deepseek">DeepSeek Official</option>
                       <option value="openai">OpenAI (Official: GPT-4o, o3-mini)</option>
@@ -1932,7 +2291,7 @@
                       </button>
                     </div>
                   </div>
-                  <select id="settingModelPresetSelect" class="model-preset-select"></select>
+                  <select id="settingModelPresetSelect" class="model-preset-select" aria-label="Model Preset"></select>
                   <input
                     type="text"
                     id="settingModelInput"
@@ -1943,7 +2302,7 @@
                   >
                 </div>
 
-                <div class="form-group">
+                <div class="form-group" id="settingApiKeyGroup">
                   <label>API Key</label>
                   <input
                     type="password"
@@ -1955,13 +2314,20 @@
                   >
                 </div>
 
-                <div class="form-group">
+                <div class="form-group" id="settingBaseUrlGroup">
                   <label>API Base URL</label>
                   <input
                     type="text"
                     id="settingBaseUrlInput"
                     placeholder="https://api.openai.com/v1 or http://localhost:8000/v1"
                   />
+                  <div class="quick-runtime-chips">
+                    <span class="quick-runtime-chips-label">Quick local presets:</span>
+                    <button type="button" class="chip-btn" data-fill-url="http://localhost:11434/v1">Ollama (:11434)</button>
+                    <button type="button" class="chip-btn" data-fill-url="http://localhost:1234/v1">LM Studio (:1234)</button>
+                    <button type="button" class="chip-btn" data-fill-url="http://localhost:8000/v1">vLLM (:8000)</button>
+                    <button type="button" class="chip-btn" data-fill-url="http://localhost:4000/v1">LiteLLM (:4000)</button>
+                  </div>
                   <span class="field-hint"
                     >Target endpoint URL. For Custom, enter your server (e.g. <code>http://localhost:8000/v1</code>, vLLM, LiteLLM, or corporate gateway).</span
                   >
@@ -2000,10 +2366,10 @@
                   >
                 </div>
 
-                <!-- Custom Model Inference & Parameter Controls -->
+                <!-- Active Model Inference & Parameter Controls -->
                 <div class="settings-section-card" id="settingCustomParamsCard">
                   <div class="settings-section-title">
-                    <span>🎛️ Custom Model Inference Parameters</span>
+                    <span>🎛️ Active Model Inference Parameters</span>
                   </div>
                   <div class="form-row-2col">
                     <div class="form-group">
@@ -2069,14 +2435,14 @@
                   </div>
 
                   <div class="form-group" style="margin-top: 10px;">
-                    <div class="toggle-row" style="margin-bottom: 8px;">
+                    <label class="toggle-row" for="settingSupportsToolsCheck" style="margin-bottom: 8px;">
                       <input type="checkbox" id="settingSupportsToolsCheck" checked />
                       <span><strong>Supports Tool & Function Calling:</strong> Model understands native JSON tool calls. Uncheck only for pure chat completion models.</span>
-                    </div>
-                    <div class="toggle-row">
+                    </label>
+                    <label class="toggle-row" for="settingStreamCheck">
                       <input type="checkbox" id="settingStreamCheck" checked />
                       <span><strong>Enable SSE Streaming:</strong> Stream response tokens live into the chat interface.</span>
-                    </div>
+                    </label>
                   </div>
 
                   <div class="form-group" style="margin-top: 12px; margin-bottom: 0;">
@@ -2093,7 +2459,26 @@
 
               <!-- 2. IMAGE STUDIO PANE -->
               <div class="settings-tab-pane" id="settingsPaneImage">
-                <div class="form-group">
+                <!-- Live Active Image Engine Status Banner -->
+                <div class="active-engine-banner" id="imageActiveEngineBanner">
+                  <div class="active-engine-badge">
+                    <span class="status-dot" id="imageActiveEngineDot"></span>
+                    <span class="active-engine-label" id="imageActiveEngineText">Active Engine: <strong>Auto (Adaptive)</strong> · agnes-image-2.5-flash</span>
+                  </div>
+                  <span class="active-engine-tag" id="imageActiveEngineTag">Standard Preset</span>
+                </div>
+
+                <!-- Dedicated Mode Switcher: Presets vs Custom Endpoint -->
+                <div class="engine-mode-segmented-bar" id="imageEngineModeBar">
+                  <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnImageModePreset">
+                    <span>🌐 Standard Presets & Free Cloud</span>
+                  </button>
+                  <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnImageModeCustom">
+                    <span>⚙️ Custom / Local OpenAI-Compatible</span>
+                  </button>
+                </div>
+
+                <div class="form-group" id="imgSettingProviderGroup">
                   <div class="label-with-action-row">
                     <label for="imgSettingProviderSelect">Image Generation Provider</label>
                     <div class="label-row-actions">
@@ -2123,6 +2508,7 @@
                     <option value="cloudflare">Cloudflare Workers AI (Free Tier)</option>
                     <option value="gemini">Google Gemini — Image (Nano Banana / Imagen)</option>
                     <option value="mai">Microsoft MAI Image (Web · sign-in)</option>
+                    <option value="ezmaker">EzMaker AI Image (Web · free, no sign-up)</option>
                     <option value="huggingface">Hugging Face Inference (Free Tier)</option>
                   </select>
                   <span class="field-hint">Provider used to generate images, photos, and artwork from prompts.</span>
@@ -2142,27 +2528,33 @@
                   <span class="field-hint">Select a discovered preset from the dropdown or type any model ID.</span>
                 </div>
 
-                <div class="form-group">
-                  <label for="imgSettingBaseUrlInput">Custom Image API Base URL (Optional)</label>
+                <div class="form-group img-custom-field" id="imgSettingBaseUrlGroup">
+                  <label for="imgSettingBaseUrlInput">Custom Image API Base URL</label>
                   <input
                     type="text"
                     id="imgSettingBaseUrlInput"
-                    placeholder="Defaults to active provider Base URL (e.g. http://localhost:8000/v1 or https://api.openai.com/v1)"
+                    placeholder="e.g. http://localhost:8000/v1 or custom image endpoint"
                   />
-                  <span class="field-hint">Dedicated base URL for image generation. If empty, uses your active provider's API Base URL.</span>
+                  <div class="quick-runtime-chips">
+                    <span class="quick-runtime-chips-label">Quick local presets:</span>
+                    <button type="button" class="chip-btn" data-fill-img-url="http://localhost:8188">ComfyUI (:8188)</button>
+                    <button type="button" class="chip-btn" data-fill-img-url="http://localhost:7860">Automatic1111 (:7860)</button>
+                    <button type="button" class="chip-btn" data-fill-img-url="http://localhost:8000/v1">Local vLLM (:8000)</button>
+                  </div>
+                  <span class="field-hint">Dedicated base URL for image generation (/v1/images/generations).</span>
                 </div>
 
-                <div class="form-group">
-                  <label for="imgSettingApiKeyInput">Custom Image API Key (Optional)</label>
+                <div class="form-group" id="imgSettingApiKeyGroup">
+                  <label for="imgSettingApiKeyInput">Image API Key (Optional)</label>
                   <input
                     type="password"
                     id="imgSettingApiKeyInput"
-                    placeholder="Defaults to active provider API Key"
+                    placeholder="Defaults to active provider API Key (Optional for free/local)"
                   />
-                  <span class="field-hint">Dedicated API key for image endpoints. If empty, uses your active provider's key.</span>
+                  <span class="field-hint">API key for keyed providers (Gemini, Cloudflare, or custom auth token).</span>
                 </div>
 
-                <div class="form-group">
+                <div class="form-group img-custom-field" id="imgSettingCustomHeadersGroup">
                   <label for="imgSettingCustomHeadersInput">Custom Image HTTP Headers (Optional JSON)</label>
                   <input
                     type="text"
@@ -2172,10 +2564,10 @@
                   <span class="field-hint">Extra HTTP headers sent with image generation requests.</span>
                 </div>
 
-                <!-- Custom Image Model Generation Parameters -->
+                <!-- Active Image Model Generation Parameters -->
                 <div class="settings-section-card">
                   <div class="settings-section-title">
-                    <span>🎨 Custom Image Model Controls & Quality</span>
+                    <span>🎨 Active Image Generation Parameters & Quality</span>
                   </div>
                   <div class="form-row-2col">
                     <div class="form-group">
@@ -2263,7 +2655,26 @@
 
               <!-- 3. VIDEO STUDIO PANE -->
               <div class="settings-tab-pane" id="settingsPaneVideo">
-                <div class="form-group">
+                <!-- Live Active Video Engine Status Banner -->
+                <div class="active-engine-banner" id="videoActiveEngineBanner">
+                  <div class="active-engine-badge">
+                    <span class="status-dot" id="videoActiveEngineDot"></span>
+                    <span class="active-engine-label" id="videoActiveEngineText">Active Engine: <strong>Auto (Adaptive Video)</strong> · veo-3.0-generate-001</span>
+                  </div>
+                  <span class="active-engine-tag" id="videoActiveEngineTag">Standard Preset</span>
+                </div>
+
+                <!-- Dedicated Mode Switcher: Presets vs Custom Endpoint -->
+                <div class="engine-mode-segmented-bar" id="videoEngineModeBar">
+                  <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnVideoModePreset">
+                    <span>🌐 Standard Cloud Video</span>
+                  </button>
+                  <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnVideoModeCustom">
+                    <span>⚙️ Custom / OpenAI-Compatible Video</span>
+                  </button>
+                </div>
+
+                <div class="form-group" id="videoSettingProviderGroup">
                   <div class="label-with-action-row">
                     <label for="videoSettingProviderSelect">Video Generation Provider</label>
                     <div class="label-row-actions">
@@ -2309,8 +2720,8 @@
                   <span class="field-hint">Select a discovered preset from the dropdown or type any model ID.</span>
                 </div>
 
-                <div class="form-group">
-                  <label for="videoSettingBaseUrlInput">Custom Video API Base URL (Optional)</label>
+                <div class="form-group video-custom-field" id="videoSettingBaseUrlGroup">
+                  <label for="videoSettingBaseUrlInput">Custom Video API Base URL</label>
                   <input
                     type="text"
                     id="videoSettingBaseUrlInput"
@@ -2319,7 +2730,7 @@
                   <span class="field-hint">Dedicated base URL for custom video endpoints (defaults to active provider URL).</span>
                 </div>
 
-                <div class="form-group">
+                <div class="form-group" id="videoSettingApiKeyGroup">
                   <label for="videoSettingApiKeyInput">Video API Key (Optional)</label>
                   <input
                     type="password"
@@ -2329,7 +2740,7 @@
                   <span class="field-hint">Authentication key for fal.ai, Google Veo, or custom video API.</span>
                 </div>
 
-                <div class="form-group">
+                <div class="form-group video-custom-field" id="videoSettingCustomHeadersGroup">
                   <label for="videoSettingCustomHeadersInput">Custom Video HTTP Headers (Optional JSON)</label>
                   <input
                     type="text"
@@ -2339,10 +2750,10 @@
                   <span class="field-hint">Custom HTTP headers sent with video generation calls.</span>
                 </div>
 
-                <!-- Custom Video Model Parameters -->
+                <!-- Active Video Model Parameters -->
                 <div class="settings-section-card">
                   <div class="settings-section-title">
-                    <span>🎬 Custom Video Synthesis Controls</span>
+                    <span>🎬 Active Video Synthesis Controls</span>
                   </div>
                   <div class="form-row-2col">
                     <div class="form-group">
@@ -2404,7 +2815,26 @@
 
               <!-- 4. AUDIO & MEDIA PANE -->
               <div class="settings-tab-pane" id="settingsPaneAudio">
-                <div class="form-group">
+                <!-- Live Active Audio Engine Status Banner -->
+                <div class="active-engine-banner" id="audioActiveEngineBanner">
+                  <div class="active-engine-badge">
+                    <span class="status-dot" id="audioActiveEngineDot"></span>
+                    <span class="active-engine-label" id="audioActiveEngineText">Active Engine: <strong>Native Browser</strong> · Local & Offline</span>
+                  </div>
+                  <span class="active-engine-tag" id="audioActiveEngineTag">Browser Local</span>
+                </div>
+
+                <!-- Dedicated Mode Switcher: Browser/Cloud vs Custom Endpoint -->
+                <div class="engine-mode-segmented-bar" id="audioEngineModeBar">
+                  <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnAudioModePreset">
+                    <span>🌐 Browser & Standard Cloud TTS</span>
+                  </button>
+                  <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnAudioModeCustom">
+                    <span>⚙️ Custom OpenAI-Compatible TTS</span>
+                  </button>
+                </div>
+
+                <div class="form-group" id="audioSettingProviderGroup">
                   <div class="label-with-action-row">
                     <label for="audioSettingProviderSelect">Speech / Audio Provider (TTS)</label>
                     <div class="label-row-actions">
@@ -2428,6 +2858,7 @@
                   </div>
                   <select id="audioSettingProviderSelect">
                     <option value="browser">Native Browser Web Speech API (Local & Offline)</option>
+                    <option value="mai">Microsoft MAI Voice (mai-voice-2.1, mai-realtime)</option>
                     <option value="custom">⚙️ Custom OpenAI-Compatible TTS (Kokoro, XTTS-v2, Piper, Sherpa, /v1/audio/speech)</option>
                     <option value="openai">OpenAI TTS (tts-1 / tts-1-hd)</option>
                     <option value="gemini">Google Gemini Audio</option>
@@ -2449,27 +2880,32 @@
                   <span class="field-hint">Select a discovered preset from the dropdown or type any model ID.</span>
                 </div>
 
-                <div class="form-group">
-                  <label for="audioSettingBaseUrlInput">Custom Audio API Base URL (Optional)</label>
+                <div class="form-group audio-custom-field" id="audioSettingBaseUrlGroup">
+                  <label for="audioSettingBaseUrlInput">Custom Audio API Base URL</label>
                   <input
                     type="text"
                     id="audioSettingBaseUrlInput"
                     placeholder="e.g. http://localhost:8880/v1 or https://api.openai.com/v1"
                   />
+                  <div class="quick-runtime-chips">
+                    <span class="quick-runtime-chips-label">Quick local presets:</span>
+                    <button type="button" class="chip-btn" data-fill-aud-url="http://localhost:8880/v1">Kokoro TTS (:8880)</button>
+                    <button type="button" class="chip-btn" data-fill-aud-url="http://localhost:5000/v1">Piper / XTTS (:5000)</button>
+                  </div>
                   <span class="field-hint">Endpoint URL for speech synthesis (defaults to active provider URL).</span>
                 </div>
 
-                <div class="form-group">
-                  <label for="audioSettingApiKeyInput">Custom Audio API Key (Optional)</label>
+                <div class="form-group" id="audioSettingApiKeyGroup">
+                  <label for="audioSettingApiKeyInput">Audio API Key (Optional)</label>
                   <input
                     type="password"
                     id="audioSettingApiKeyInput"
                     placeholder="Defaults to active provider API Key"
                   />
-                  <span class="field-hint">Dedicated API key for audio endpoints.</span>
+                  <span class="field-hint">Dedicated API key for keyed audio endpoints.</span>
                 </div>
 
-                <div class="form-group">
+                <div class="form-group audio-custom-field" id="audioSettingCustomHeadersGroup">
                   <label for="audioSettingCustomHeadersInput">Custom Audio HTTP Headers (Optional JSON)</label>
                   <input
                     type="text"
@@ -2479,7 +2915,7 @@
                   <span class="field-hint">Extra HTTP headers sent with audio synthesis calls.</span>
                 </div>
 
-                <!-- Custom Voice Controls -->
+                <!-- Active Voice Controls -->
                 <div class="settings-section-card">
                   <div class="settings-section-title">
                     <span>🎙️ Voice Personality & Audio Output</span>
@@ -2524,10 +2960,10 @@
                   </div>
                 </div>
 
-                <!-- Speech-to-Text (STT) Custom Model Configuration -->
+                <!-- Speech-to-Text (STT) Configuration -->
                 <div class="settings-section-card">
                   <div class="settings-section-title" style="display: flex; justify-content: space-between; align-items: center;">
-                    <span>👂 Speech-to-Text (STT / Voice Input) Custom Model</span>
+                    <span>👂 Speech-to-Text (STT / Voice Input) Configuration</span>
                     <button
                       type="button"
                       class="btn-text-micro"
@@ -2542,6 +2978,7 @@
                       <label for="audioSettingSttProviderSelect">Speech Recognition Provider</label>
                       <select id="audioSettingSttProviderSelect">
                         <option value="browser" selected>Native Web Speech API (Local & Offline)</option>
+                        <option value="mai">Microsoft MAI Transcribe (mai-transcribe-2)</option>
                         <option value="custom">⚙️ Custom / Local Whisper (/v1/audio/transcriptions)</option>
                         <option value="openai">OpenAI Whisper (whisper-1)</option>
                       </select>
@@ -2560,7 +2997,7 @@
                     </div>
                   </div>
                   <div class="form-row-2col" style="margin-bottom: 0;">
-                    <div class="form-group" style="margin-bottom: 0;">
+                    <div class="form-group" id="audioSettingSttBaseUrlGroup" style="margin-bottom: 0;">
                       <label for="audioSettingSttBaseUrlInput">STT Endpoint URL (Optional)</label>
                       <input
                         type="text"
@@ -2568,7 +3005,7 @@
                         placeholder="Defaults to Audio Base URL"
                       />
                     </div>
-                    <div class="form-group" style="margin-bottom: 0;">
+                    <div class="form-group" id="audioSettingSttApiKeyGroup" style="margin-bottom: 0;">
                       <label for="audioSettingSttApiKeyInput">STT API Key (Optional)</label>
                       <input
                         type="password"
@@ -2592,22 +3029,27 @@
                     <input type="checkbox" id="settingAutoDetectPromptIntent" checked />
                     <span><strong>Auto-detect media prompts in chat:</strong> When you ask to "draw", "make an image", or "create a video", automatically route to media generators and embed rich cards.</span>
                   </div>
-                  <div class="toggle-row">
+                  <div class="toggle-row" style="margin-bottom: 10px;">
                     <input type="checkbox" id="settingAdaptiveFallback" checked />
                     <span><strong>Resilient multi-provider fallback:</strong> If a keyed provider hits rate limits or quota caps, automatically degrade gracefully to backup generators so your request is always completed.</span>
                   </div>
+                  <div class="toggle-row">
+                    <input type="checkbox" id="settingLocalPrivacyLock" />
+                    <span><strong>🔒 Local-Only Privacy Lock:</strong> Never allow silent failover from custom or self-hosted local endpoints to public cloud providers. Protects enterprise code and proprietary data from leaving your network.</span>
+                  </div>
                 </div>
 
-                <!-- Custom Model Fallback & Reliability Strategy -->
+                <!-- Active Model Fallback & Reliability Strategy -->
                 <div class="settings-section-card">
                   <div class="settings-section-title">
-                    <span>🛡️ Custom Model Fallback & Timeout Policies</span>
+                    <span>🛡️ Fallback & Timeout Policies</span>
                   </div>
                   <div class="form-row-2col">
                     <div class="form-group">
                       <label for="settingFallbackProviderSelect">Fallback Provider Strategy</label>
                       <select id="settingFallbackProviderSelect">
                         <option value="harness" selected>Harness Keyless Pool (Kilo / Pollinations)</option>
+                        <option value="microsoftMai">Microsoft MAI (Foundry)</option>
                         <option value="pollinations">Pollinations AI (Fast Zero-Key)</option>
                         <option value="openrouter">OpenRouter Free Tier</option>
                         <option value="custom">Secondary Custom Provider</option>
@@ -2648,10 +3090,10 @@
                   </div>
                 </div>
 
-                <!-- Specialized Task Routing to Custom Models -->
+                <!-- Specialized Task Routing -->
                 <div class="settings-section-card">
                   <div class="settings-section-title">
-                    <span>🔀 Specialized Task Routing to Custom Models</span>
+                    <span>🔀 Specialized Task Routing (Fast, Vision, Embedding)</span>
                   </div>
                   <div class="form-group">
                     <label for="settingFastRouterModelInput">Fast / Router Model Identifier (Optional)</label>
@@ -2713,10 +3155,10 @@
                   </div>
                 </div>
 
-                <!-- Global Custom Model Budget & Memory Controls -->
+                <!-- Global Context Budget & Memory Controls -->
                 <div class="settings-section-card">
                   <div class="settings-section-title">
-                    <span>🧠 Global Custom Model Budget & Memory</span>
+                    <span>🧠 Global Context Budget & Memory Limits</span>
                   </div>
                   <div class="form-row-2col">
                     <div class="form-group">
@@ -2760,6 +3202,31 @@
                       <option value="high">High (Maximum reasoning budget for complex architecture)</option>
                     </select>
                     <span class="field-hint">Passed to reasoning-capable models (DeepSeek R1, Claude 3.7, o1/o3).</span>
+                  </div>
+
+                  <div class="form-row-2col">
+                    <div class="form-group">
+                      <label for="settingMaxRunIterationsInput">Max Agent Iterations / Run</label>
+                      <input
+                        type="number"
+                        id="settingMaxRunIterationsInput"
+                        min="1"
+                        max="200"
+                        value="25"
+                      />
+                      <span class="field-hint">Maximum tool-loop turns per user message before pausing.</span>
+                    </div>
+                    <div class="form-group">
+                      <label for="settingRunTimeoutSecondsInput">Run Time Budget (seconds, 0 = unlimited)</label>
+                      <input
+                        type="number"
+                        id="settingRunTimeoutSecondsInput"
+                        min="0"
+                        max="3600"
+                        value="0"
+                      />
+                      <span class="field-hint">Maximum wall-clock runtime per agent turn before clean stop.</span>
+                    </div>
                   </div>
 
                   <div class="form-group" style="margin-bottom: 0;">
@@ -2848,12 +3315,15 @@
                 <button type="button" class="btn-text-micro" id="imgPickerRefreshBtn">🔄 Refresh Models</button>
               </div>
               <select id="imgPickerProviderSelect">
-                <option value="pollinations">Pollinations (free · keyless)</option>
-                <option value="cloudflare">Cloudflare Workers AI (free tier)</option>
-                <option value="huggingface">Hugging Face Inference (free tier)</option>
-                <option value="openai-compat">OpenAI-compatible (API key)</option>
-                <option value="gemini">Google Gemini — image (Nano Banana) · GEMINI_API_KEY</option>
+                <option value="auto">✨ Auto (Smart Adaptive Selection)</option>
+                <option value="custom">⚙️ Custom / Local OpenAI-Compatible (ComfyUI, Automatic1111, vLLM)</option>
+                <option value="openai-compat">OpenAI-Compatible (Agnes, OpenAI DALL-E, Gateways)</option>
+                <option value="pollinations">Pollinations (100% Free · Keyless)</option>
+                <option value="cloudflare">Cloudflare Workers AI (Free Tier)</option>
+                <option value="gemini">Google Gemini — Image (Nano Banana / Imagen)</option>
                 <option value="mai">Microsoft MAI Image (Web · sign-in)</option>
+                <option value="ezmaker">EzMaker AI Image (Web · free, no sign-up)</option>
+                <option value="huggingface">Hugging Face Inference (Free Tier)</option>
                 <option value="fal">fal.ai — video (LTX)</option>
               </select>
               <select id="imgPickerModelPresetSelect" class="model-preset-select" style="margin-bottom: 8px;"></select>
@@ -2865,6 +3335,52 @@
                 spellcheck="false"
               />
               <datalist id="imgPickerDatalist"></datalist>
+
+              <!-- Custom / Local Model Configuration Section -->
+              <div class="custom-model-config-toggle-row" style="margin-top: 10px; display: flex; justify-content: space-between; align-items: center;">
+                <button type="button" class="btn-text-micro" id="btnToggleCustomImgConfig">
+                  ⚙️ <span id="customImgConfigLabel">Configure Custom Endpoint & Options</span>
+                </button>
+                <button type="button" class="btn-text-micro" id="btnOpenFullImgSettings" title="Open full Image Studio settings">
+                  ↗ Image Studio Settings
+                </button>
+              </div>
+
+              <div id="imgPickerCustomConfig" class="hidden" style="margin-top: 10px; padding: 10px 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px;">
+                <div class="form-group" style="margin-bottom: 8px;">
+                  <label for="imgPickerBaseUrlInput" style="font-size: 11px;">Custom API Base URL</label>
+                  <input
+                    type="text"
+                    id="imgPickerBaseUrlInput"
+                    placeholder="e.g. http://localhost:8188 or http://localhost:8000/v1"
+                    style="font-size: 12px; padding: 6px 8px;"
+                  />
+                  <div class="quick-runtime-chips" style="margin-top: 4px;">
+                    <button type="button" class="chip-btn" data-fill-modal-img-url="http://localhost:8188">ComfyUI (:8188)</button>
+                    <button type="button" class="chip-btn" data-fill-modal-img-url="http://localhost:7860">Automatic1111 (:7860)</button>
+                    <button type="button" class="chip-btn" data-fill-modal-img-url="http://localhost:8000/v1">vLLM (:8000)</button>
+                  </div>
+                </div>
+                <div class="form-group" style="margin-bottom: 8px;">
+                  <label for="imgPickerApiKeyInput" style="font-size: 11px;">API Key (Optional for local)</label>
+                  <input
+                    type="password"
+                    id="imgPickerApiKeyInput"
+                    placeholder="Bearer token or API key"
+                    style="font-size: 12px; padding: 6px 8px;"
+                  />
+                </div>
+                <div class="form-group" style="margin-bottom: 4px;">
+                  <label for="imgPickerAspectSelect" style="font-size: 11px;">Aspect Ratio</label>
+                  <select id="imgPickerAspectSelect" style="font-size: 12px; padding: 6px 8px;">
+                    <option value="1:1">1:1 Square (1024x1024)</option>
+                    <option value="16:9">16:9 Landscape (1792x1024)</option>
+                    <option value="9:16">9:16 Portrait (1024x1792)</option>
+                    <option value="4:3">4:3 Standard (1152x864)</option>
+                    <option value="3:4">3:4 Poster (864x1152)</option>
+                  </select>
+                </div>
+              </div>
               <label class="img-video-toggle" title="Generate a short text-to-video clip instead of a still image">
                 <input type="checkbox" id="imgPickerVideoCheck" /> 🎬 Generate video
               </label>
@@ -3045,73 +3561,52 @@
         </div>
       </div>
 
-      <!-- ══════════════ SESSIONS HISTORY MODAL ══════════════ -->
+      <!-- ══════════════ THEME EDITOR MODAL (Phase 3 · T3.4) ══════════════ -->
       <div
         class="modal-overlay hidden"
-        id="sessionsModal"
+        id="themeEditorModal"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="sessionsModalTitle"
+        aria-labelledby="themeEditorTitle"
       >
-        <div class="modal-card modal-card-wide sessions-modal-card">
+        <div class="modal-card modal-card-wide theme-editor-card">
           <div class="modal-header">
             <div class="modal-title-with-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="modal-title-svg">
                 <circle cx="12" cy="12" r="10" />
-                <polyline points="12 6 12 12 16 14" />
+                <path d="M12 2a10 10 0 0 1 10 10c0 5.523-4.477 10-10 10S2 17.523 2 12 6.477 2 12 2z" />
               </svg>
               <div>
-                <h3 id="sessionsModalTitle">Chat Sessions & History</h3>
-                <p class="modal-subtitle">Browse, search, resume, export, or delete previous agent conversations</p>
+                <h3 id="themeEditorTitle">Design Tokens & Theme Editor</h3>
+                <p class="modal-subtitle">Customize color tokens live with real-time updates and persistence</p>
               </div>
             </div>
-            <button class="close-modal" id="closeSessionsModalBtn">&times;</button>
+            <button class="close-modal" id="closeThemeEditorBtn" data-action="close-theme-editor" aria-label="Close Theme Editor">&times;</button>
           </div>
           <div class="modal-body">
-            <div class="sessions-toolbar">
-              <div class="sessions-search-wrapper">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="search-icon">
-                  <circle cx="11" cy="11" r="8" />
-                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                </svg>
-                <input
-                  type="text"
-                  id="sessionSearchInput"
-                  placeholder="Search conversations by prompt, title, or workspace..."
-                />
-                <button class="btn-clear-search hidden" id="clearSessionSearchBtn" title="Clear search">&times;</button>
+            <div class="theme-editor-toolbar">
+              <div class="theme-editor-toolbar-meta">
+                <span class="theme-editor-theme-label">Active Theme:</span>
+                <span class="badge badge-accent" id="themeEditorActiveTheme">Dark</span>
+                <span class="theme-editor-count" id="themeEditorModifiedCount">No modifications</span>
               </div>
-              <div class="sessions-toolbar-actions">
-                <button class="btn-secondary-sm" id="btnExportAllSessions" title="Export all chat sessions to JSON">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="7 10 12 15 17 10" />
-                    <line x1="12" y1="15" x2="12" y2="3" />
-                  </svg>
-                  <span>Export All</span>
+              <div class="theme-editor-toolbar-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="themeEditorResetBtn" data-action="reset-theme-tokens">
+                  Reset to Defaults
                 </button>
-                <button class="btn-primary-sm" id="modalNewChatBtn">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <line x1="12" y1="5" x2="12" y2="19" />
-                    <line x1="5" y1="12" x2="19" y2="12" />
-                  </svg>
-                  <span>New Chat</span>
+                <button type="button" class="btn btn-primary btn-sm" id="themeEditorSaveBtn" data-action="save-theme-tokens">
+                  Save & Persist
                 </button>
               </div>
             </div>
-            <div class="sessions-meta-bar">
-              <span id="sessionsStatsCount">Loading sessions...</span>
-              <span class="sessions-storage-hint">Saved on disk in <code>.harness-data/sessions.json</code></span>
+            <div class="theme-editor-grid" id="themeEditorGrid">
+              <!-- Dynamically populated tokens -->
             </div>
-            <div class="sessions-list-container" id="sessionsListContainer">
-              <p class="empty-hint">Loading sessions...</p>
-            </div>
-          </div>
-          <div class="modal-footer">
-            <button class="btn-secondary" id="closeSessionsModalFooterBtn">Close</button>
           </div>
         </div>
       </div>
+
+      <!-- Sessions modal unified with #panel-history -->
 
       <!-- ══════════════ COMMAND PALETTE MODAL (Ctrl+K) ══════════════ -->
       <div
@@ -3446,55 +3941,7 @@ tags: [test, automation]
       </div>
     </div>
 
-    <!-- ══════════════ MEDIA LIBRARY MODAL ══════════════ -->
-    <div class="modal-overlay hidden" id="mediaLibraryModal">
-      <div class="modal-card modal-card-wide media-library-card">
-        <div class="modal-header">
-          <div class="modal-title-with-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="modal-title-svg">
-              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-              <path d="M3 9h18M9 21V9" />
-            </svg>
-            <div>
-              <h3>Media Library</h3>
-              <p class="modal-subtitle">Every generated image, video &amp; audio on disk</p>
-            </div>
-          </div>
-          <div class="media-lib-header-actions">
-            <span class="gallery-total-badge" id="mediaLibTotalBadge">0 files</span>
-            <button class="close-modal" id="closeMediaLibraryBtn" title="Close (Esc)">&times;</button>
-          </div>
-        </div>
-        <div class="modal-body">
-          <div class="media-lib-toolbar">
-            <input type="search" id="mediaLibSearch" placeholder="🔍 Search filenames…" autocomplete="off" spellcheck="false" />
-            <select id="mediaLibTypeFilter" title="Filter by media type">
-              <option value="all">All types</option>
-              <option value="image">Images</option>
-              <option value="video">Videos</option>
-              <option value="audio">Audio</option>
-            </select>
-            <select id="mediaLibProviderFilter" title="Filter by provider/source">
-              <option value="all">All providers</option>
-            </select>
-            <select id="mediaLibSort" title="Sort">
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-              <option value="name">Name A–Z</option>
-              <option value="size">Largest</option>
-            </select>
-            <button type="button" class="btn-text-micro" id="mediaLibRefreshBtn" title="Refresh library">🔄 Refresh</button>
-          </div>
-          <div class="media-library-grid" id="mediaLibraryGrid">
-            <p class="empty-hint">Loading…</p>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="btn-secondary" id="closeMediaLibraryFooterBtn">Close</button>
-          <button class="btn-primary" id="mediaLibraryRefreshFooterBtn">🔄 Refresh</button>
-        </div>
-      </div>
-    </div>
+    <!-- Media Library promoted to #panel-library tab -->
 
     <!-- ══════════════ IMAGE LIGHTBOX MODAL ══════════════ -->
     <div class="lightbox-modal hidden" id="imageLightboxModal">
@@ -3578,5 +4025,8 @@ tags: [test, automation]
     <script src="js/app-extra.js?v=6.2"></script>
     <script src="js/liveMode.js?v=6.0"></script>
     <script src="js/mcp-manager.js?v=6.1"></script>
+    <script src="js/themeEditor.js?v=1.0"></script>
+    <script src="js/cockpit.js?v=1.0"></script>
+    <div id="a11y-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   </body>
 </html>

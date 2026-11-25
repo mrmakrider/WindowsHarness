@@ -55,22 +55,45 @@ Use these when you need images produced without a human in the loop.
 | OpenAI-compatible | `IMAGE_API_BASE` + `IMAGE_API_KEY` | e.g. OpenAI `dall-e-3` (~$0.04/image) |
 | Microsoft MAI Image (Web) | *none* — requires a signed-in Microsoft account in the Harness browser | Generates via the microsoft.ai web UI, no API key |
 | Microsoft MAI Image (CLI) | `MAI_FOUNDRY_ENDPOINT` + `MAI_FOUNDRY_KEY` | Azure AI Foundry image endpoint |
+| EzMaker AI Image (Web) | *none* — free, no sign-up | Generates via the EzMaker playground (ezmaker.ai) in the Harness browser, no API key; may occasionally ask for a Cloudflare "Security verification" once |
 
 ```
 node scripts/generate-image.mjs --prompt "a watercolor lighthouse at sunset" \
   --provider pollinations
-# or: --provider cloudflare | huggingface | openai-compat | mai | mai
+# or: --provider cloudflare | huggingface | openai-compat | mai | ezmaker
 ```
 
 **Microsoft MAI Image** has two paths:
-- **App — "Web" provider**: drives your signed-in Microsoft session in the Harness
-  browser (open the browser tab and sign in on microsoft.ai once). No API key
-  needed; generated images appear inline in the chat.
+- **App / agent — "Web" provider**: drives your signed-in Microsoft session in the
+  Harness browser (open the browser tab and sign in on microsoft.ai once). No API
+  key needed; generated images appear inline in the chat. The agent's
+  `generate_image` tool and the app's 🎨 image generator both route MAI through
+  this Web path — **never** Azure — and MAI Web is now the default image provider.
 - **CLI (`--provider mai`)**: uses Azure AI Foundry (`MAI_FOUNDRY_ENDPOINT` +
   `MAI_FOUNDRY_KEY`). Default model `microsoft/mai-image-2.7` (override with
-  `--model` or `MAI_API_MODEL`).
+  `--model` or `MAI_API_MODEL`). The CLI is the only path that requires Azure
+  credentials; it is not used by the app or the agent for MAI.
 The UI's image generator (🎨) exposes it as a provider in both the Settings
 and per-chat picker; generated images appear inline in the chat.
+
+**EzMaker AI Image (Web)** is a free, no-sign-up alternative that mirrors the
+MAI Web flow:
+- The app / agent (`generate_image` tool) drives the **EzMaker playground**
+  (`ezmaker.ai/ai-image-generator/#playground`) in the Harness browser, types the
+  prompt, clicks Generate, waits for the result image, and downloads it into
+  `generated-images/`. No API key.
+- It appears as a provider in Settings and the per-chat picker (🎨).
+- ⚠️ The free tier uses a **Cloudflare Turnstile "Security verification"**
+  anti-bot check, especially after frequent automated use. It cannot be bypassed
+  reliably from an automated context by itself, but the generator now **auto-solves**
+  it when a solver API key is configured:
+  - Set `CAPSOLVER_API_KEY`, `TWOCAPTCHA_API_KEY`, or `ANTICAPTCHA_API_KEY`
+    (and optionally `TURNSTILE_SOLVER`) — the token is fetched and injected into
+    the page automatically.
+  - Optionally set `EZMAKER_PROXY_SERVER` (+ user/pass) to a residential/sticky
+    proxy to raise the egress IP reputation and avoid triggering the challenge.
+  - Without a solver key, the generator stops with a clear message asking you to
+    complete the check once in the harness browser window (or at ezmaker.ai).
 
 Manage keys with `node scripts/secret-box.mjs`; set defaults/budgets with
 `node scripts/settings-console.mjs`.

@@ -79,11 +79,16 @@ export class LlmProvider {
           } catch {}
         }
 
-        const size = imageGen?.aspectRatio === '16:9' ? '1792x1024'
-          : imageGen?.aspectRatio === '9:16' ? '1024x1792'
-          : imageGen?.aspectRatio === '4:3' ? '1152x864'
-          : imageGen?.aspectRatio === '3:4' ? '864x1152'
-          : '1024x1024';
+        const size =
+          imageGen?.aspectRatio === '16:9'
+            ? '1792x1024'
+            : imageGen?.aspectRatio === '9:16'
+              ? '1024x1792'
+              : imageGen?.aspectRatio === '4:3'
+                ? '1152x864'
+                : imageGen?.aspectRatio === '3:4'
+                  ? '864x1152'
+                  : '1024x1024';
 
         const payload = {
           model,
@@ -140,7 +145,11 @@ export class LlmProvider {
           if (buf && buf.length > 0) {
             const outDir = path.join(process.cwd(), 'generated-images');
             fs.mkdirSync(outDir, { recursive: true });
-            const slug = prompt.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'image';
+            const slug =
+              prompt
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .slice(0, 32) || 'image';
             const filename = `${slug}-${Date.now()}.${fmt}`;
             const outPath = path.join(outDir, filename);
             fs.writeFileSync(outPath, buf);
@@ -149,47 +158,94 @@ export class LlmProvider {
           }
         }
       } catch (err) {
-        console.warn(`Direct /v1/images/generations call failed (${err.message}). Falling back to workspace media generator...`);
+        console.warn(
+          `Direct /v1/images/generations call failed (${err.message}). Falling back to workspace media generator...`,
+        );
       }
     }
 
     // Resilient fallback to workspace media generator
     if (!success) {
-      try {
-        const { spawn } = await import('node:child_process');
-        const childEnv = { ...process.env };
-        if (imageGen?.apiKey || config?.apiKey) childEnv.IMAGE_API_KEY = imageGen?.apiKey || config.apiKey;
-        if (imageGen?.apiBase || config?.baseUrl) childEnv.IMAGE_API_BASE = imageGen?.apiBase || config.baseUrl;
-        if (imageGen?.customHeaders || config?.customHeaders) {
-          const rawH = imageGen?.customHeaders || config?.customHeaders;
-          childEnv.IMAGE_CUSTOM_HEADERS = typeof rawH === 'object' ? JSON.stringify(rawH) : rawH;
-        }
-        if (config?.apiToken) childEnv.CF_API_TOKEN = config.apiToken;
-        if (config?.accountId) childEnv.CF_ACCOUNT_ID = config.accountId;
-
-        const genArgs = ['scripts/generate-image.mjs', '--prompt', prompt, '--provider', imageGen?.provider || 'auto', '--model', model];
-        if (imageGen?.steps) genArgs.push('--steps', String(imageGen.steps));
-        if (imageGen?.cfgScale) genArgs.push('--cfgScale', String(imageGen.cfgScale));
-        if (imageGen?.sampler) genArgs.push('--sampler', String(imageGen.sampler));
-        if (imageGen?.negativePrompt) genArgs.push('--negativePrompt', imageGen.negativePrompt);
-        if (imageGen?.format) genArgs.push('--format', imageGen.format);
-
-        const out = await new Promise((resolve, reject) => {
-          const p = spawn(process.execPath, genArgs, { cwd: process.cwd(), windowsHide: true, env: childEnv });
-          let stdout = '';
-          let stderr = '';
-          p.stdout.on('data', d => (stdout += d));
-          p.stderr.on('data', d => (stderr += d));
-          p.on('error', reject);
-          p.on('close', code => (code === 0 ? resolve(stdout) : reject(new Error(stderr.trim() || `exited ${code}`))));
+      // MAI Image: route through the signed-in Microsoft browser session — never Azure
+      // AI Foundry (the CLI --provider mai path requires Foundry credentials).
+      if (String(imageGen?.provider || 'auto').toLowerCase() === 'mai') {
+        const { generateMaiViaBrowser } = await import(`../../lib/generateMaiWeb.js?t=${Date.now()}`);
+        const { getBrowserController } = await import('../../browser/browserController.js');
+        const ctrl = getBrowserController(options.userDataDir, process.cwd());
+        const r = await generateMaiViaBrowser(ctrl, {
+          prompt,
+          model: String(model || ''),
+          outDir: path.join(process.cwd(), 'generated-images'),
         });
-        const parsed = JSON.parse(out);
-        if (parsed && parsed.file) {
-          fileRelative = parsed.file;
+        if (r && r.file) {
+          fileRelative = r.file;
           success = true;
         }
-      } catch (fbErr) {
-        throw new Error(`Automatic image generation failed: ${fbErr.message}`);
+      }
+      // EzMaker Image: drive the free, no-sign-up web playground.
+      if (String(imageGen?.provider || 'auto').toLowerCase() === 'ezmaker') {
+        const { generateEzmakerViaBrowser } = await import(`../../lib/generateEzmakerWeb.js?t=${Date.now()}`);
+        const { getBrowserController } = await import('../../browser/browserController.js');
+        const ctrl = getBrowserController(options.userDataDir, process.cwd());
+        const r = await generateEzmakerViaBrowser(ctrl, {
+          prompt,
+          width: imageGen?.width,
+          height: imageGen?.height,
+          model: String(model || ''),
+          outDir: path.join(process.cwd(), 'generated-images'),
+        });
+        if (r && r.file) {
+          fileRelative = r.file;
+          success = true;
+        }
+      }
+      if (!success) {
+        try {
+          const { spawn } = await import('node:child_process');
+          const childEnv = { ...process.env };
+          if (imageGen?.apiKey || config?.apiKey) childEnv.IMAGE_API_KEY = imageGen?.apiKey || config.apiKey;
+          if (imageGen?.apiBase || config?.baseUrl) childEnv.IMAGE_API_BASE = imageGen?.apiBase || config.baseUrl;
+          if (imageGen?.customHeaders || config?.customHeaders) {
+            const rawH = imageGen?.customHeaders || config?.customHeaders;
+            childEnv.IMAGE_CUSTOM_HEADERS = typeof rawH === 'object' ? JSON.stringify(rawH) : rawH;
+          }
+          if (config?.apiToken) childEnv.CF_API_TOKEN = config.apiToken;
+          if (config?.accountId) childEnv.CF_ACCOUNT_ID = config.accountId;
+
+          const genArgs = [
+            'scripts/generate-image.mjs',
+            '--prompt',
+            prompt,
+            '--provider',
+            imageGen?.provider || 'auto',
+            '--model',
+            model,
+          ];
+          if (imageGen?.steps) genArgs.push('--steps', String(imageGen.steps));
+          if (imageGen?.cfgScale) genArgs.push('--cfgScale', String(imageGen.cfgScale));
+          if (imageGen?.sampler) genArgs.push('--sampler', String(imageGen.sampler));
+          if (imageGen?.negativePrompt) genArgs.push('--negativePrompt', imageGen.negativePrompt);
+          if (imageGen?.format) genArgs.push('--format', imageGen.format);
+
+          const out = await new Promise((resolve, reject) => {
+            const p = spawn(process.execPath, genArgs, { cwd: process.cwd(), windowsHide: true, env: childEnv });
+            let stdout = '';
+            let stderr = '';
+            p.stdout.on('data', d => (stdout += d));
+            p.stderr.on('data', d => (stderr += d));
+            p.on('error', reject);
+            p.on('close', code =>
+              code === 0 ? resolve(stdout) : reject(new Error(stderr.trim() || `exited ${code}`)),
+            );
+          });
+          const parsed = JSON.parse(out);
+          if (parsed && parsed.file) {
+            fileRelative = parsed.file;
+            success = true;
+          }
+        } catch (fbErr) {
+          throw new Error(`Automatic image generation failed: ${fbErr.message}`);
+        }
       }
     }
 
@@ -231,9 +287,8 @@ export class LlmProvider {
       childEnv.FAL_KEY = videoGen.apiKey;
     }
     if (videoGen?.customHeaders) {
-      childEnv.VIDEO_CUSTOM_HEADERS = typeof videoGen.customHeaders === 'object'
-        ? JSON.stringify(videoGen.customHeaders)
-        : videoGen.customHeaders;
+      childEnv.VIDEO_CUSTOM_HEADERS =
+        typeof videoGen.customHeaders === 'object' ? JSON.stringify(videoGen.customHeaders) : videoGen.customHeaders;
     }
     if (config?.apiKey) childEnv.GEMINI_API_KEY = config.apiKey;
 
