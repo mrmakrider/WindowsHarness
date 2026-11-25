@@ -436,10 +436,24 @@ export async function generateEzmakerViaBrowser(browserController, opts = {}) {
           );
         }
       }
+      // Only start looking for the result once generation has actually finished
+      // (the Generate button re-enables). Polling for images *during* processing
+      // is unreliable because the page also rotates example/showcase images
+      // in the same preview area — those would be mistaken for results.
+      const done = await evalJson(
+        browserController,
+        `!document.querySelector('.generate-btn[disabled]')`,
+      );
+      if (!done) {
+        await SLEEP(2500);
+        continue;
+      }
+      // Let the finished result settle into the preview box.
+      await SLEEP(1500);
       const current = await collectTempResultUrls(browserController);
       resultUrls = current.filter(u => !baseline.has(u));
       if (resultUrls.length > 0) break;
-      await SLEEP(2500);
+      await SLEEP(2000);
     }
 
     if (resultUrls.length === 0) {
