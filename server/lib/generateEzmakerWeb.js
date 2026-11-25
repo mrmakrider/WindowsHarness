@@ -116,24 +116,34 @@ async function locateTurnstileCheckbox(browserController) {
           return s.includes('turnstile') || s.includes('challenges.cloudflare.com');
         });
         if (fr) {
-          const r = fr.getBoundingClientRect();
-          if (r.width > 0 && r.height > 0) {
-            return { x: Math.round(r.left + 22), y: Math.round(r.top + r.height / 2) };
+          const b = fr.getBoundingClientRect();
+          if (b.width > 0 && b.height > 0) {
+            try {
+              const doc = fr.contentDocument;
+              if (doc) {
+                const cb = doc.querySelector(
+                  '[type="checkbox"], .ctp-checkbox, .cb, .check, [role="checkbox"]',
+                );
+                if (cb) {
+                  const br = cb.getBoundingClientRect();
+                  if (br.width > 0 && br.height > 0) {
+                    return {
+                      x: Math.round(br.left + br.width / 2),
+                      y: Math.round(br.top + br.height / 2),
+                    };
+                  }
+                }
+              }
+            } catch { /* cross-origin */ }
+            return { x: Math.round(b.left + 22), y: Math.round(b.top + b.height / 2) };
           }
         }
         const inp = document.querySelector('[name="cf-turnstile-response"]');
-        if (inp) {
-          const p = inp.parentElement || inp;
-          const r = p.getBoundingClientRect();
-          if (r.width > 0 && r.height > 0) {
+        if (inp && inp.parentElement) {
+          const r = inp.parentElement.getBoundingClientRect();
+          const s = window.getComputedStyle(inp.parentElement);
+          if (r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden') {
             return { x: Math.round(r.left + 25), y: Math.round(r.top + r.height / 2) };
-          }
-        }
-        const modal = document.querySelector('.turnstile-modal');
-        if (modal) {
-          const r = modal.getBoundingClientRect();
-          if (r.width > 0 && r.height > 0) {
-            return { x: Math.round(r.left + 120), y: Math.round(r.top + r.height / 2) };
           }
         }
         return null;
@@ -155,6 +165,7 @@ async function handleTurnstile(browserController) {
   // Attempt 1 (free): a real human-like mouse click on the checkbox. This works
   // when the widget renders a clickable checkbox, which is the common case.
   const coords = await locateTurnstileCheckbox(browserController);
+  const stale = !coords;
   if (coords) {
     try {
       await browserController.clickCoords({ x: coords.x, y: coords.y });
@@ -168,13 +179,13 @@ async function handleTurnstile(browserController) {
 
   // Attempt 2: solve via a configured third-party solver API (Capsolver /
   // 2Captcha / AntiCaptcha) and inject the token.
-  if (process.env.EZMAKER_SKIP_SOLVER === '1') return { handled: false };
+  if (process.env.EZMAKER_SKIP_SOLVER === '1') return { handled: false, stale };
 
   let solver;
   try {
     solver = await import('./turnstile-solver.js');
   } catch {
-    return { handled: false };
+    return { handled: false, stale };
   }
 
   let token;
@@ -186,7 +197,7 @@ async function handleTurnstile(browserController) {
     });
     token = res.token;
   } catch (err) {
-    return { handled: false, error: String(err.message || err) };
+    return { handled: false, stale, error: String(err.message || err) };
   }
 
   // Inject the single-use token into the hidden Turnstile field.
@@ -229,7 +240,7 @@ async function handleTurnstile(browserController) {
 
   await SLEEP(2000);
   const stillOpen = await detectTurnstile(browserController);
-  return { handled: !!injected?.ok, stillOpen, token };
+  return { handled: !!injected?.ok, stillOpen, token, stale };
 }
 
 async function waitForSelector(browserController, selector, timeoutMs = 25000) {
@@ -408,12 +419,17 @@ export async function generateEzmakerViaBrowser(browserController, opts = {}) {
       if (await detectTurnstile(browserController)) {
         const handled = await handleTurnstile(browserController);
         if (!handled.handled) {
+          const staleNote = handled.stale
+            ? 'The Turnstile widget did not render a clickable checkbox (Cloudflare "stale_execute" state), so no mouse click was possible. '
+            : '';
           throw new Error(
             'EzMaker showed a Cloudflare "Security verification" (Turnstile) challenge before generating. ' +
+              staleNote +
               'No Turnstile solver was available or it failed ' +
               (handled.error ? `(${handled.error}) ` : '') +
               '— set CAPSOLVER_API_KEY / TWOCAPTCHA_API_KEY / ANTICAPTCHA_API_KEY to auto-solve, ' +
-              'complete the check once in the harness browser window, or reduce generation frequency.',
+              'use a residential proxy (EZMAKER_PROXY_SERVER), complete the check once in the harness ' +
+              'browser window, or reduce generation frequency.',
           );
         }
       }

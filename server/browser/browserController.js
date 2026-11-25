@@ -113,6 +113,7 @@ export class BrowserController extends EventEmitter {
     // restarts and headless↔visible toggles. When null, an ephemeral in-memory
     // context is used (default, used by tests).
     this.profileDir = null;
+    this.userDataDir = null;
     // Optional proxy for all contexts. Shape: { server, username, password }.
     // Applied at launch; cleared when null.
     this.proxy = null;
@@ -132,6 +133,16 @@ export class BrowserController extends EventEmitter {
 
   setWorkspace(newWs) {
     this.workspaceRoot = newWs;
+  }
+
+  getScreenshotsDir() {
+    return this.userDataDir
+      ? path.join(this.userDataDir, 'screenshots')
+      : path.join(this.workspaceRoot, '.harness', 'screenshots');
+  }
+
+  getLatestScreenshotPath() {
+    return path.join(this.getScreenshotsDir(), 'latest.png');
   }
 
   _defaultUserAgent() {
@@ -205,6 +216,60 @@ export class BrowserController extends EventEmitter {
     return new Promise(r => setTimeout(r, ms));
   }
 
+  /**
+   * Conservative "stealth" init script installed on every new context. It runs
+   * before any page script, masking the most common automation fingerprints that
+   * Cloudflare Turnstile uses to decide whether to even render a clickable
+   * checkbox (a "stale_execute"/empty state often means it already flagged us).
+   * All patches are defensive (try/catch) and avoid breaking normal browsing.
+   */
+  _stealthInitScript() {
+    return `
+    (() => {
+      try { Object.defineProperty(navigator, 'webdriver', { get: () => undefined }); } catch (e) {}
+      try {
+        Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+        Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 8 });
+        Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 });
+      } catch (e) {}
+      try {
+        if (!navigator.plugins || navigator.plugins.length === 0) {
+          const fake = [
+            { name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer' },
+            { name: 'Chrome PDF Viewer', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai' },
+          ];
+          const plugins = new Proxy(fake, {
+            get(target, key) {
+              if (key === 'length') return target.length;
+              if (key === 'item') return (i) => target[i] || null;
+              if (key === 'namedItem') return (n) => target.find(p => p.name === n) || null;
+              if (key === Symbol.iterator) return function* () { yield* target; };
+              if (/^\\d+$/.test(String(key))) return target[Number(key)];
+              return undefined;
+            },
+          });
+          Object.defineProperty(navigator, 'plugins', { get: () => plugins });
+        }
+      } catch (e) {}
+      try {
+        if (!navigator.mimeTypes || navigator.mimeTypes.length === 0) {
+          const mime = [{ type: 'application/pdf', suffixes: 'pdf', description: 'Portable Document Format' }];
+          const mt = new Proxy(mime, {
+            get(target, key) {
+              if (key === 'length') return target.length;
+              if (key === 'item') return (i) => target[i] || null;
+              if (key === 'namedItem') return (n) => target.find(m => m.type === n) || null;
+              if (/^\\d+$/.test(String(key))) return target[Number(key)];
+              return undefined;
+            },
+          });
+          Object.defineProperty(navigator, 'mimeTypes', { get: () => mt });
+        }
+      } catch (e) {}
+    })();
+    `;
+  }
+
   // --- Launch (single-flight) ---
 
   async ensureBrowser() {
@@ -273,6 +338,17 @@ export class BrowserController extends EventEmitter {
       this.browser = await chromium.launch(launchOpts);
       this.context = await this.browser.newContext(contextOpts);
       this._persistentLaunch = false;
+    }
+
+    // Install the stealth init script before any page script runs. This gives
+    // the anti-bot challenge (e.g. Cloudflare Turnstile) a far more human-like
+    // fingerprint, which is what actually makes the checkbox render.
+    if (this.context) {
+      try {
+        await this.context.addInitScript(this._stealthInitScript());
+      } catch {
+        /* best-effort */
+      }
     }
 
     this._subscribeToNewPages();
@@ -505,7 +581,7 @@ export class BrowserController extends EventEmitter {
 
       let screenshotPath = null;
       try {
-        const dir = path.join(this.workspaceRoot, '.harness', 'screenshots');
+        const dir = this.getScreenshotsDir();
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
         screenshotPath = path.join(dir, 'latest.png');
         const buf = await page.screenshot({ type: 'png' }).catch(() => null);
@@ -955,7 +1031,7 @@ export class BrowserController extends EventEmitter {
 
   async screenshot() {
     const page = await this.ensurePage();
-    const dir = path.join(this.workspaceRoot, '.harness', 'screenshots');
+    const dir = this.getScreenshotsDir();
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const timestamp = Date.now();
     const filename = `screenshot_${timestamp}.png`;
@@ -965,7 +1041,7 @@ export class BrowserController extends EventEmitter {
     return {
       success: true,
       path: fullPath,
-      relativePath: `.harness/screenshots/${filename}`,
+      relativePath: this.userDataDir ? path.relative(this.workspaceRoot, fullPath) : `.harness/screenshots/${filename}`,
       previewUrl: '/api/browser/preview',
       base64Length: fs.statSync(fullPath).size,
     };
@@ -1517,3 +1593,74 @@ export class BrowserController extends EventEmitter {
 }
 
 export const browserController = new BrowserController();
+
+const browserControllers = new Map();
+browserControllers.set('default', browserController);
+const controllerCreatedListeners = new Set();
+
+/**
+ * Register a listener invoked whenever a BrowserController is instantiated or retrieved for a user.
+ * Immediately invokes the listener for all currently registered instances.
+ */
+export function onBrowserControllerCreated(listener) {
+  controllerCreatedListeners.add(listener);
+  for (const [key, instance] of browserControllers.entries()) {
+    try {
+      listener(instance, key);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
+ * Get or create the user-scoped BrowserController instance for a given userDataDir.
+ * If userDataDir is not provided (null or undefined), returns the default singleton.
+ *
+ * @param {string|null} [userDataDir]
+ * @param {string} [workspaceRoot]
+ * @returns {BrowserController}
+ */
+export function getBrowserController(userDataDir = null, workspaceRoot = process.cwd()) {
+  const key = userDataDir ? path.resolve(userDataDir) : 'default';
+  let instance = browserControllers.get(key);
+  if (!instance) {
+    if (key === 'default') {
+      instance = browserController;
+    } else if (browserController.userDataDir && path.resolve(browserController.userDataDir) === key) {
+      instance = browserController;
+    } else {
+      instance = new BrowserController(workspaceRoot);
+      instance.isHeadless = browserController.isHeadless;
+      instance.userAgent = browserController.userAgent;
+      instance.userDataDir = key;
+      instance.setProfileDir(path.join(key, 'browser-profile'));
+    }
+    browserControllers.set(key, instance);
+    for (const listener of controllerCreatedListeners) {
+      try {
+        listener(instance, key);
+      } catch {
+        /* ignore */
+      }
+    }
+  } else if (workspaceRoot && instance.workspaceRoot !== workspaceRoot) {
+    instance.setWorkspace(workspaceRoot);
+  }
+  return instance;
+}
+
+/**
+ * Close all active BrowserController instances on shutdown.
+ */
+export async function closeAllBrowserControllers() {
+  const promises = [];
+  for (const instance of browserControllers.values()) {
+    if (typeof instance.close === 'function') {
+      promises.push(instance.close().catch(() => {}));
+    }
+  }
+  await Promise.all(promises);
+  browserControllers.clear();
+  browserControllers.set('default', browserController);
+}
