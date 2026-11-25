@@ -369,6 +369,9 @@ export async function generateEzmakerViaBrowser(browserController, opts = {}) {
     }
 
     // Baseline: any result-sized temp images already on the page (showcase etc.).
+    // Wait for the rotating showcase/example carousel to settle first, otherwise
+    // a late-loading example image gets mistaken for a freshly generated result.
+    await SLEEP(4000);
     const baseline = new Set(await collectTempResultUrls(browserController));
 
     // Type the prompt using real keyboard input, with human-like pacing.
