@@ -63,6 +63,47 @@ test('solveTurnstile (anticaptcha) returns the token', async () => {
   }
 });
 
+test('solveTurnstile fails over to the next configured provider when the first errors', async () => {
+  const { solveTurnstile } = await import('../server/lib/turnstile-solver.js');
+  const realFetch = globalThis.fetch;
+  const prev = {
+    capsolver: process.env.CAPSOLVER_API_KEY,
+    two: process.env.TWOCAPTCHA_API_KEY,
+    anti: process.env.ANTICAPTCHA_API_KEY,
+    sel: process.env.TURNSTILE_SOLVER,
+  };
+  delete process.env.TURNSTILE_SOLVER;
+  process.env.CAPSOLVER_API_KEY = 'bad_capsolver_key';
+  process.env.TWOCAPTCHA_API_KEY = 'good_2captcha_key';
+  delete process.env.ANTICAPTCHA_API_KEY;
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api.capsolver.com/createTask')) {
+      // Capsolver hard-fails for this account/task.
+      return jsonRes({ errorId: 7, errorDescription: 'account restricted' });
+    }
+    if (u.includes('2captcha.com/in.php')) return jsonRes({ status: 1, request: 'ID-9' });
+    if (u.includes('2captcha.com/res.php')) return jsonRes({ status: 1, request: 'FAILOVER_TOKEN' });
+    throw new Error('unexpected fetch url ' + u);
+  };
+
+  try {
+    const res = await solveTurnstile({
+      websiteURL: 'https://ezmaker.ai/ai-image-generator',
+      websiteKey: '0x4AAAAAAEut90OkT48pQ9ZJ',
+    });
+    assert.equal(res.provider, '2captcha');
+    assert.equal(res.token, 'FAILOVER_TOKEN');
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
 test('solveTurnstile throws when no solver API key is configured', async () => {
   const { solveTurnstile } = await import('../server/lib/turnstile-solver.js');
   const prev = {

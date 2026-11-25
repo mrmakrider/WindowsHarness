@@ -114,32 +114,52 @@ async function solveWithAntiCaptcha(apiKey, websiteURL, websiteKey) {
 }
 
 /**
- * Resolve the effective provider + API key.
- * - If `provider` is supplied it wins.
- * - Else TURNSTILE_SOLVER env is used.
- * - Else ("auto") the first configured provider wins.
- * Returns { provider, apiKey, label } or throws if none configured.
+ * Enumerate the solvers to try, in priority order.
+ * - If `provider` is supplied it wins (single candidate).
+ * - Else TURNSTILE_SOLVER env is used as the first choice.
+ * - Else ("auto") all configured providers are tried in priority order:
+ *   capsolver (cheapest / sign-up credit) → 2captcha → anticaptcha.
+ * Returns an ordered array of { provider, apiKey, label } for every configured
+ * provider (empty when none are configured).
  */
-function resolveSolver(provider, apiKey) {
-  const candidates = provider && provider !== 'auto' ? [provider] : SOLVER_PROVIDERS;
-  for (const cand of candidates) {
-    const key =
-      (provider && provider !== 'auto' && apiKey) ||
-      process.env[envKeyFor(cand)] ||
-      '';
-    if (key && key.trim()) {
-      return { provider: cand, apiKey: key.trim(), label: PROVIDER_LABEL[cand] };
-    }
+function orderedCandidates(provider, apiKey) {
+  const requested = provider && provider !== 'auto' ? String(provider).toLowerCase() : '';
+  const keys = {};
+  for (const p of SOLVER_PROVIDERS) {
+    keys[p] =
+      requested === p && apiKey ? String(apiKey).trim() : (process.env[envKeyFor(p)] || '').trim();
   }
-  const envKey = process.env.TURNSTILE_SOLVER;
-  throw new Error(
-    'No Turnstile solver API key configured. Set CAPSOLVER_API_KEY, TWOCAPTCHA_API_KEY, ' +
-      `or ANTICAPTCHA_API_KEY (provider: ${envKey || 'auto'} ${` — to disable use EZMAKER_SKIP_SOLVER=1`}).`,
-  );
+  let order = requested ? [requested] : [...SOLVER_PROVIDERS];
+  const envSel = (process.env.TURNSTILE_SOLVER || '').toLowerCase().trim();
+  if (!requested && envSel && envSel !== 'auto' && SOLVER_PROVIDERS.includes(envSel)) {
+    order = [envSel, ...SOLVER_PROVIDERS.filter((p) => p !== envSel)];
+  }
+  const seen = new Set();
+  const out = [];
+  for (const p of order) {
+    if (seen.has(p)) continue;
+    seen.add(p);
+    if (keys[p]) out.push({ provider: p, apiKey: keys[p], label: PROVIDER_LABEL[p] });
+  }
+  return out;
+}
+
+async function solveOne(provider, apiKey, websiteURL, websiteKey) {
+  switch (provider) {
+    case 'capsolver':
+      return solveWithCapsolver(apiKey, websiteURL, websiteKey);
+    case '2captcha':
+      return solveWithTwoCaptcha(apiKey, websiteURL, websiteKey);
+    case 'anticaptcha':
+      return solveWithAntiCaptcha(apiKey, websiteURL, websiteKey);
+    default:
+      throw new Error(`Unsupported Turnstile solver provider: ${provider}`);
+  }
 }
 
 /**
- * Solve a Cloudflare Turnstile challenge and return the token.
+ * Solve a Cloudflare Turnstile challenge and return the token. Tries every
+ * configured solver in priority order ("failover") until one succeeds.
  * @param {{websiteURL:string, websiteKey:string, provider?:string, apiKey?:string}} opts
  * @returns {Promise<{provider:string, token:string}>}
  */
@@ -147,21 +167,24 @@ export async function solveTurnstile(opts = {}) {
   if (!opts.websiteKey) throw new Error('websiteKey (Turnstile site key) is required');
   if (!opts.websiteURL) throw new Error('websiteURL is required');
 
-  const { provider, apiKey } = resolveSolver(opts.provider, opts.apiKey);
-  let token;
-  switch (provider) {
-    case 'capsolver':
-      token = await solveWithCapsolver(apiKey, opts.websiteURL, opts.websiteKey);
-      break;
-    case '2captcha':
-      token = await solveWithTwoCaptcha(apiKey, opts.websiteURL, opts.websiteKey);
-      break;
-    case 'anticaptcha':
-      token = await solveWithAntiCaptcha(apiKey, opts.websiteURL, opts.websiteKey);
-      break;
-    default:
-      throw new Error(`Unsupported Turnstile solver provider: ${provider}`);
+  const candidates = orderedCandidates(opts.provider, opts.apiKey);
+  if (!candidates.length) {
+    throw new Error(
+      'No Turnstile solver API key configured. Set CAPSOLVER_API_KEY, TWOCAPTCHA_API_KEY, ' +
+        'or ANTICAPTCHA_API_KEY (provider: ' + (process.env.TURNSTILE_SOLVER || 'auto') +
+        ' — to disable use EZMAKER_SKIP_SOLVER=1).',
+    );
   }
-  if (!token) throw new Error(`${provider} returned an empty Turnstile token`);
-  return { provider, token };
+
+  const errors = [];
+  for (const c of candidates) {
+    try {
+      const token = await solveOne(c.provider, c.apiKey, opts.websiteURL, opts.websiteKey);
+      if (!token) throw new Error(`${c.label} returned an empty Turnstile token`);
+      return { provider: c.provider, token };
+    } catch (err) {
+      errors.push(`${c.label}: ${err.message || err}`);
+    }
+  }
+  throw new Error(`All Turnstile solvers failed: ${errors.join(' | ')}`);
 }
