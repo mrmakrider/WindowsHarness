@@ -37,6 +37,35 @@ import {
   syncPromptLibraryFromSite,
 } from '../lib/promptLibraryStore.js';
 
+// Keyless providers use non-secret placeholder strings; these and the redaction
+// placeholder must never be forwarded as a real Bearer token to a keyed gateway.
+const KEYLESS_PLACEHOLDERS = new Set(['harness-keyless', 'pollinations-free', 'ollama', 'lm-studio']);
+function cleanSecret(v) {
+  const s = String(v ?? '').trim();
+  if (!s || s === REDACTED_SECRET || KEYLESS_PLACEHOLDERS.has(s)) return '';
+  return s;
+}
+
+// Read a gateway credential/base from the workspace .env when not already in
+// process.env. This guarantees the known-good key is used even if the running
+// server was not started with env injection.
+function dotEnvValue(name) {
+  if (process.env[name]) return process.env[name];
+  try {
+    const file = path.join(process.cwd(), '.env');
+    if (!fs.existsSync(file)) return '';
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (m && m[1] === name) {
+        let v = m[2].trim();
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+        return v;
+      }
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+
 export function createMediaRouter({ toolRegistry } = {}) {
   const router = Router();
 
@@ -613,16 +642,27 @@ export function createMediaRouter({ toolRegistry } = {}) {
       if (cfSettings.accountId) childEnv.CF_ACCOUNT_ID = cfSettings.accountId;
       if (geminiSettings.apiKey) childEnv.GEMINI_API_KEY = geminiSettings.apiKey;
 
-      // Support OpenAI-compatible & custom image endpoints
+      // Support OpenAI-compatible & custom image endpoints. Prefer a real
+      // credential; never forward keyless/redaction placeholders as a Bearer key.
+      // For gateways the verified environment/.env credential takes precedence so a
+      // stale key saved in Settings cannot cause auth failures.
+      const envImageBase = process.env.IMAGE_API_BASE || dotEnvValue('IMAGE_API_BASE');
+      const envImageKey = process.env.IMAGE_API_KEY || dotEnvValue('AGNES_API_KEY') || dotEnvValue('IMAGE_API_KEY');
       const resolvedBaseUrl =
-        apiBase ||
-        baseUrl ||
-        imageGen.apiBase ||
-        activeProv.baseUrl ||
-        customSettings.baseUrl ||
-        process.env.IMAGE_API_BASE;
+        cleanSecret(apiBase) ||
+        cleanSecret(baseUrl) ||
+        cleanSecret(imageGen.apiBase) ||
+        cleanSecret(activeProv.baseUrl) ||
+        cleanSecret(customSettings.baseUrl) ||
+        envImageBase ||
+        '';
       const resolvedApiKey =
-        apiKey || imageGen.apiKey || activeProv.apiKey || customSettings.apiKey || process.env.IMAGE_API_KEY;
+        cleanSecret(apiKey) ||
+        cleanSecret(envImageKey) ||
+        cleanSecret(imageGen.apiKey) ||
+        cleanSecret(activeProv.apiKey) ||
+        cleanSecret(customSettings.apiKey) ||
+        '';
       if (resolvedBaseUrl) childEnv.IMAGE_API_BASE = resolvedBaseUrl;
       if (resolvedApiKey) childEnv.IMAGE_API_KEY = resolvedApiKey;
       if (imageGen.customHeaders) {
@@ -631,10 +671,21 @@ export function createMediaRouter({ toolRegistry } = {}) {
       }
 
       // Video credentials
+      const envVideoBase = process.env.VIDEO_API_BASE || dotEnvValue('VIDEO_API_BASE');
+      const envVideoKey = process.env.VIDEO_API_KEY || dotEnvValue('AGNES_API_KEY') || dotEnvValue('VIDEO_API_KEY');
       const resolvedVideoBaseUrl =
-        apiBase || baseUrl || videoGen.apiBase || customSettings.baseUrl || process.env.VIDEO_API_BASE;
+        cleanSecret(apiBase) ||
+        cleanSecret(baseUrl) ||
+        cleanSecret(videoGen.apiBase) ||
+        cleanSecret(customSettings.baseUrl) ||
+        envVideoBase ||
+        '';
       const resolvedVideoApiKey =
-        apiKey || videoGen.apiKey || customSettings.apiKey || process.env.VIDEO_API_KEY;
+        cleanSecret(apiKey) ||
+        cleanSecret(envVideoKey) ||
+        cleanSecret(videoGen.apiKey) ||
+        cleanSecret(customSettings.apiKey) ||
+        '';
       if (resolvedVideoBaseUrl) childEnv.VIDEO_API_BASE = resolvedVideoBaseUrl;
       if (resolvedVideoApiKey) childEnv.VIDEO_API_KEY = resolvedVideoApiKey;
       if (videoGen.customHeaders) {
@@ -892,9 +943,21 @@ export function createMediaRouter({ toolRegistry } = {}) {
       if (cfSettings.accountId) childEnv.CF_ACCOUNT_ID = cfSettings.accountId;
       if (geminiSettings.apiKey) childEnv.GEMINI_API_KEY = geminiSettings.apiKey;
 
+      const envVideoBase = process.env.VIDEO_API_BASE || dotEnvValue('VIDEO_API_BASE');
+      const envVideoKey = process.env.VIDEO_API_KEY || dotEnvValue('AGNES_API_KEY') || dotEnvValue('VIDEO_API_KEY');
       const resolvedVideoBaseUrl =
-        apiBase || baseUrl || videoGen.apiBase || customSettings.baseUrl || process.env.VIDEO_API_BASE;
-      const resolvedVideoApiKey = apiKey || videoGen.apiKey || customSettings.apiKey || process.env.VIDEO_API_KEY;
+        cleanSecret(apiBase) ||
+        cleanSecret(baseUrl) ||
+        cleanSecret(videoGen.apiBase) ||
+        cleanSecret(customSettings.baseUrl) ||
+        envVideoBase ||
+        '';
+      const resolvedVideoApiKey =
+        cleanSecret(apiKey) ||
+        cleanSecret(envVideoKey) ||
+        cleanSecret(videoGen.apiKey) ||
+        cleanSecret(customSettings.apiKey) ||
+        '';
       if (resolvedVideoBaseUrl) childEnv.VIDEO_API_BASE = resolvedVideoBaseUrl;
       if (resolvedVideoApiKey) childEnv.VIDEO_API_KEY = resolvedVideoApiKey;
       if (videoGen.customHeaders) {
