@@ -732,6 +732,10 @@ async function main() {
 
   // Auto-resolve provider if set to "auto"
   const POLLINATIONS_AUTO_SET = new Set(["flux", "flux-realism", "flux-anime", "flux-3d", "flux-pro", "turbo", "any-dark", "sana"]);
+  // Agnes image models ride the OpenAI-compatible gateway (same endpoint as
+  // openai-compat). Normalize so an explicit --provider agnes works in image mode.
+  if (provider === "agnes") provider = "openai-compat";
+
   if (provider === "auto" || !provider) {
     const lowModel = modelArg.toLowerCase();
     if (modelArg && (lowModel.includes("microsoft/mai") || lowModel.includes("mai-image") || lowModel.includes("mai-"))) {

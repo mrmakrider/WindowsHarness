@@ -1,5 +1,7 @@
 let modalDraftSettings = null;
 let currentModalProviderId = null;
+let activeSettingsTab = 'chat';
+let isSettingsDirty = false;
 
 // The server redacts stored secrets to this placeholder; it is never a real key.
 const REDACTED_SECRET = '•••set•••';
@@ -13,61 +15,144 @@ let editedVideoApiKey = false;
 let editedAudioApiKey = false;
 let editedSttApiKey = false;
 
+// Cached original <select> options/optgroups so mode switching rebuilds options
+// cleanly instead of relying on unsupported option.style.display = 'none'.
+const cachedMediaProviderOptions = new Map();
+let cachedChatOptgroups = null;
+
+const BUILTIN_PROVIDER_IDS = new Set([
+  'harness',
+  'kilo',
+  'openrouter',
+  'pollinations',
+  'ollama',
+  'lmstudio',
+  'groq',
+  'deepseek',
+  'openai',
+  'anthropic',
+  'gemini',
+  'cloudflare',
+  'microsoftMai',
+]);
+
+const DEFAULT_HARNESS_MODEL_IDS = new Set([
+  'kilo-auto/free',
+  'openai-fast',
+  'deepseek/deepseek-chat',
+  'deepseek/deepseek-r1',
+  'qwen/qwen-2.5-coder-32b-instruct',
+  'meta-llama/llama-3.3-70b-instruct',
+  'custom-model',
+]);
+
+const SETTINGS_TAB_ORDER = ['chat', 'image', 'video', 'audio', 'adaptive', 'general'];
+const SETTINGS_PANE_IDS = {
+  chat: 'settingsPaneChat',
+  image: 'settingsPaneImage',
+  video: 'settingsPaneVideo',
+  audio: 'settingsPaneAudio',
+  adaptive: 'settingsPaneAdaptive',
+  general: 'settingsPaneGeneral',
+};
+
+function parseNum(raw, fallback, { min = -Infinity, max = Infinity, integer = false } = {}) {
+  const n = integer ? parseInt(raw, 10) : parseFloat(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function parseHeadersInput(raw, label) {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return { ok: true, value: '' };
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: `${label} must be a JSON object (e.g. {"Authorization": "Bearer ..."}).` };
+    }
+    return { ok: true, value: parsed };
+  } catch (err) {
+    return { ok: false, error: `Invalid JSON in ${label}: ${err.message}` };
+  }
+}
+
+function setSelectOptions(selectEl, items, emptyText) {
+  if (!selectEl) return;
+  selectEl.replaceChildren();
+  if (!items || items.length === 0) {
+    if (emptyText) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = emptyText;
+      selectEl.appendChild(opt);
+    }
+    return;
+  }
+  for (const item of items) {
+    const opt = document.createElement('option');
+    opt.value = item.value;
+    opt.textContent = item.text;
+    if (item.selected) opt.selected = true;
+    selectEl.appendChild(opt);
+  }
+}
+
+function setSettingsDirty(dirty) {
+  isSettingsDirty = Boolean(dirty);
+  const badge = document.getElementById('settingsDirtyBadge');
+  if (badge) badge.classList.toggle('hidden', !isSettingsDirty);
+}
+
 function isCustomProvider(provId) {
   if (!provId) return false;
   if (provId === 'custom' || provId.startsWith('custom_') || provId.startsWith('custom-')) return true;
   const prov = (modalDraftSettings?.providers || currentSettings.providers)?.[provId];
   if (prov) {
     if (prov.isCustom) return true;
-    const builtinIds = [
-      'harness',
-      'kilo',
-      'openrouter',
-      'pollinations',
-      'ollama',
-      'lmstudio',
-      'groq',
-      'deepseek',
-      'openai',
-      'anthropic',
-      'gemini',
-      'cloudflare',
-      'microsoftMai',
-    ];
-    if (prov.type === 'OPENAI_COMPAT' && !builtinIds.includes(provId)) return true;
+    if (prov.type === 'OPENAI_COMPAT' && !BUILTIN_PROVIDER_IDS.has(provId)) return true;
   }
   return false;
 }
 
 function getCatalogButtonText(provId) {
-  if (provId === 'harness' || provId === 'kilo') {
-    return '⚡ Fetch Live Catalog';
-  }
-  return '⚡ Refresh Models';
+  return provId === 'harness' || provId === 'kilo' ? '⚡ Fetch Live Catalog' : '⚡ Refresh Models';
+}
+
+function renderBannerText(textEl, provName, model) {
+  if (!textEl) return;
+  textEl.replaceChildren();
+  textEl.appendChild(document.createTextNode('Active Engine: '));
+  const strong = document.createElement('strong');
+  strong.textContent = provName;
+  textEl.appendChild(strong);
+  textEl.appendChild(document.createTextNode(' · '));
+  const span = document.createElement('span');
+  span.className = 'active-model-name';
+  span.textContent = model;
+  textEl.appendChild(span);
 }
 
 function renderProviderSelectOptions(selectedProvId) {
-  const optgroup = document.getElementById('settingCustomOptgroup');
+  const optgroup = document.getElementById('settingCustomOptgroup') || cachedChatOptgroups?.custom;
   if (!optgroup) return;
   const providers = modalDraftSettings?.providers || currentSettings.providers || {};
-  const customEntries = Object.entries(providers).filter(([id, p]) => isCustomProvider(id) || id === 'custom');
+  const customEntries = Object.entries(providers).filter(([id]) => isCustomProvider(id) || id === 'custom');
 
   if (customEntries.length === 0) {
     customEntries.push(['custom', { name: 'Custom OpenAI-Compatible Provider', isCustom: true }]);
   }
 
-  optgroup.innerHTML = '';
+  optgroup.replaceChildren();
   customEntries.forEach(([id, p]) => {
     const opt = document.createElement('option');
     opt.value = id;
-    const displayName = p.name ? `⚙️ ${p.name}` : `⚙️ Custom Provider (${id})`;
-    opt.textContent = displayName;
+    opt.textContent = p.name ? `⚙️ ${p.name}` : `⚙️ Custom Provider (${id})`;
     if (id === selectedProvId) opt.selected = true;
     optgroup.appendChild(opt);
   });
 
   const select = document.getElementById('settingProviderSelect');
-  if (select && selectedProvId) {
+  if (select && selectedProvId && Array.from(select.options).some(o => o.value === selectedProvId)) {
     select.value = selectedProvId;
   }
 }
@@ -80,13 +165,16 @@ function updateActiveEngineBanner(tabKey) {
     if (!textEl || !tagEl) return;
 
     const provId =
-      document.getElementById('settingProviderSelect')?.value || modalDraftSettings?.activeProvider || 'harness';
+      currentModalProviderId ||
+      document.getElementById('settingProviderSelect')?.value ||
+      modalDraftSettings?.activeProvider ||
+      'harness';
     const model = document.getElementById('settingModelInput')?.value?.trim() || 'default';
     const custom = isCustomProvider(provId);
     const prov = (modalDraftSettings?.providers || currentSettings.providers)?.[provId];
     const provName = prov?.name || (custom ? `Custom (${provId})` : provId.toUpperCase());
 
-    textEl.innerHTML = `Active Engine: <strong>${escapeHtml(provName)}</strong> · <span class="active-model-name">${escapeHtml(model)}</span>`;
+    renderBannerText(textEl, provName, model);
     if (custom) {
       tagEl.textContent = 'Custom Endpoint';
       tagEl.className = 'active-engine-tag custom-tag';
@@ -110,21 +198,19 @@ function updateActiveEngineBanner(tabKey) {
     const prov = document.getElementById('imgSettingProviderSelect')?.value || 'auto';
     const model = document.getElementById('imgSettingModelInput')?.value?.trim() || 'agnes-image-2.5-flash';
     const custom = prov === 'custom' || prov === 'openai-compat';
-
     const provMap = {
       auto: '✨ Auto Adaptive (MAI / Agnes)',
       pollinations: 'Pollinations AI (100% Free)',
       gemini: 'Google Imagen',
       mai: 'Microsoft MAI Image (Web)',
+      agnes: 'Agnes AI (Image)',
       ezmaker: 'EzMaker AI Image (Web)',
       cloudflare: 'Cloudflare Workers AI',
       huggingface: 'Hugging Face',
       custom: 'Custom / Local Image Endpoint',
       'openai-compat': 'OpenAI-Compatible Gateway',
     };
-    const provName = provMap[prov] || prov;
-
-    textEl.innerHTML = `Active Engine: <strong>${escapeHtml(provName)}</strong> · <span class="active-model-name">${escapeHtml(model)}</span>`;
+    renderBannerText(textEl, provMap[prov] || prov, model);
     if (custom) {
       tagEl.textContent = 'Custom Endpoint';
       tagEl.className = 'active-engine-tag custom-tag';
@@ -147,17 +233,15 @@ function updateActiveEngineBanner(tabKey) {
     const prov = document.getElementById('videoSettingProviderSelect')?.value || 'auto';
     const model = document.getElementById('videoSettingModelInput')?.value?.trim() || 'veo-3.0-generate-001';
     const custom = prov === 'custom';
-
     const provMap = {
       auto: '✨ Auto Adaptive Video',
       fal: 'fal.ai (LTX Video)',
       gemini: 'Google DeepMind (Veo)',
+      agnes: 'Agnes AI (Video)',
       replicate: 'Replicate Video',
       custom: 'Custom Video Endpoint',
     };
-    const provName = provMap[prov] || prov;
-
-    textEl.innerHTML = `Active Engine: <strong>${escapeHtml(provName)}</strong> · <span class="active-model-name">${escapeHtml(model)}</span>`;
+    renderBannerText(textEl, provMap[prov] || prov, model);
     if (custom) {
       tagEl.textContent = 'Custom Endpoint';
       tagEl.className = 'active-engine-tag custom-tag';
@@ -176,7 +260,6 @@ function updateActiveEngineBanner(tabKey) {
     const prov = document.getElementById('audioSettingProviderSelect')?.value || 'browser';
     const model = document.getElementById('audioSettingModelInput')?.value?.trim() || 'tts-1';
     const custom = prov === 'custom';
-
     const provMap = {
       browser: 'Native Web Speech (Local & Offline)',
       mai: 'Microsoft MAI Voice / Speech',
@@ -185,9 +268,7 @@ function updateActiveEngineBanner(tabKey) {
       elevenlabs: 'ElevenLabs Voice',
       custom: 'Custom OpenAI-Compatible TTS',
     };
-    const provName = provMap[prov] || prov;
-
-    textEl.innerHTML = `Active Engine: <strong>${escapeHtml(provName)}</strong> · <span class="active-model-name">${escapeHtml(model)}</span>`;
+    renderBannerText(textEl, provMap[prov] || prov, model);
     if (custom) {
       tagEl.textContent = 'Custom Endpoint';
       tagEl.className = 'active-engine-tag custom-tag';
@@ -208,6 +289,44 @@ function updateAllActiveEngineBanners() {
   ['chat', 'image', 'video', 'audio'].forEach(tabKey => updateActiveEngineBanner(tabKey));
 }
 
+function cacheChatOptgroups() {
+  if (cachedChatOptgroups) return cachedChatOptgroups;
+  const provSelect = document.getElementById('settingProviderSelect');
+  if (!provSelect) return null;
+  const custom = document.getElementById('settingCustomOptgroup');
+  const presets = Array.from(provSelect.querySelectorAll('optgroup:not(#settingCustomOptgroup)'));
+  cachedChatOptgroups = { custom, presets };
+  return cachedChatOptgroups;
+}
+
+function cacheMediaProviderSelect(selectId, isCustomPred) {
+  if (cachedMediaProviderOptions.has(selectId)) return cachedMediaProviderOptions.get(selectId);
+  const el = document.getElementById(selectId);
+  if (!el) return [];
+  const entries = Array.from(el.options).map(o => ({
+    value: o.value,
+    text: o.textContent,
+    isCustom: isCustomPred(o.value),
+  }));
+  cachedMediaProviderOptions.set(selectId, entries);
+  return entries;
+}
+
+function filterMediaSelect(selectId, mode, isCustomPred, defaultPresetValue, defaultCustomValue) {
+  const selectEl = document.getElementById(selectId);
+  if (!selectEl) return null;
+  const entries = cacheMediaProviderSelect(selectId, isCustomPred);
+  const prevVal = selectEl.value;
+  const matching = entries.filter(item => (mode === 'custom' ? item.isCustom : !item.isCustom));
+  setSelectOptions(selectEl, matching);
+  if (matching.some(item => item.value === prevVal)) {
+    selectEl.value = prevVal;
+  } else {
+    selectEl.value = mode === 'custom' ? defaultCustomValue : defaultPresetValue;
+  }
+  return selectEl.value;
+}
+
 function setEngineMode(tabKey, mode, preserveProvider) {
   if (tabKey === 'chat') {
     const btnPreset = document.getElementById('btnChatModePreset');
@@ -216,138 +335,94 @@ function setEngineMode(tabKey, mode, preserveProvider) {
     if (btnCustom) btnCustom.classList.toggle('active', mode === 'custom');
 
     const provSelect = document.getElementById('settingProviderSelect');
-    if (provSelect) {
-      const customOpt = document.getElementById('settingCustomOptgroup');
-      if (customOpt) customOpt.style.display = mode === 'custom' ? '' : 'none';
+    const groups = cacheChatOptgroups();
+    if (provSelect && groups) {
+      const prevVal = provSelect.value;
+      provSelect.replaceChildren();
+      if (mode === 'custom') {
+        if (groups.custom) provSelect.appendChild(groups.custom);
+      } else {
+        groups.presets.forEach(og => provSelect.appendChild(og));
+      }
 
-      const optgroups = provSelect.querySelectorAll('optgroup:not(#settingCustomOptgroup)');
-      optgroups.forEach(og => {
-        og.style.display = mode === 'preset' ? '' : 'none';
-      });
+      const targetProv =
+        preserveProvider && currentModalProviderId
+          ? currentModalProviderId
+          : Array.from(provSelect.options).some(o => o.value === prevVal)
+            ? prevVal
+            : mode === 'custom'
+              ? Array.from(provSelect.options)[0]?.value || 'custom'
+              : 'harness';
 
-      const currentVal = provSelect.value;
-      const isCurCustom = isCustomProvider(currentVal);
-
-      if (mode === 'preset' && isCurCustom && !preserveProvider) {
-        provSelect.value = 'harness';
-        currentModalProviderId = 'harness';
-        updateProviderFormFields('harness');
-      } else if (mode === 'custom' && !isCurCustom && !preserveProvider) {
-        provSelect.value = 'custom';
-        currentModalProviderId = 'custom';
-        updateProviderFormFields('custom');
+      if (Array.from(provSelect.options).some(o => o.value === targetProv)) {
+        provSelect.value = targetProv;
+      }
+      if (!preserveProvider && targetProv !== currentModalProviderId) {
+        flushModalFormToCurrentProvider(currentModalProviderId);
+        currentModalProviderId = targetProv;
+        updateProviderFormFields(targetProv);
+        const fetchBtn = document.getElementById('btnFetchFreeCatalog');
+        if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(targetProv);
       }
     }
     updateActiveEngineBanner('chat');
-  } else if (tabKey === 'image') {
-    const btnPreset = document.getElementById('btnImageModePreset');
-    const btnCustom = document.getElementById('btnImageModeCustom');
-    if (btnPreset) btnPreset.classList.toggle('active', mode === 'preset');
-    if (btnCustom) btnCustom.classList.toggle('active', mode === 'custom');
-
-    const imgSelect = document.getElementById('imgSettingProviderSelect');
-    if (imgSelect) {
-      Array.from(imgSelect.options).forEach(opt => {
-        const isCustomOpt = opt.value === 'custom' || opt.value === 'openai-compat';
-        if (mode === 'preset') {
-          opt.hidden = isCustomOpt;
-          opt.style.display = isCustomOpt ? 'none' : '';
-        } else {
-          opt.hidden = !isCustomOpt;
-          opt.style.display = !isCustomOpt ? 'none' : '';
-        }
-      });
-
-      const curVal = imgSelect.value;
-      const isCurCustom = curVal === 'custom' || curVal === 'openai-compat';
-
-      if (mode === 'preset' && isCurCustom && !preserveProvider) {
-        imgSelect.value = 'auto';
-        if (typeof refreshImgModels === 'function') refreshImgModels('imgSettingDatalist', null, 'auto');
-      } else if (mode === 'custom' && !isCurCustom && !preserveProvider) {
-        imgSelect.value = 'custom';
-        if (typeof refreshImgModels === 'function') refreshImgModels('imgSettingDatalist', null, 'custom');
-      }
-    }
-
-    document.querySelectorAll('.img-custom-field').forEach(el => {
-      el.classList.toggle('hidden', mode === 'preset');
-    });
-
-    updateActiveEngineBanner('image');
-  } else if (tabKey === 'video') {
-    const btnPreset = document.getElementById('btnVideoModePreset');
-    const btnCustom = document.getElementById('btnVideoModeCustom');
-    if (btnPreset) btnPreset.classList.toggle('active', mode === 'preset');
-    if (btnCustom) btnCustom.classList.toggle('active', mode === 'custom');
-
-    const vidSelect = document.getElementById('videoSettingProviderSelect');
-    if (vidSelect) {
-      Array.from(vidSelect.options).forEach(opt => {
-        const isCustomOpt = opt.value === 'custom';
-        if (mode === 'preset') {
-          opt.hidden = isCustomOpt;
-          opt.style.display = isCustomOpt ? 'none' : '';
-        } else {
-          opt.hidden = !isCustomOpt;
-          opt.style.display = !isCustomOpt ? 'none' : '';
-        }
-      });
-
-      const curVal = vidSelect.value;
-      const isCurCustom = curVal === 'custom';
-
-      if (mode === 'preset' && isCurCustom && !preserveProvider) {
-        vidSelect.value = 'auto';
-        if (typeof refreshVideoModels === 'function') refreshVideoModels('auto');
-      } else if (mode === 'custom' && !isCurCustom && !preserveProvider) {
-        vidSelect.value = 'custom';
-        if (typeof refreshVideoModels === 'function') refreshVideoModels('custom');
-      }
-    }
-
-    document.querySelectorAll('.video-custom-field').forEach(el => {
-      el.classList.toggle('hidden', mode === 'preset');
-    });
-
-    updateActiveEngineBanner('video');
-  } else if (tabKey === 'audio') {
-    const btnPreset = document.getElementById('btnAudioModePreset');
-    const btnCustom = document.getElementById('btnAudioModeCustom');
-    if (btnPreset) btnPreset.classList.toggle('active', mode === 'preset');
-    if (btnCustom) btnCustom.classList.toggle('active', mode === 'custom');
-
-    const audSelect = document.getElementById('audioSettingProviderSelect');
-    if (audSelect) {
-      Array.from(audSelect.options).forEach(opt => {
-        const isCustomOpt = opt.value === 'custom';
-        if (mode === 'preset') {
-          opt.hidden = isCustomOpt;
-          opt.style.display = isCustomOpt ? 'none' : '';
-        } else {
-          opt.hidden = !isCustomOpt;
-          opt.style.display = !isCustomOpt ? 'none' : '';
-        }
-      });
-
-      const curVal = audSelect.value;
-      const isCurCustom = curVal === 'custom';
-
-      if (mode === 'preset' && isCurCustom && !preserveProvider) {
-        audSelect.value = 'browser';
-        if (typeof refreshAudioModels === 'function') refreshAudioModels('browser');
-      } else if (mode === 'custom' && !isCurCustom && !preserveProvider) {
-        audSelect.value = 'custom';
-        if (typeof refreshAudioModels === 'function') refreshAudioModels('custom');
-      }
-    }
-
-    document.querySelectorAll('.audio-custom-field').forEach(el => {
-      el.classList.toggle('hidden', mode === 'preset');
-    });
-
-    updateActiveEngineBanner('audio');
+    return;
   }
+
+  const mediaCfg = {
+    image: {
+      btnPreset: 'btnImageModePreset',
+      btnCustom: 'btnImageModeCustom',
+      selectId: 'imgSettingProviderSelect',
+      fieldSelector: '.img-custom-field',
+      isCustom: v => v === 'custom' || v === 'openai-compat',
+      presetDefault: 'auto',
+      customDefault: 'custom',
+      onRefresh: prov => typeof refreshImgModels === 'function' && refreshImgModels('imgSettingDatalist', null, prov),
+    },
+    video: {
+      btnPreset: 'btnVideoModePreset',
+      btnCustom: 'btnVideoModeCustom',
+      selectId: 'videoSettingProviderSelect',
+      fieldSelector: '.video-custom-field',
+      isCustom: v => v === 'custom',
+      presetDefault: 'auto',
+      customDefault: 'custom',
+      onRefresh: prov => typeof refreshVideoModels === 'function' && refreshVideoModels(null, prov),
+    },
+    audio: {
+      btnPreset: 'btnAudioModePreset',
+      btnCustom: 'btnAudioModeCustom',
+      selectId: 'audioSettingProviderSelect',
+      fieldSelector: '.audio-custom-field',
+      isCustom: v => v === 'custom',
+      presetDefault: 'browser',
+      customDefault: 'custom',
+      onRefresh: () => typeof refreshAudioModels === 'function' && refreshAudioModels(),
+    },
+  }[tabKey];
+
+  if (!mediaCfg) return;
+  const btnPreset = document.getElementById(mediaCfg.btnPreset);
+  const btnCustom = document.getElementById(mediaCfg.btnCustom);
+  if (btnPreset) btnPreset.classList.toggle('active', mode === 'preset');
+  if (btnCustom) btnCustom.classList.toggle('active', mode === 'custom');
+
+  const prevSelect = document.getElementById(mediaCfg.selectId)?.value;
+  const nextSelect = filterMediaSelect(
+    mediaCfg.selectId,
+    mode,
+    mediaCfg.isCustom,
+    mediaCfg.presetDefault,
+    mediaCfg.customDefault,
+  );
+  document.querySelectorAll(mediaCfg.fieldSelector).forEach(el => {
+    el.classList.toggle('hidden', mode === 'preset');
+  });
+  if (!preserveProvider && nextSelect && nextSelect !== prevSelect) {
+    mediaCfg.onRefresh(nextSelect);
+  }
+  updateActiveEngineBanner(tabKey);
 }
 
 function updateSttFields() {
@@ -379,31 +454,27 @@ function flushModalFormToCurrentProvider(provId) {
   if (headersRaw) {
     try {
       customHeaders = JSON.parse(headersRaw);
-    } catch (e) {
+    } catch {
       customHeaders = headersRaw;
     }
   }
 
-  // Custom model parameters
-  const contextWindow = parseInt(document.getElementById('settingContextWindowInput')?.value, 10) || 128000;
-  const maxTokens = parseInt(document.getElementById('settingMaxTokensInput')?.value, 10) || 4096;
-  const temperature = parseFloat(document.getElementById('settingTemperatureInput')?.value) || 0.2;
-  const topP = parseFloat(document.getElementById('settingTopPInput')?.value) || 0.95;
-  const supportsTools = document.getElementById('settingSupportsToolsCheck')?.checked !== false;
-  const stream = document.getElementById('settingStreamCheck')?.checked !== false;
-  const systemPrompt = document.getElementById('settingProviderSystemPromptInput')?.value?.trim() || '';
+  prov.contextWindow = parseNum(document.getElementById('settingContextWindowInput')?.value, 128000, {
+    min: 1024,
+    max: 2000000,
+    integer: true,
+  });
+  prov.maxTokens = parseNum(document.getElementById('settingMaxTokensInput')?.value, 4096, {
+    min: 1,
+    max: 1000000,
+    integer: true,
+  });
+  prov.temperature = parseNum(document.getElementById('settingTemperatureInput')?.value, 0.2, { min: 0, max: 2 });
+  prov.topP = parseNum(document.getElementById('settingTopPInput')?.value, 0.95, { min: 0, max: 1 });
+  prov.supportsTools = document.getElementById('settingSupportsToolsCheck')?.checked !== false;
+  prov.stream = document.getElementById('settingStreamCheck')?.checked !== false;
+  prov.systemPrompt = document.getElementById('settingProviderSystemPromptInput')?.value?.trim() || '';
 
-  prov.contextWindow = contextWindow;
-  prov.maxTokens = maxTokens;
-  prov.temperature = temperature;
-  prov.topP = topP;
-  prov.supportsTools = supportsTools;
-  prov.stream = stream;
-  prov.systemPrompt = systemPrompt;
-
-  // Only overwrite the stored secret when the user actually edited the field.
-  // Otherwise leave the redaction placeholder intact so the server keeps the
-  // saved key (and an empty untouched field can't silently erase it).
   if (editedApiKeys.has(provId)) {
     prov.apiKey = apiKey;
   }
@@ -426,7 +497,6 @@ function flushModalFormToCurrentProvider(provId) {
     prov.isCustom = true;
     prov.type = 'OPENAI_COMPAT';
 
-    // Preserve discovered models from preset select
     const presetSelect = document.getElementById('settingModelPresetSelect');
     if (presetSelect && presetSelect.options.length > 0) {
       const liveDiscovered = Array.from(presetSelect.options)
@@ -439,19 +509,169 @@ function flushModalFormToCurrentProvider(provId) {
   }
 }
 
+function activateSettingsTab(tabKey, { refreshModels = true } = {}) {
+  const key = SETTINGS_PANE_IDS[tabKey] ? tabKey : 'chat';
+  activeSettingsTab = key;
+  const tabBtns = document.querySelectorAll('#settingsTabList .ws-subtab');
+  tabBtns.forEach(t => {
+    const isMatch = t.dataset.tab === key;
+    t.classList.toggle('active', isMatch);
+    t.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+  });
+
+  document.querySelectorAll('.settings-tab-pane').forEach(p => {
+    p.classList.toggle('active', p.id === SETTINGS_PANE_IDS[key]);
+  });
+
+  if (!refreshModels) return;
+  if (key === 'image' && typeof refreshImgModels === 'function') {
+    refreshImgModels('imgSettingDatalist');
+  } else if (key === 'video' && typeof refreshVideoModels === 'function') {
+    refreshVideoModels();
+  } else if (key === 'audio' && typeof refreshAudioModels === 'function') {
+    refreshAudioModels();
+  } else if (key === 'chat') {
+    const presetSelect = document.getElementById('settingModelPresetSelect');
+    if (presetSelect && (!presetSelect.options.length || presetSelect.options.length <= 1)) {
+      const provId = document.getElementById('settingProviderSelect')?.value;
+      if (provId) updateProviderFormFields(provId);
+    }
+  }
+}
+
+function settingsSearchFilter(rawQuery) {
+  const q = (rawQuery || '').trim().toLowerCase();
+  const clearBtn = document.getElementById('settingsSearchClear');
+  const emptyEl = document.getElementById('settingsSearchEmpty');
+  const emptyQueryEl = document.getElementById('settingsSearchEmptyQuery');
+  const tabBtns = document.querySelectorAll('#settingsTabList .ws-subtab');
+  const panes = document.querySelectorAll('.settings-tab-pane');
+
+  if (clearBtn) clearBtn.classList.toggle('hidden', !q);
+
+  if (!q) {
+    if (emptyEl) emptyEl.classList.add('hidden');
+    tabBtns.forEach(t => t.classList.remove('search-tab-muted'));
+    panes.forEach(p => {
+      p.classList.remove('search-has-matches', 'search-pane-hidden');
+      p.querySelectorAll('.settings-section-card, .form-group').forEach(el => el.classList.remove('search-hidden'));
+    });
+    activateSettingsTab(activeSettingsTab, { refreshModels: false });
+    return;
+  }
+
+  let totalMatches = 0;
+  SETTINGS_TAB_ORDER.forEach(key => {
+    const pane = document.getElementById(SETTINGS_PANE_IDS[key]);
+    if (!pane) return;
+    let paneHasMatch = false;
+
+    const cards = Array.from(pane.querySelectorAll('.settings-section-card'));
+    cards.forEach(card => {
+      const groups = Array.from(card.querySelectorAll('.form-group'));
+      const titleText = (card.querySelector('.settings-section-title')?.textContent || '').toLowerCase();
+      const titleMatches = titleText.includes(q);
+      let cardHasMatch = false;
+
+      groups.forEach(grp => {
+        const hit = titleMatches || (grp.textContent || '').toLowerCase().includes(q);
+        grp.classList.toggle('search-hidden', !hit);
+        if (hit) cardHasMatch = true;
+      });
+
+      if (groups.length === 0) {
+        cardHasMatch = titleMatches || (card.textContent || '').toLowerCase().includes(q);
+      }
+
+      card.classList.toggle('search-hidden', !cardHasMatch);
+      if (cardHasMatch) {
+        paneHasMatch = true;
+        totalMatches += 1;
+      }
+    });
+
+    pane.classList.toggle('search-has-matches', paneHasMatch);
+    pane.classList.toggle('search-pane-hidden', !paneHasMatch);
+
+    const btn = document.querySelector(`#settingsTabList .ws-subtab[data-tab="${key}"]`);
+    if (btn) btn.classList.toggle('search-tab-muted', !paneHasMatch);
+  });
+
+  if (emptyEl) {
+    emptyEl.classList.toggle('hidden', totalMatches > 0);
+    if (emptyQueryEl) emptyQueryEl.textContent = rawQuery.trim();
+  }
+}
+
+async function runEndpointTest(btnEl, buildPayload, { hintEl = null, successPrefix = 'Connected' } = {}) {
+  if (!btnEl) return;
+  const origText = btnEl.textContent;
+  btnEl.textContent = '⏳ Testing...';
+  btnEl.disabled = true;
+  try {
+    const payload = buildPayload();
+    const res = await fetch('/api/providers/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      btnEl.textContent = `✓ OK (${data.latencyMs}ms)`;
+      if (hintEl) {
+        hintEl.textContent = `✓ ${data.message || `${successPrefix} successfully`} (${data.latencyMs}ms)`;
+        hintEl.style.color = '#10b981';
+      }
+      showToast(`${successPrefix} reachable (${data.latencyMs}ms)`, 'success');
+    } else {
+      btnEl.textContent = '❌ Failed';
+      if (hintEl) {
+        hintEl.textContent = `⚠️ ${data.error || 'Connection failed'}`;
+        hintEl.style.color = '#ef4444';
+      }
+      showToast(`${successPrefix} test failed: ${data.error || 'Check credentials/URL'}`, 'error');
+    }
+  } catch (err) {
+    btnEl.textContent = '❌ Error';
+    if (hintEl) {
+      hintEl.textContent = `Connection error: ${err.message}`;
+      hintEl.style.color = '#ef4444';
+    }
+    showToast(`${successPrefix} test error: ${err.message}`, 'error');
+  } finally {
+    setTimeout(() => {
+      btnEl.textContent = origText;
+      btnEl.disabled = false;
+    }, 3200);
+  }
+}
+
 function setupSettingsModal() {
+  const modalEl = document.getElementById('settingsModal');
   if (window.ModalManager) {
     window.ModalManager.registerModal('settingsModal', closeSettingsModal);
   }
+  if (modalEl) {
+    modalEl.addEventListener('click', e => {
+      if (e.target === modalEl) closeSettingsModal();
+    });
+  }
+
   const settingsForm = document.getElementById('settingsForm');
   if (settingsForm) {
     settingsForm.addEventListener('submit', e => {
       e.preventDefault();
       return false;
     });
+    const markDirty = () => {
+      if (modalDraftSettings) setSettingsDirty(true);
+    };
+    settingsForm.addEventListener('input', markDirty);
+    settingsForm.addEventListener('change', markDirty);
   }
+
   const openBtn = document.getElementById('openSettingsBtn');
-  if (openBtn) openBtn.onclick = openSettingsModal;
+  if (openBtn) openBtn.onclick = () => openSettingsModal();
   const closeBtn = document.getElementById('closeSettingsBtn');
   if (closeBtn) closeBtn.onclick = closeSettingsModal;
   const cancelBtn = document.getElementById('cancelSettingsBtn');
@@ -459,229 +679,114 @@ function setupSettingsModal() {
   const saveBtn = document.getElementById('saveSettingsBtn');
   if (saveBtn) saveBtn.onclick = saveSettings;
 
-  // Tab switching in Settings Modal
+  // Sidebar tab switching + keyboard navigation
   const settingsTabList = document.getElementById('settingsTabList');
   if (settingsTabList) {
-    const tabs = settingsTabList.querySelectorAll('.ws-subtab');
-    tabs.forEach(tab => {
+    const tabs = Array.from(settingsTabList.querySelectorAll('.ws-subtab'));
+    tabs.forEach((tab, idx) => {
       tab.onclick = () => {
-        tabs.forEach(t => t.classList.remove('active'));
-        tab.classList.add('active');
-        const tabKey = tab.dataset.tab;
-        const panes = {
-          chat: 'settingsPaneChat',
-          image: 'settingsPaneImage',
-          video: 'settingsPaneVideo',
-          audio: 'settingsPaneAudio',
-          adaptive: 'settingsPaneAdaptive',
-          general: 'settingsPaneGeneral',
-        };
-        document.querySelectorAll('.settings-tab-pane').forEach(p => p.classList.remove('active'));
-        const targetId = panes[tabKey] || 'settingsPaneChat';
-        const targetPane = document.getElementById(targetId);
-        if (targetPane) targetPane.classList.add('active');
-
-        // Dynamically refresh models for the activated tab
-        if (tabKey === 'image') {
-          if (typeof refreshImgModels === 'function') refreshImgModels('imgSettingDatalist');
-        } else if (tabKey === 'video') {
-          if (typeof refreshVideoModels === 'function') refreshVideoModels();
-        } else if (tabKey === 'audio') {
-          if (typeof refreshAudioModels === 'function') refreshAudioModels();
-        } else if (tabKey === 'chat') {
-          const presetSelect = document.getElementById('settingModelPresetSelect');
-          if (presetSelect && (!presetSelect.options.length || presetSelect.options.length <= 1)) {
-            const provId = document.getElementById('settingProviderSelect')?.value;
-            if (provId) updateProviderFields(provId);
-          }
+        const searchInput = document.getElementById('settingsSearchInput');
+        if (searchInput && searchInput.value.trim()) {
+          searchInput.value = '';
+          settingsSearchFilter('');
         }
+        activateSettingsTab(tab.dataset.tab);
       };
+      tab.addEventListener('keydown', e => {
+        let nextIdx = -1;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = tabs.length - 1;
+        if (nextIdx >= 0) {
+          e.preventDefault();
+          tabs[nextIdx].click();
+          tabs[nextIdx].focus();
+        }
+      });
     });
   }
 
-  // ---- Settings search (searchable by name across all panes) ----
+  // Settings search
   const settingsSearchInput = document.getElementById('settingsSearchInput');
   const settingsSearchClear = document.getElementById('settingsSearchClear');
-
-  function settingsSearchFilter(rawQuery) {
-    const q = (rawQuery || '').trim().toLowerCase();
-    const panes = document.querySelectorAll('.settings-tab-pane');
-    const tabBtns = document.querySelectorAll('#settingsTabList .ws-subtab');
-
-    if (!q) {
-      // Reset: show all panes/sections, restore default active tab
-      panes.forEach(p => p.classList.remove('active'));
-      const chatPane = document.getElementById('settingsPaneChat');
-      if (chatPane) chatPane.classList.add('active');
-      tabBtns.forEach(t => t.classList.remove('active'));
-      const chatTab = document.querySelector('#settingsTabList .ws-subtab[data-tab="chat"]');
-      if (chatTab) chatTab.classList.add('active');
-      document.querySelectorAll('.settings-section-card').forEach(card => {
-        card.classList.remove('search-hidden');
-      });
-      document.querySelectorAll('.settings-tab-pane .form-group').forEach(grp => {
-        grp.classList.remove('search-hidden');
-      });
-      document.querySelectorAll('.settings-tab-pane').forEach(p => {
-        p.classList.remove('search-has-matches');
-        p.classList.remove('search-pane-hidden');
-      });
-      if (settingsSearchClear) settingsSearchClear.classList.add('hidden');
-      return;
-    }
-
-    const paneKeyOrder = ['chat', 'image', 'video', 'audio', 'adaptive', 'general'];
-    const paneIds = {
-      chat: 'settingsPaneChat',
-      image: 'settingsPaneImage',
-      video: 'settingsPaneVideo',
-      audio: 'settingsPaneAudio',
-      adaptive: 'settingsPaneAdaptive',
-      general: 'settingsPaneGeneral',
-    };
-    let firstMatchPane = null;
-
-    // For each pane, decide which section cards match on the query.
-    paneKeyOrder.forEach(key => {
-      const pane = document.getElementById(paneIds[key]);
-      if (!pane) return;
-      const cards = pane.querySelectorAll('.settings-section-card, .form-group');
-      let paneMatch = false;
-      cards.forEach(card => {
-        const labelEl = card.querySelector('label, .settings-section-title, h4, h5, legend');
-        const text = (card.textContent || '').toLowerCase();
-        const label = labelEl ? (labelEl.textContent || '').toLowerCase() : '';
-        // Match if the label OR any text within the card contains the query.
-        const hit = label.includes(q) || text.includes(q);
-        card.classList.toggle('search-hidden', !hit);
-        if (hit) {
-          paneMatch = true;
-          if (!firstMatchPane) firstMatchPane = key;
-        }
-      });
-
-      pane.classList.toggle('search-has-matches', paneMatch);
-      // Hide panes with no matches entirely while searching.
-      pane.classList.toggle('search-pane-hidden', !paneMatch);
-    });
-
-    // Switch to the first pane that contains a match (unless already active).
-    if (firstMatchPane) {
-      const targetId = paneIds[firstMatchPane];
-      panes.forEach(p => p.classList.remove('active'));
-      const target = document.getElementById(targetId);
-      if (target) target.classList.add('active');
-      tabBtns.forEach(t => t.classList.remove('active'));
-      const tb = document.querySelector(`#settingsTabList .ws-subtab[data-tab="${firstMatchPane}"]`);
-      if (tb) tb.classList.add('active');
-    } else {
-      // No matches anywhere: show a "no results" state.
-      const emptyMsg = document.getElementById('settingsSearchEmpty');
-      if (emptyMsg) emptyMsg.classList.remove('hidden');
-      panes.forEach(p => p.classList.add('search-pane-hidden'));
-    }
-
-    document.querySelectorAll('.settings-tab-pane .search-has-matches').forEach(p => {
-      p.style.display = '';
-    });
-
-    if (settingsSearchClear) settingsSearchClear.classList.remove('hidden');
-  }
-
   if (settingsSearchInput) {
     settingsSearchInput.addEventListener('input', () => settingsSearchFilter(settingsSearchInput.value));
+    settingsSearchInput.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && settingsSearchInput.value) {
+        e.preventDefault();
+        e.stopPropagation();
+        settingsSearchInput.value = '';
+        settingsSearchFilter('');
+      }
+    });
   }
   if (settingsSearchClear) {
     settingsSearchClear.addEventListener('click', () => {
       if (settingsSearchInput) {
         settingsSearchInput.value = '';
         settingsSearchFilter('');
-      }
-      if (settingsSearchInput) settingsSearchInput.focus();
-    });
-  }
-  if (settingsSearchInput) {
-    settingsSearchInput.addEventListener('keydown', e => {
-      if (e.key === 'Escape') {
-        settingsSearchInput.value = '';
-        settingsSearchFilter('');
-        settingsSearchInput.blur();
+        settingsSearchInput.focus();
       }
     });
   }
 
-  // Media API Key input listeners to track edits
-  const imgKeyInput = document.getElementById('imgSettingApiKeyInput');
-  if (imgKeyInput) {
-    imgKeyInput.addEventListener('input', () => {
-      editedImageApiKey = true;
-    });
-  }
-  const vidKeyInput = document.getElementById('videoSettingApiKeyInput');
-  if (vidKeyInput) {
-    vidKeyInput.addEventListener('input', () => {
-      editedVideoApiKey = true;
-    });
-  }
-  const audKeyInput = document.getElementById('audioSettingApiKeyInput');
-  if (audKeyInput) {
-    audKeyInput.addEventListener('input', () => {
-      editedAudioApiKey = true;
-    });
-  }
-  const sttKeyInput = document.getElementById('audioSettingSttApiKeyInput');
-  if (sttKeyInput) {
-    sttKeyInput.addEventListener('input', () => {
-      editedSttApiKey = true;
-    });
-  }
+  // Track secret field edits once (no per-open listener leaks)
+  const secretEditBindings = [
+    ['imgSettingApiKeyInput', () => { editedImageApiKey = true; }],
+    ['videoSettingApiKeyInput', () => { editedVideoApiKey = true; }],
+    ['audioSettingApiKeyInput', () => { editedAudioApiKey = true; }],
+    ['audioSettingSttApiKeyInput', () => { editedSttApiKey = true; }],
+    [
+      'settingSearchKeysInput',
+      () => {
+        const sel = document.getElementById('settingWebSearchProvider')?.value;
+        if (sel) editedSearchKeys.add(sel);
+      },
+    ],
+  ];
+  secretEditBindings.forEach(([id, handler]) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', handler);
+  });
 
-  // Live Slider Badge Synchronization
+  // Live slider badge synchronization
   const tempInput = document.getElementById('settingTemperatureInput');
   const tempBadge = document.getElementById('settingTemperatureBadge');
   if (tempInput && tempBadge) {
-    tempInput.oninput = e => {
+    tempInput.addEventListener('input', e => {
       tempBadge.textContent = e.target.value;
-    };
+    });
   }
-
   const speedInput = document.getElementById('audioSettingSpeedInput');
   const speedBadge = document.getElementById('audioSettingSpeedBadge');
   if (speedInput && speedBadge) {
-    speedInput.oninput = e => {
+    speedInput.addEventListener('input', e => {
       speedBadge.textContent = `${parseFloat(e.target.value).toFixed(2)}x`;
-    };
+    });
   }
-
   const threshInput = document.getElementById('settingAutoCompactThresholdInput');
   const threshBadge = document.getElementById('settingAutoCompactThresholdBadge');
   if (threshInput && threshBadge) {
-    threshInput.oninput = e => {
+    threshInput.addEventListener('input', e => {
       threshBadge.textContent = `${e.target.value}%`;
-    };
+    });
   }
 
-  // Add Custom Provider Button
+  // Add Custom Provider
   const addBtn = document.getElementById('btnAddCustomProvider');
   if (addBtn) {
     addBtn.onclick = async () => {
-      // 1. Flush active provider form values so nothing is lost!
       flushModalFormToCurrentProvider(currentModalProviderId);
-
-      // 2. Determine default name
       const customCount = Object.keys(modalDraftSettings?.providers || {}).filter(k => isCustomProvider(k)).length;
       const defaultName = `Custom Provider ${customCount + 1}`;
       const name = await showPrompt('Enter a display name for the new custom provider:', {
         title: 'New Custom Provider',
         defaultValue: defaultName,
       });
-      if (name === null) return; // User cancelled
+      if (name === null) return;
       const finalName = name.trim() || defaultName;
-
-      // 3. Generate unique provider id
       const newId = 'custom_' + Date.now();
-
-      // 4. Register new provider
       modalDraftSettings.providers[newId] = {
         id: newId,
         name: finalName,
@@ -700,22 +805,18 @@ function setupSettingsModal() {
         models: [],
         isCustom: true,
       };
-
-      // 5. Update UI
       currentModalProviderId = newId;
+      setEngineMode('chat', 'custom', true);
       renderProviderSelectOptions(newId);
       updateProviderFormFields(newId);
-
+      setSettingsDirty(true);
       const fetchBtn = document.getElementById('btnFetchFreeCatalog');
       if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(newId);
-
-      // 6. Focus base URL input
-      const baseUrlInput = document.getElementById('settingBaseUrlInput');
-      if (baseUrlInput) baseUrlInput.focus();
+      document.getElementById('settingBaseUrlInput')?.focus();
     };
   }
 
-  // Delete Custom Provider Button
+  // Delete Custom Provider
   const deleteBtn = document.getElementById('btnDeleteCustomProvider');
   if (deleteBtn) {
     deleteBtn.onclick = async () => {
@@ -734,6 +835,7 @@ function setupSettingsModal() {
         prov.customHeaders = '';
         prov.models = [];
         updateProviderFormFields(provId);
+        setSettingsDirty(true);
         return;
       }
 
@@ -753,20 +855,17 @@ function setupSettingsModal() {
 
       const remainingCustom = Object.keys(modalDraftSettings.providers).filter(k => isCustomProvider(k));
       const nextProvId = remainingCustom.length > 0 ? remainingCustom[0] : 'harness';
-
       currentModalProviderId = nextProvId;
+      setEngineMode('chat', isCustomProvider(nextProvId) ? 'custom' : 'preset', true);
       renderProviderSelectOptions(nextProvId);
-      document.getElementById('settingProviderSelect').value = nextProvId;
       updateProviderFormFields(nextProvId);
-
+      setSettingsDirty(true);
       const fetchBtn = document.getElementById('btnFetchFreeCatalog');
-      if (fetchBtn) {
-        fetchBtn.textContent = getCatalogButtonText(nextProvId);
-      }
+      if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(nextProvId);
     };
   }
 
-  // Provider display name input live sync
+  // Provider display name live sync
   const nameInput = document.getElementById('settingProviderNameInput');
   if (nameInput) {
     nameInput.addEventListener('input', e => {
@@ -777,46 +876,53 @@ function setupSettingsModal() {
           modalDraftSettings.providers[provId].name = e.target.value;
         }
         const opt = document.querySelector(`#settingCustomOptgroup option[value="${provId}"]`);
-        if (opt) {
-          opt.textContent = `⚙️ ${val}`;
-        }
+        if (opt) opt.textContent = `⚙️ ${val}`;
+        updateActiveEngineBanner('chat');
       }
     });
   }
 
-  // Dedicated Mode Switchers
-  const btnChatPreset = document.getElementById('btnChatModePreset');
-  const btnChatCustom = document.getElementById('btnChatModeCustom');
-  if (btnChatPreset) btnChatPreset.onclick = () => setEngineMode('chat', 'preset', false);
-  if (btnChatCustom) btnChatCustom.onclick = () => setEngineMode('chat', 'custom', false);
+  // Dedicated mode switchers
+  const modeBindings = [
+    ['btnChatModePreset', 'chat', 'preset'],
+    ['btnChatModeCustom', 'chat', 'custom'],
+    ['btnImageModePreset', 'image', 'preset'],
+    ['btnImageModeCustom', 'image', 'custom'],
+    ['btnVideoModePreset', 'video', 'preset'],
+    ['btnVideoModeCustom', 'video', 'custom'],
+    ['btnAudioModePreset', 'audio', 'preset'],
+    ['btnAudioModeCustom', 'audio', 'custom'],
+  ];
+  modeBindings.forEach(([id, tabKey, mode]) => {
+    const btn = document.getElementById(id);
+    if (btn) btn.onclick = () => setEngineMode(tabKey, mode, false);
+  });
 
-  const btnImgPreset = document.getElementById('btnImageModePreset');
-  const btnImgCustom = document.getElementById('btnImageModeCustom');
-  if (btnImgPreset) btnImgPreset.onclick = () => setEngineMode('image', 'preset', false);
-  if (btnImgCustom) btnImgCustom.onclick = () => setEngineMode('image', 'custom', false);
-
-  const btnVidPreset = document.getElementById('btnVideoModePreset');
-  const btnVidCustom = document.getElementById('btnVideoModeCustom');
-  if (btnVidPreset) btnVidPreset.onclick = () => setEngineMode('video', 'preset', false);
-  if (btnVidCustom) btnVidCustom.onclick = () => setEngineMode('video', 'custom', false);
-
-  const btnAudPreset = document.getElementById('btnAudioModePreset');
-  const btnAudCustom = document.getElementById('btnAudioModeCustom');
-  if (btnAudPreset) btnAudPreset.onclick = () => setEngineMode('audio', 'preset', false);
-  if (btnAudCustom) btnAudCustom.onclick = () => setEngineMode('audio', 'custom', false);
-
+  // Media provider change & refresh bindings (single canonical owner — no duplicates in imagegen.js)
   const imgProvSelect = document.getElementById('imgSettingProviderSelect');
   if (imgProvSelect) {
     imgProvSelect.addEventListener('change', () => {
       const isCustom = imgProvSelect.value === 'custom' || imgProvSelect.value === 'openai-compat';
-      const btnP = document.getElementById('btnImageModePreset');
-      const btnC = document.getElementById('btnImageModeCustom');
-      if (btnP && btnC) {
-        btnP.classList.toggle('active', !isCustom);
-        btnC.classList.toggle('active', isCustom);
-      }
+      document.getElementById('btnImageModePreset')?.classList.toggle('active', !isCustom);
+      document.getElementById('btnImageModeCustom')?.classList.toggle('active', isCustom);
       document.querySelectorAll('.img-custom-field').forEach(el => el.classList.toggle('hidden', !isCustom));
       updateActiveEngineBanner('image');
+      if (typeof refreshImgModels === 'function') {
+        refreshImgModels('imgSettingDatalist', null, imgProvSelect.value, { selectFirstIfUnmatched: true });
+      }
+    });
+  }
+  const imgRefreshBtn = document.getElementById('imgRefreshBtn');
+  if (imgRefreshBtn) {
+    imgRefreshBtn.onclick = e => typeof refreshImgModels === 'function' && refreshImgModels('imgSettingDatalist', e.currentTarget);
+  }
+  const imgBaseUrlInput = document.getElementById('imgSettingBaseUrlInput');
+  if (imgBaseUrlInput) {
+    imgBaseUrlInput.addEventListener('blur', () => {
+      const p = imgProvSelect?.value || 'custom';
+      if ((p === 'custom' || p === 'openai-compat') && typeof refreshImgModels === 'function') {
+        refreshImgModels('imgSettingDatalist', null, p);
+      }
     });
   }
 
@@ -824,14 +930,22 @@ function setupSettingsModal() {
   if (vidProvSelect) {
     vidProvSelect.addEventListener('change', () => {
       const isCustom = vidProvSelect.value === 'custom';
-      const btnP = document.getElementById('btnVideoModePreset');
-      const btnC = document.getElementById('btnVideoModeCustom');
-      if (btnP && btnC) {
-        btnP.classList.toggle('active', !isCustom);
-        btnC.classList.toggle('active', isCustom);
-      }
+      document.getElementById('btnVideoModePreset')?.classList.toggle('active', !isCustom);
+      document.getElementById('btnVideoModeCustom')?.classList.toggle('active', isCustom);
       document.querySelectorAll('.video-custom-field').forEach(el => el.classList.toggle('hidden', !isCustom));
       updateActiveEngineBanner('video');
+      if (typeof refreshVideoModels === 'function') refreshVideoModels(null, vidProvSelect.value);
+    });
+  }
+  const videoRefreshBtn = document.getElementById('videoRefreshBtn');
+  if (videoRefreshBtn) {
+    videoRefreshBtn.onclick = e => typeof refreshVideoModels === 'function' && refreshVideoModels(e.currentTarget);
+  }
+  const videoBaseUrlInput = document.getElementById('videoSettingBaseUrlInput');
+  if (videoBaseUrlInput) {
+    videoBaseUrlInput.addEventListener('blur', () => {
+      const p = vidProvSelect?.value || 'custom';
+      if (p === 'custom' && typeof refreshVideoModels === 'function') refreshVideoModels(null, p);
     });
   }
 
@@ -839,17 +953,21 @@ function setupSettingsModal() {
   if (audProvSelect) {
     audProvSelect.addEventListener('change', () => {
       const isCustom = audProvSelect.value === 'custom';
-      const btnP = document.getElementById('btnAudioModePreset');
-      const btnC = document.getElementById('btnAudioModeCustom');
-      if (btnP && btnC) {
-        btnP.classList.toggle('active', !isCustom);
-        btnC.classList.toggle('active', isCustom);
-      }
+      document.getElementById('btnAudioModePreset')?.classList.toggle('active', !isCustom);
+      document.getElementById('btnAudioModeCustom')?.classList.toggle('active', isCustom);
       document.querySelectorAll('.audio-custom-field').forEach(el => el.classList.toggle('hidden', !isCustom));
       updateActiveEngineBanner('audio');
-      if (typeof refreshAudioModels === 'function') {
-        refreshAudioModels();
-      }
+      if (typeof refreshAudioModels === 'function') refreshAudioModels();
+    });
+  }
+  const audioRefreshBtn = document.getElementById('audioRefreshBtn');
+  if (audioRefreshBtn) {
+    audioRefreshBtn.onclick = e => typeof refreshAudioModels === 'function' && refreshAudioModels(e.currentTarget);
+  }
+  const audioBaseUrlInput = document.getElementById('audioSettingBaseUrlInput');
+  if (audioBaseUrlInput) {
+    audioBaseUrlInput.addEventListener('blur', () => {
+      if (typeof refreshAudioModels === 'function') refreshAudioModels();
     });
   }
 
@@ -857,71 +975,49 @@ function setupSettingsModal() {
   if (sttProvSelect) {
     sttProvSelect.addEventListener('change', () => {
       updateSttFields();
-      if (typeof refreshAudioModels === 'function') {
-        refreshAudioModels();
-      }
+      if (typeof refreshAudioModels === 'function') refreshAudioModels();
+    });
+  }
+  const sttBaseUrlInput = document.getElementById('audioSettingSttBaseUrlInput');
+  if (sttBaseUrlInput) {
+    sttBaseUrlInput.addEventListener('blur', () => {
+      if (typeof refreshAudioModels === 'function') refreshAudioModels();
     });
   }
 
-  const modelInputIds = [
-    'settingModelInput',
-    'imgSettingModelInput',
-    'videoSettingModelInput',
-    'audioSettingModelInput',
-  ];
-  modelInputIds.forEach(id => {
+  // Model input banner sync
+  [
+    ['settingModelInput', 'chat'],
+    ['imgSettingModelInput', 'image'],
+    ['videoSettingModelInput', 'video'],
+    ['audioSettingModelInput', 'audio'],
+  ].forEach(([id, tab]) => {
     const el = document.getElementById(id);
-    if (el) {
-      const tabMap = {
-        settingModelInput: 'chat',
-        imgSettingModelInput: 'image',
-        videoSettingModelInput: 'video',
-        audioSettingModelInput: 'audio',
+    if (el) el.addEventListener('input', () => updateActiveEngineBanner(tab));
+  });
+
+  // Preset select -> input sync
+  [
+    ['settingModelPresetSelect', 'settingModelInput', 'chat'],
+    ['imgSettingModelPresetSelect', 'imgSettingModelInput', 'image'],
+    ['videoSettingModelPresetSelect', 'videoSettingModelInput', 'video'],
+    ['audioSettingModelPresetSelect', 'audioSettingModelInput', 'audio'],
+    ['audioSettingSttModelPresetSelect', 'audioSettingSttModelInput', null],
+  ].forEach(([selId, inpId, tab]) => {
+    const sel = document.getElementById(selId);
+    if (sel) {
+      sel.onchange = e => {
+        if (e.target.value && !e.target.value.startsWith('--')) {
+          const inp = document.getElementById(inpId);
+          if (inp) inp.value = e.target.value;
+          if (tab) updateActiveEngineBanner(tab);
+          setSettingsDirty(true);
+        }
       };
-      el.addEventListener('input', () => updateActiveEngineBanner(tabMap[id]));
     }
   });
 
-  const imgPresetSelect = document.getElementById('imgSettingModelPresetSelect');
-  if (imgPresetSelect) {
-    imgPresetSelect.onchange = e => {
-      if (e.target.value && !e.target.value.startsWith('--')) {
-        document.getElementById('imgSettingModelInput').value = e.target.value;
-        updateActiveEngineBanner('image');
-      }
-    };
-  }
-
-  const videoPresetSelect = document.getElementById('videoSettingModelPresetSelect');
-  if (videoPresetSelect) {
-    videoPresetSelect.onchange = e => {
-      if (e.target.value && !e.target.value.startsWith('--')) {
-        document.getElementById('videoSettingModelInput').value = e.target.value;
-        updateActiveEngineBanner('video');
-      }
-    };
-  }
-
-  const audioPresetSelect = document.getElementById('audioSettingModelPresetSelect');
-  if (audioPresetSelect) {
-    audioPresetSelect.onchange = e => {
-      if (e.target.value && !e.target.value.startsWith('--')) {
-        document.getElementById('audioSettingModelInput').value = e.target.value;
-        updateActiveEngineBanner('audio');
-      }
-    };
-  }
-
-  const audioSttPresetSelect = document.getElementById('audioSettingSttModelPresetSelect');
-  if (audioSttPresetSelect) {
-    audioSttPresetSelect.onchange = e => {
-      if (e.target.value && !e.target.value.startsWith('--')) {
-        document.getElementById('audioSettingSttModelInput').value = e.target.value;
-      }
-    };
-  }
-
-  // Quick preset chips listeners
+  // Quick local URL chips
   document.querySelectorAll('.chip-btn[data-fill-url]').forEach(btn => {
     btn.onclick = () => {
       const urlInput = document.getElementById('settingBaseUrlInput');
@@ -950,26 +1046,21 @@ function setupSettingsModal() {
     };
   });
 
-  document.getElementById('settingProviderSelect').onchange = e => {
-    const newProvId = e.target.value;
-    // Flush current provider form inputs so nothing is lost!
-    flushModalFormToCurrentProvider(currentModalProviderId);
-
-    currentModalProviderId = newProvId;
-    updateProviderFormFields(newProvId);
-    const isCustom = isCustomProvider(newProvId);
-    const btnPreset = document.getElementById('btnChatModePreset');
-    const btnCustom = document.getElementById('btnChatModeCustom');
-    if (btnPreset && btnCustom) {
-      btnPreset.classList.toggle('active', !isCustom);
-      btnCustom.classList.toggle('active', isCustom);
-    }
-    updateActiveEngineBanner('chat');
-    const fetchBtn = document.getElementById('btnFetchFreeCatalog');
-    if (fetchBtn) {
-      fetchBtn.textContent = getCatalogButtonText(newProvId);
-    }
-  };
+  const chatProvSelect = document.getElementById('settingProviderSelect');
+  if (chatProvSelect) {
+    chatProvSelect.onchange = e => {
+      const newProvId = e.target.value;
+      flushModalFormToCurrentProvider(currentModalProviderId);
+      currentModalProviderId = newProvId;
+      updateProviderFormFields(newProvId);
+      const isCustom = isCustomProvider(newProvId);
+      document.getElementById('btnChatModePreset')?.classList.toggle('active', !isCustom);
+      document.getElementById('btnChatModeCustom')?.classList.toggle('active', isCustom);
+      updateActiveEngineBanner('chat');
+      const fetchBtn = document.getElementById('btnFetchFreeCatalog');
+      if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(newProvId);
+    };
+  }
 
   const apiKeyInput = document.getElementById('settingApiKeyInput');
   if (apiKeyInput) {
@@ -979,9 +1070,7 @@ function setupSettingsModal() {
       if (provId) editedApiKeys.add(provId);
       if (isCustomProvider(provId)) {
         if (debounceTimer) clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => {
-          refreshCustomModels(provId);
-        }, 500);
+        debounceTimer = setTimeout(() => refreshCustomModels(provId), 500);
       }
     };
     apiKeyInput.addEventListener('input', onKeyUpdated);
@@ -1003,33 +1092,16 @@ function setupSettingsModal() {
   if (baseUrlInput) {
     baseUrlInput.addEventListener('change', () => {
       const provId = document.getElementById('settingProviderSelect')?.value;
-      if (isCustomProvider(provId)) {
-        refreshCustomModels(provId);
-      }
+      if (isCustomProvider(provId)) refreshCustomModels(provId);
     });
-  }
-
-  const presetSelect = document.getElementById('settingModelPresetSelect');
-  if (presetSelect) {
-    presetSelect.onchange = e => {
-      if (e.target.value && !e.target.value.startsWith('--')) {
-        document.getElementById('settingModelInput').value = e.target.value;
-      }
-    };
   }
 
   const fetchBtn = document.getElementById('btnFetchFreeCatalog');
   if (fetchBtn) {
     fetchBtn.onclick = async () => {
       const provId = document.getElementById('settingProviderSelect').value;
-      if (isCustomProvider(provId)) {
-        return refreshCustomModels(provId);
-      }
-      if (provId === 'cloudflare') {
-        return refreshCloudflareCatalog(provId);
-      }
-      // Pass the currently-typed API key / base URL so live discovery works
-      // for Gemini (and any keyed built-in provider), not just custom ones.
+      if (isCustomProvider(provId)) return refreshCustomModels(provId);
+      if (provId === 'cloudflare') return refreshCloudflareCatalog(provId);
       const typedKey = document.getElementById('settingApiKeyInput')?.value.trim() || '';
       const typedBase = document.getElementById('settingBaseUrlInput')?.value.trim() || '';
       const q = new URLSearchParams({ provider: provId });
@@ -1048,11 +1120,14 @@ function setupSettingsModal() {
           if (!modalDraftSettings.providers[provId]) modalDraftSettings.providers[provId] = {};
           modalDraftSettings.providers[provId].models = data.models;
           fetchBtn.textContent = `✓ Fetched ${data.models.length} Models`;
-          if (hint) hint.textContent = `✓ Discovered ${data.models.length} live models for ${provId}.`;
+          if (hint) {
+            hint.style.color = '';
+            hint.textContent = `✓ Discovered ${data.models.length} live models for ${provId}.`;
+          }
         } else if (data && data.error) {
           fetchBtn.textContent = '⚠️ Check Credentials';
           if (hint) hint.textContent = data.error;
-          if (presetSelect) presetSelect.innerHTML = `<option value="">⚠️ ${escapeHtml(data.error)}</option>`;
+          setSelectOptions(presetSelect, [], `⚠️ ${data.error}`);
         } else {
           fetchBtn.textContent = 'No Models Found';
           if (hint) hint.textContent = data.note || 'No models returned from catalog.';
@@ -1069,137 +1144,89 @@ function setupSettingsModal() {
     };
   }
 
-  // 1. Test Chat Provider / Ping Endpoint Button
+  // Endpoint tests (shared helper)
   const testChatBtn = document.getElementById('btnTestChatProvider');
   if (testChatBtn) {
-    testChatBtn.onclick = async () => {
-      const provId = document.getElementById('settingProviderSelect')?.value;
-      const baseUrl = document.getElementById('settingBaseUrlInput')?.value.trim() || '';
-      const apiKey = document.getElementById('settingApiKeyInput')?.value.trim() || '';
-      const customHeaders = document.getElementById('settingCustomHeadersInput')?.value.trim() || '';
-      const model = document.getElementById('settingModelInput')?.value.trim() || '';
-      const hint = document.getElementById('settingModelHint');
-      const origText = testChatBtn.textContent;
-      testChatBtn.textContent = '⏳ Testing...';
-      testChatBtn.disabled = true;
-      try {
-        const payload = { provider: provId, baseUrl, customHeaders, model };
-        if (apiKey) payload.apiKey = apiKey;
-        if (provId === 'cloudflare') {
-          payload.accountId = document.getElementById('settingCfAccountInput')?.value.trim();
-          payload.apiToken = document.getElementById('settingCfTokenInput')?.value.trim();
-        }
-        const res = await fetch('/api/providers/test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (data.ok) {
-          testChatBtn.textContent = `✓ OK (${data.latencyMs}ms)`;
-          if (hint)
-            hint.innerHTML = `<span style="color:#10b981;">✓ ${escapeHtml(data.message || 'Connected successfully')}</span>`;
-          showToast(`Provider test successful (${data.latencyMs}ms)`, 'success');
-        } else {
-          testChatBtn.textContent = '❌ Failed';
-          if (hint)
-            hint.innerHTML = `<span style="color:#ef4444;">⚠️ ${escapeHtml(data.error || 'Connection failed')}</span>`;
-          showToast(`Provider test failed: ${data.error || 'Check credentials/URL'}`, 'error');
-        }
-      } catch (err) {
-        testChatBtn.textContent = '❌ Error';
-        if (hint) hint.innerHTML = `<span style="color:#ef4444;">Connection error: ${escapeHtml(err.message)}</span>`;
-        showToast(`Connection error: ${err.message}`, 'error');
-      } finally {
-        setTimeout(() => {
-          testChatBtn.textContent = origText;
-          testChatBtn.disabled = false;
-        }, 3500);
-      }
-    };
+    testChatBtn.onclick = () =>
+      runEndpointTest(
+        testChatBtn,
+        () => {
+          const provId = document.getElementById('settingProviderSelect')?.value;
+          const apiKey = document.getElementById('settingApiKeyInput')?.value.trim() || '';
+          const payload = {
+            provider: provId,
+            baseUrl: document.getElementById('settingBaseUrlInput')?.value.trim() || '',
+            customHeaders: document.getElementById('settingCustomHeadersInput')?.value.trim() || '',
+            model: document.getElementById('settingModelInput')?.value.trim() || '',
+          };
+          if (apiKey) payload.apiKey = apiKey;
+          if (provId === 'cloudflare') {
+            payload.accountId = document.getElementById('settingCfAccountInput')?.value.trim();
+            payload.apiToken = document.getElementById('settingCfTokenInput')?.value.trim();
+          }
+          return payload;
+        },
+        { hintEl: document.getElementById('settingModelHint'), successPrefix: 'Provider' },
+      );
   }
 
-  // 2. Test Image Generation Endpoint Button
   const imgTestBtn = document.getElementById('imgTestBtn');
   if (imgTestBtn) {
-    imgTestBtn.onclick = async () => {
-      const prov = document.getElementById('imgSettingProviderSelect')?.value || 'custom';
-      const baseUrl = document.getElementById('imgSettingBaseUrlInput')?.value.trim() || '';
-      const apiKey = document.getElementById('imgSettingApiKeyInput')?.value.trim() || '';
-      const customHeaders = document.getElementById('imgSettingCustomHeadersInput')?.value.trim() || '';
-      const origText = imgTestBtn.textContent;
-      imgTestBtn.textContent = '⏳ Testing...';
-      imgTestBtn.disabled = true;
-      try {
-        const res = await fetch('/api/providers/test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider: prov, baseUrl, apiKey, customHeaders }),
-        });
-        const data = await res.json();
-        if (data.ok) {
-          imgTestBtn.textContent = `✓ Connected (${data.latencyMs}ms)`;
-          showToast(`Image endpoint reachable in ${data.latencyMs}ms!`, 'success');
-        } else {
-          imgTestBtn.textContent = '❌ Failed';
-          showToast(`Image test failed: ${data.error || 'Connection refused'}`, 'error');
-        }
-      } catch (err) {
-        imgTestBtn.textContent = '❌ Error';
-        showToast(`Image test error: ${err.message}`, 'error');
-      } finally {
-        setTimeout(() => {
-          imgTestBtn.textContent = origText;
-          imgTestBtn.disabled = false;
-        }, 3000);
-      }
-    };
+    imgTestBtn.onclick = () =>
+      runEndpointTest(
+        imgTestBtn,
+        () => ({
+          provider: document.getElementById('imgSettingProviderSelect')?.value || 'custom',
+          baseUrl: document.getElementById('imgSettingBaseUrlInput')?.value.trim() || '',
+          apiKey: document.getElementById('imgSettingApiKeyInput')?.value.trim() || '',
+          customHeaders: document.getElementById('imgSettingCustomHeadersInput')?.value.trim() || '',
+        }),
+        { successPrefix: 'Image endpoint' },
+      );
   }
 
-  // 3. Test Video Generation Endpoint Button
   const videoTestBtn = document.getElementById('videoTestBtn');
   if (videoTestBtn) {
-    videoTestBtn.onclick = async () => {
-      const prov = document.getElementById('videoSettingProviderSelect')?.value || 'custom';
-      const baseUrl = document.getElementById('videoSettingBaseUrlInput')?.value.trim() || '';
-      const apiKey = document.getElementById('videoSettingApiKeyInput')?.value.trim() || '';
-      const customHeaders = document.getElementById('videoSettingCustomHeadersInput')?.value.trim() || '';
-      const origText = videoTestBtn.textContent;
-      videoTestBtn.textContent = '⏳ Testing...';
-      videoTestBtn.disabled = true;
-      try {
-        const res = await fetch('/api/providers/test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider: prov, baseUrl, apiKey, customHeaders }),
-        });
-        const data = await res.json();
-        if (data.ok) {
-          videoTestBtn.textContent = `✓ Connected (${data.latencyMs}ms)`;
-          showToast(`Video endpoint reachable in ${data.latencyMs}ms!`, 'success');
-        } else {
-          videoTestBtn.textContent = '❌ Failed';
-          showToast(`Video test failed: ${data.error || 'Connection refused'}`, 'error');
-        }
-      } catch (err) {
-        videoTestBtn.textContent = '❌ Error';
-        showToast(`Video test error: ${err.message}`, 'error');
-      } finally {
-        setTimeout(() => {
-          videoTestBtn.textContent = origText;
-          videoTestBtn.disabled = false;
-        }, 3000);
-      }
-    };
+    videoTestBtn.onclick = () =>
+      runEndpointTest(
+        videoTestBtn,
+        () => ({
+          provider: document.getElementById('videoSettingProviderSelect')?.value || 'custom',
+          baseUrl: document.getElementById('videoSettingBaseUrlInput')?.value.trim() || '',
+          apiKey: document.getElementById('videoSettingApiKeyInput')?.value.trim() || '',
+          customHeaders: document.getElementById('videoSettingCustomHeadersInput')?.value.trim() || '',
+        }),
+        { successPrefix: 'Video endpoint' },
+      );
   }
 
-  // 4. Test Audio / Voice Synthesis Button
+  const audioSttTestBtn = document.getElementById('audioSttTestBtn');
+  if (audioSttTestBtn) {
+    audioSttTestBtn.onclick = () =>
+      runEndpointTest(
+        audioSttTestBtn,
+        () => ({
+          provider: document.getElementById('audioSettingSttProviderSelect')?.value || 'browser',
+          baseUrl:
+            document.getElementById('audioSettingSttBaseUrlInput')?.value.trim() ||
+            document.getElementById('audioSettingBaseUrlInput')?.value.trim() ||
+            '',
+          apiKey:
+            document.getElementById('audioSettingSttApiKeyInput')?.value.trim() ||
+            document.getElementById('audioSettingApiKeyInput')?.value.trim() ||
+            '',
+        }),
+        { successPrefix: 'STT endpoint' },
+      );
+  }
+
+  // Test Audio / Voice Synthesis Button
   const audioTestBtn = document.getElementById('audioTestBtn');
   if (audioTestBtn) {
     audioTestBtn.onclick = async () => {
       const prov = document.getElementById('audioSettingProviderSelect')?.value || 'browser';
       const voice = document.getElementById('audioSettingVoiceInput')?.value.trim() || 'alloy';
-      const speed = parseFloat(document.getElementById('audioSettingSpeedInput')?.value) || 1.0;
+      const speed = parseNum(document.getElementById('audioSettingSpeedInput')?.value, 1.0, { min: 0.5, max: 2.0 });
       const format = document.getElementById('audioSettingFormatSelect')?.value || 'mp3';
       const model = document.getElementById('audioSettingModelInput')?.value.trim() || 'tts-1';
       const apiBase = document.getElementById('audioSettingBaseUrlInput')?.value.trim() || '';
@@ -1211,23 +1238,21 @@ function setupSettingsModal() {
       audioTestBtn.textContent = '⏳ Synthesizing...';
       audioTestBtn.disabled = true;
 
-      if (prov === 'browser') {
-        if ('speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(testPhrase);
-          utter.rate = speed;
-          utter.onend = () => {
-            audioTestBtn.textContent = origText;
-            audioTestBtn.disabled = false;
-          };
-          utter.onerror = () => {
-            audioTestBtn.textContent = origText;
-            audioTestBtn.disabled = false;
-          };
-          window.speechSynthesis.speak(utter);
-          showToast('Speaking via Browser Speech API', 'success');
-          return;
-        }
+      if (prov === 'browser' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(testPhrase);
+        utter.rate = speed;
+        utter.onend = () => {
+          audioTestBtn.textContent = origText;
+          audioTestBtn.disabled = false;
+        };
+        utter.onerror = () => {
+          audioTestBtn.textContent = origText;
+          audioTestBtn.disabled = false;
+        };
+        window.speechSynthesis.speak(utter);
+        showToast('Speaking via Browser Speech API', 'success');
+        return;
       }
 
       try {
@@ -1259,48 +1284,6 @@ function setupSettingsModal() {
       }
     };
   }
-
-  // 5. Test Audio / Speech-to-Text (STT) Button
-  const audioSttTestBtn = document.getElementById('audioSttTestBtn');
-  if (audioSttTestBtn) {
-    audioSttTestBtn.onclick = async () => {
-      const prov = document.getElementById('audioSettingSttProviderSelect')?.value || 'browser';
-      const baseUrl =
-        document.getElementById('audioSettingSttBaseUrlInput')?.value.trim() ||
-        document.getElementById('audioSettingBaseUrlInput')?.value.trim() ||
-        '';
-      const apiKey =
-        document.getElementById('audioSettingSttApiKeyInput')?.value.trim() ||
-        document.getElementById('audioSettingApiKeyInput')?.value.trim() ||
-        '';
-      const origText = audioSttTestBtn.textContent;
-      audioSttTestBtn.textContent = '⏳ Testing...';
-      audioSttTestBtn.disabled = true;
-      try {
-        const res = await fetch('/api/providers/test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider: prov, baseUrl, apiKey }),
-        });
-        const data = await res.json();
-        if (data.ok) {
-          audioSttTestBtn.textContent = `✓ Connected (${data.latencyMs}ms)`;
-          showToast(`STT endpoint reachable in ${data.latencyMs}ms!`, 'success');
-        } else {
-          audioSttTestBtn.textContent = '❌ Failed';
-          showToast(`STT test failed: ${data.error || 'Connection refused'}`, 'error');
-        }
-      } catch (err) {
-        audioSttTestBtn.textContent = '❌ Error';
-        showToast(`STT test error: ${err.message}`, 'error');
-      } finally {
-        setTimeout(() => {
-          audioSttTestBtn.textContent = origText;
-          audioSttTestBtn.disabled = false;
-        }, 3000);
-      }
-    };
-  }
 }
 
 async function refreshCustomModels(targetProvId) {
@@ -1320,16 +1303,14 @@ async function refreshCustomModels(targetProvId) {
   const hasBase = Boolean(baseUrl || prov?.baseUrl);
 
   if (!hasKey && !hasBase) {
-    if (presetSelect) {
-      presetSelect.innerHTML = '<option value="">-- Enter API Key to discover models --</option>';
-    }
+    setSelectOptions(presetSelect, [], '-- Enter API Key or Base URL to discover models --');
     if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(provId);
     return;
   }
 
   if (fetchBtn) fetchBtn.textContent = '⏳ Querying Models...';
   if (presetSelect && presetSelect.options.length <= 1) {
-    presetSelect.innerHTML = '<option value="">⏳ Fetching models...</option>';
+    setSelectOptions(presetSelect, [], '⏳ Fetching models...');
   }
 
   try {
@@ -1347,11 +1328,7 @@ async function refreshCustomModels(targetProvId) {
     }).catch(() => null);
 
     if (!res || !res.ok) {
-      const q = new URLSearchParams({
-        provider: provId,
-        baseUrl: payload.baseUrl,
-        customHeaders: headersRaw,
-      });
+      const q = new URLSearchParams({ provider: provId, baseUrl: payload.baseUrl, customHeaders: headersRaw });
       if (apiKey) q.set('apiKey', apiKey);
       res = await fetch(`/api/providers/catalog?${q.toString()}`);
     }
@@ -1368,19 +1345,22 @@ async function refreshCustomModels(targetProvId) {
         modalDraftSettings.providers[provId].defaultModel = modelInput.value;
       }
       if (fetchBtn) fetchBtn.textContent = `✓ Fetched ${data.models.length} Models`;
-      if (hint) hint.textContent = `✓ Discovered ${data.models.length} live models for your API key.`;
+      if (hint) {
+        hint.style.color = '';
+        hint.textContent = `✓ Discovered ${data.models.length} live models for your API key.`;
+      }
     } else if (data.error) {
       if (fetchBtn) fetchBtn.textContent = '⚠️ Check API Key';
-      if (presetSelect) presetSelect.innerHTML = `<option value="">⚠️ ${escapeHtml(data.error)}</option>`;
+      setSelectOptions(presetSelect, [], `⚠️ ${data.error}`);
       if (hint) hint.textContent = data.error;
     } else {
       if (fetchBtn) fetchBtn.textContent = 'No Models Found';
-      if (presetSelect) presetSelect.innerHTML = '<option value="">-- No models returned for this key/URL --</option>';
+      setSelectOptions(presetSelect, [], '-- No models returned for this key/URL --');
       if (hint) hint.textContent = 'Endpoint reachable but returned 0 models. You can type a model name manually.';
     }
   } catch (err) {
     if (fetchBtn) fetchBtn.textContent = 'Connection Failed';
-    if (presetSelect) presetSelect.innerHTML = '<option value="">-- Connection Failed --</option>';
+    setSelectOptions(presetSelect, [], '-- Connection Failed --');
     if (hint) hint.textContent = `Connection error: ${err.message}`;
   } finally {
     setTimeout(() => {
@@ -1409,7 +1389,7 @@ async function refreshCloudflareCatalog(targetProvId) {
 
   if (fetchBtn) fetchBtn.textContent = '⏳ Querying Cloudflare...';
   if (presetSelect && presetSelect.options.length <= 1) {
-    presetSelect.innerHTML = '<option value="">⏳ Fetching Cloudflare models...</option>';
+    setSelectOptions(presetSelect, [], '⏳ Fetching Cloudflare models...');
   }
 
   try {
@@ -1440,10 +1420,13 @@ async function refreshCloudflareCatalog(targetProvId) {
         modalDraftSettings.providers[provId].defaultModel = modelInput.value;
       }
       if (fetchBtn) fetchBtn.textContent = `✓ Fetched ${data.models.length} Models`;
-      if (hint) hint.textContent = `✓ Discovered ${data.models.length} live Cloudflare models.`;
+      if (hint) {
+        hint.style.color = '';
+        hint.textContent = `✓ Discovered ${data.models.length} live Cloudflare models.`;
+      }
     } else if (data.error) {
       if (fetchBtn) fetchBtn.textContent = '⚠️ Check Account ID / Token';
-      if (presetSelect) presetSelect.innerHTML = `<option value="">⚠️ ${escapeHtml(data.error)}</option>`;
+      setSelectOptions(presetSelect, [], `⚠️ ${data.error}`);
       if (hint) hint.textContent = data.error;
     } else {
       if (fetchBtn) fetchBtn.textContent = 'No Models Found';
@@ -1473,23 +1456,13 @@ function updateProviderFormFields(provId) {
   const deleteBtn = document.getElementById('btnDeleteCustomProvider');
 
   const custom = isCustomProvider(provId);
+  if (hint) hint.style.color = '';
 
   if (nameGroup) {
-    if (custom) {
-      nameGroup.classList.remove('hidden');
-      if (nameInput) nameInput.value = prov?.name || '';
-    } else {
-      nameGroup.classList.add('hidden');
-    }
+    nameGroup.classList.toggle('hidden', !custom);
+    if (custom && nameInput) nameInput.value = prov?.name || '';
   }
-
-  if (deleteBtn) {
-    if (custom) {
-      deleteBtn.classList.remove('hidden');
-    } else {
-      deleteBtn.classList.add('hidden');
-    }
-  }
+  if (deleteBtn) deleteBtn.classList.toggle('hidden', !custom);
 
   if (prov) {
     modelInput.value = prov.defaultModel || '';
@@ -1508,7 +1481,6 @@ function updateProviderFormFields(provId) {
           : prov.customHeaders || '';
     }
 
-    // Custom model parameters
     const ctxInput = document.getElementById('settingContextWindowInput');
     if (ctxInput) ctxInput.value = String(prov.contextWindow || 128000);
     const maxTokInput = document.getElementById('settingMaxTokensInput');
@@ -1527,7 +1499,6 @@ function updateProviderFormFields(provId) {
     const sysPromptInput = document.getElementById('settingProviderSystemPromptInput');
     if (sysPromptInput) sysPromptInput.value = prov.systemPrompt || '';
 
-    // Cloudflare uses a dedicated API Token + Account ID; hide the generic API Key / Base URL fields.
     const cfGroup = document.getElementById('settingCfGroup');
     const apiKeyFieldGroup = document.getElementById('settingApiKeyGroup') || apiKeyInput?.closest('.form-group');
     const baseUrlFieldGroup = document.getElementById('settingBaseUrlGroup') || baseUrlInput?.closest('.form-group');
@@ -1550,44 +1521,31 @@ function updateProviderFormFields(provId) {
       if (cfGroup) cfGroup.classList.add('hidden');
       if (apiKeyFieldGroup) apiKeyFieldGroup.classList.remove('hidden');
       if (baseUrlFieldGroup) {
-        if (custom || provId === 'microsoftMai' || provId === 'ollama' || provId === 'lmstudio') {
-          baseUrlFieldGroup.classList.remove('hidden');
-          if (provId === 'microsoftMai' && !baseUrlInput.value) {
+        const showBase = custom || provId === 'microsoftMai' || provId === 'ollama' || provId === 'lmstudio';
+        baseUrlFieldGroup.classList.toggle('hidden', !showBase);
+        if (showBase && !baseUrlInput.value) {
+          if (provId === 'microsoftMai') {
             baseUrlInput.placeholder = 'https://<resource>.services.ai.azure.com (or env MAI_FOUNDRY_ENDPOINT)';
-          } else if (provId === 'ollama' && !baseUrlInput.value) {
+          } else if (provId === 'ollama') {
             baseUrlInput.placeholder = 'http://localhost:11434/v1';
-          } else if (provId === 'lmstudio' && !baseUrlInput.value) {
+          } else if (provId === 'lmstudio') {
             baseUrlInput.placeholder = 'http://localhost:1234/v1';
           }
-        } else {
-          baseUrlFieldGroup.classList.add('hidden');
         }
       }
     }
 
     if (custom) {
-      // Strictly no preloaded dummy LLMs or default harness models
-      const defaultHarnessIds = new Set([
-        'kilo-auto/free',
-        'openai-fast',
-        'deepseek/deepseek-chat',
-        'deepseek/deepseek-r1',
-        'qwen/qwen-2.5-coder-32b-instruct',
-        'meta-llama/llama-3.3-70b-instruct',
-        'custom-model',
-      ]);
-      const validModels = (prov.models || []).filter(m => m.id && !defaultHarnessIds.has(m.id));
+      const validModels = (prov.models || []).filter(m => m.id && !DEFAULT_HARNESS_MODEL_IDS.has(m.id));
       if (validModels.length > 0) {
         populateModelPresets(validModels, prov.defaultModel);
       } else {
-        if (presetSelect) presetSelect.innerHTML = '<option value="">-- Enter API Key to discover models --</option>';
+        setSelectOptions(presetSelect, [], '-- Enter API Key or Base URL to discover models --');
         if (!apiKeyInput.value.trim() && !baseUrlInput.value.trim()) {
           modelInput.value = '';
         }
       }
-      if (hint) {
-        hint.textContent = 'Models refresh automatically once you enter your API key or endpoint.';
-      }
+      if (hint) hint.textContent = 'Models refresh automatically once you enter your API key or endpoint.';
       if (apiKeyInput.value.trim() || baseUrlInput.value.trim()) {
         refreshCustomModels(provId);
       }
@@ -1611,19 +1569,11 @@ function updateProviderFormFields(provId) {
 
   const customHeadersGroup = document.getElementById('settingCustomHeadersGroup');
   if (customHeadersGroup) {
-    if (custom || (prov && prov.customHeaders)) {
-      customHeadersGroup.classList.remove('hidden');
-    } else {
-      customHeadersGroup.classList.add('hidden');
-    }
+    customHeadersGroup.classList.toggle('hidden', !(custom || (prov && prov.customHeaders)));
   }
 
-  const btnPreset = document.getElementById('btnChatModePreset');
-  const btnCustom = document.getElementById('btnChatModeCustom');
-  if (btnPreset && btnCustom) {
-    btnPreset.classList.toggle('active', !custom);
-    btnCustom.classList.toggle('active', custom);
-  }
+  document.getElementById('btnChatModePreset')?.classList.toggle('active', !custom);
+  document.getElementById('btnChatModeCustom')?.classList.toggle('active', custom);
   updateActiveEngineBanner('chat');
 }
 
@@ -1650,37 +1600,29 @@ function populateModelPresets(models, currentModel) {
   if (!select) return;
   const provId = document.getElementById('settingProviderSelect')?.value;
   const isCustom = isCustomProvider(provId);
-  const defaultHarnessIds = new Set([
-    'kilo-auto/free',
-    'openai-fast',
-    'deepseek/deepseek-chat',
-    'deepseek/deepseek-r1',
-    'qwen/qwen-2.5-coder-32b-instruct',
-    'meta-llama/llama-3.3-70b-instruct',
-    'custom-model',
-  ]);
   const filtered = (models || []).filter(
     m =>
       m.id &&
-      (!isCustom || !defaultHarnessIds.has(m.id)) &&
+      (!isCustom || !DEFAULT_HARNESS_MODEL_IDS.has(m.id)) &&
       (provId !== 'microsoftMai' ||
         (!/image|voice|transcribe|realtime/i.test(m.id) && m.category !== 'Image' && m.category !== 'Audio')),
   );
   if (filtered.length === 0) {
-    select.innerHTML = isCustom
-      ? '<option value="">-- Enter API Key to discover models --</option>'
-      : '<option value="">-- No models available --</option>';
+    setSelectOptions(
+      select,
+      [],
+      isCustom ? '-- Enter API Key to discover models --' : '-- No models available --',
+    );
     return;
   }
-  select.innerHTML = '<option value="">-- Choose from Discovered Models --</option>';
-  filtered.forEach(m => {
-    const opt = document.createElement('option');
-    opt.value = m.id;
-    const cat = inferModelCategory(m);
-    opt.textContent = `[${cat}] ${m.name || m.id}${m.note ? ` · ${m.note}` : ''}`;
-    if (m.id === currentModel) opt.selected = true;
-    select.appendChild(opt);
-  });
+  const items = [{ value: '', text: '-- Choose from Discovered Models --' }].concat(
+    filtered.map(m => ({
+      value: m.id,
+      text: `[${inferModelCategory(m)}] ${m.name || m.id}${m.note ? ` · ${m.note}` : ''}`,
+      selected: m.id === currentModel,
+    })),
+  );
+  setSelectOptions(select, items);
 }
 
 async function loadSettings() {
@@ -1688,14 +1630,13 @@ async function loadSettings() {
     const res = await fetch('/api/settings');
     currentSettings = await res.json();
 
-    // Query active workspace to ensure synchronization
     try {
       const wsRes = await fetch('/api/workspaces');
       const wsData = await wsRes.json();
       if (wsData && wsData.current) {
         currentSettings.currentWorkspace = wsData.current;
       }
-    } catch (e) {}
+    } catch {}
 
     applySettingsToUI();
   } catch (err) {
@@ -1738,10 +1679,10 @@ function applySettingsToUI() {
   const modeLabel = document.getElementById('composerModeLabel');
   const modeBtn = document.getElementById('composerModeToggleBtn');
   if (modeLabel && modeBtn) {
-    const isPlan = currentSettings.agentMode === 'PLAN';
+    const modeUpper = String(currentSettings.agentMode || 'CODE').toUpperCase();
+    const isPlan = modeUpper === 'PLAN' || modeUpper === 'ARCHITECT';
     modeLabel.textContent = isPlan ? 'PLAN MODE' : 'ACT MODE';
-    if (isPlan) modeBtn.classList.add('plan-mode');
-    else modeBtn.classList.remove('plan-mode');
+    modeBtn.classList.toggle('plan-mode', isPlan);
   }
 
   if (currentSettings.conversationType && window.ConvTypeManager) {
@@ -1750,6 +1691,12 @@ function applySettingsToUI() {
   if (typeof window.__applyThemeCustomTokens === 'function') {
     window.__applyThemeCustomTokens(currentSettings);
   }
+  const layout = currentSettings.chatLayout || {};
+  const gapMap = { compact: '8px', default: '14px', comfortable: '22px' };
+  document.documentElement.style.setProperty('--chat-msg-gap', gapMap[layout.spacing] || '14px');
+  document.documentElement.style.setProperty('--chat-line-height', String(Number(layout.lineSpacing) || 1.5));
+  document.documentElement.style.setProperty('--chat-side-margin', `${Number(layout.sideMargin) || 16}px`);
+  document.body.dataset.progressStyle = currentSettings.progressBarStyle || 'squiggly';
 }
 
 function shortenPath(p, max = 42) {
@@ -1757,14 +1704,14 @@ function shortenPath(p, max = 42) {
   if (p.length <= max) return p;
   const segs = p.split(/[\\/]+/);
   const head = segs[0] || '';
-  let tailSegs = [],
-    len = head.length;
+  const tailSegs = [];
+  let len = head.length;
   for (let i = segs.length - 1; i >= 1; i--) {
     if (len + segs[i].length + 1 > max - 3) break;
     tailSegs.unshift(segs[i]);
     len += segs[i].length + 1;
   }
-  return `${head}\…\\${tailSegs.join('\\')}`;
+  return `${head}\\…\\${tailSegs.join('\\')}`;
 }
 
 function updateWorkingFolderIndicators(folderPath) {
@@ -1796,63 +1743,121 @@ function formatPermissionLabel(mode) {
   }
 }
 
-function openSettingsModal() {
-  document.getElementById('settingsModal').classList.remove('hidden');
+function populateMediaSecretInput(elId, hasKey, rawVal, defaultPlaceholder) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (hasKey || rawVal === REDACTED_SECRET) {
+    el.value = '';
+    el.placeholder = '•••••••• (an API key is saved)';
+  } else {
+    el.value = rawVal || '';
+    el.placeholder = defaultPlaceholder;
+  }
+}
 
-  modalDraftSettings = JSON.parse(JSON.stringify(currentSettings));
+function serializeHeadersField(val) {
+  return typeof val === 'object' && val !== null ? JSON.stringify(val) : val || '';
+}
+
+const KEYED_SEARCH_PROVIDERS = new Set(['brave', 'tavily', 'exa', 'serper', 'linkup', 'jina', 'langsearch', 'firecrawl']);
+const SEARCH_KEY_HINTS = {
+  brave: 'Paste Brave Search API key(s) (X-Subscription-Token)',
+  tavily: 'Paste Tavily Search API key(s) (tvly-...)',
+  exa: 'Paste Exa Search API key(s) (x-api-key) — semantic neural search',
+  serper: 'Paste Serper.dev Google Search API key(s)',
+  linkup: 'Paste Linkup AI Search API key(s)',
+  jina: 'Paste Jina Search API key(s)',
+  langsearch: 'Paste LangSearch API key(s)',
+  firecrawl: 'Paste Firecrawl Search API key(s)',
+};
+
+function updateSearchKeysVisibility() {
+  const searchProvEl = document.getElementById('settingWebSearchProvider');
+  const searchKeysGroup = document.getElementById('settingSearchKeysGroup');
+  const searchKeysInput = document.getElementById('settingSearchKeysInput');
+  const sel = searchProvEl ? searchProvEl.value : 'keyless';
+  if (!searchKeysGroup) return;
+
+  if (KEYED_SEARCH_PROVIDERS.has(sel)) {
+    searchKeysGroup.classList.remove('hidden');
+    const existingKeys = modalDraftSettings?.searchKeys?.[sel] || [];
+    const hasRedacted = Array.isArray(existingKeys) && existingKeys.some(k => k === REDACTED_SECRET);
+    if (searchKeysInput) {
+      if (hasRedacted && !editedSearchKeys.has(sel)) {
+        searchKeysInput.value = '';
+        const saved = Array.isArray(existingKeys) ? existingKeys.filter(k => k === REDACTED_SECRET).length : 0;
+        searchKeysInput.placeholder = `•••••••• (${saved} key${saved === 1 ? '' : 's'} saved) — paste new key(s) to replace`;
+      } else {
+        searchKeysInput.value = Array.isArray(existingKeys)
+          ? existingKeys.filter(k => k !== REDACTED_SECRET).join('\n')
+          : String(existingKeys || '');
+        searchKeysInput.placeholder = SEARCH_KEY_HINTS[sel] || 'Paste API key(s)';
+      }
+    }
+  } else {
+    searchKeysGroup.classList.add('hidden');
+  }
+}
+
+function openSettingsModal(initialTab = null) {
+  modalDraftSettings = JSON.parse(JSON.stringify(currentSettings || {}));
   if (!modalDraftSettings.providers) modalDraftSettings.providers = {};
   if (!modalDraftSettings.deletedProviders) modalDraftSettings.deletedProviders = [];
 
+  // Reset all secret-edit tracking so canceled edits never leak across opens
+  editedApiKeys.clear();
+  editedSearchKeys.clear();
   editedImageApiKey = false;
   editedVideoApiKey = false;
   editedAudioApiKey = false;
   editedSttApiKey = false;
 
+  const searchInput = document.getElementById('settingsSearchInput');
+  if (searchInput && searchInput.value) {
+    searchInput.value = '';
+  }
+
+  // Ensure all media selects have cached full options before populating values
+  cacheMediaProviderSelect('imgSettingProviderSelect', v => v === 'custom' || v === 'openai-compat');
+  cacheMediaProviderSelect('videoSettingProviderSelect', v => v === 'custom');
+  cacheMediaProviderSelect('audioSettingProviderSelect', v => v === 'custom');
+  cacheChatOptgroups();
+
   const provId = modalDraftSettings.activeProvider || 'harness';
   currentModalProviderId = provId;
-
+  const isChatCustom = isCustomProvider(provId);
+  setEngineMode('chat', isChatCustom ? 'custom' : 'preset', true);
   renderProviderSelectOptions(provId);
-  document.getElementById('settingProviderSelect').value = provId;
+  const chatSel = document.getElementById('settingProviderSelect');
+  if (chatSel && Array.from(chatSel.options).some(o => o.value === provId)) {
+    chatSel.value = provId;
+  }
   updateProviderFormFields(provId);
 
   const fetchBtn = document.getElementById('btnFetchFreeCatalog');
-  if (fetchBtn) {
-    fetchBtn.textContent = getCatalogButtonText(provId);
-  }
+  if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(provId);
 
-  // 1. Populate Image Studio tab
+  // 1. Image Studio tab
   const imgGen = modalDraftSettings.imageGen || currentSettings.imageGen || {};
+  const isImgCustom = imgGen.provider === 'custom' || imgGen.provider === 'openai-compat';
+  setEngineMode('image', isImgCustom ? 'custom' : 'preset', true);
   const imgProv = document.getElementById('imgSettingProviderSelect');
   if (imgProv) imgProv.value = imgGen.provider || 'auto';
   const imgModel = document.getElementById('imgSettingModelInput');
   if (imgModel) imgModel.value = imgGen.model || 'agnes-image-2.5-flash';
   const imgBase = document.getElementById('imgSettingBaseUrlInput');
   if (imgBase) imgBase.value = imgGen.apiBase || imgGen.baseUrl || '';
-  const imgKey = document.getElementById('imgSettingApiKeyInput');
-  if (imgKey) {
-    if (imgGen.hasApiKey || imgGen.apiKey === REDACTED_SECRET) {
-      imgKey.value = '';
-      imgKey.placeholder = '•••••••• (an API key is saved)';
-    } else {
-      imgKey.value = imgGen.apiKey || '';
-      imgKey.placeholder = 'Defaults to active provider API Key';
-    }
-  }
+  populateMediaSecretInput('imgSettingApiKeyInput', imgGen.hasApiKey, imgGen.apiKey, 'Defaults to active provider API Key');
   const imgHeaders = document.getElementById('imgSettingCustomHeadersInput');
-  if (imgHeaders) {
-    imgHeaders.value =
-      typeof imgGen.customHeaders === 'object' && imgGen.customHeaders !== null
-        ? JSON.stringify(imgGen.customHeaders)
-        : imgGen.customHeaders || '';
-  }
+  if (imgHeaders) imgHeaders.value = serializeHeadersField(imgGen.customHeaders);
   const imgAspect = document.getElementById('imgSettingAspectSelect');
   if (imgAspect) imgAspect.value = imgGen.aspectRatio || '1:1';
   const imgFormat = document.getElementById('imgSettingFormatSelect');
   if (imgFormat) imgFormat.value = imgGen.format || 'png';
   const imgSteps = document.getElementById('imgSettingStepsInput');
-  if (imgSteps) imgSteps.value = imgGen.steps || 25;
+  if (imgSteps) imgSteps.value = imgGen.steps ?? 25;
   const imgCfg = document.getElementById('imgSettingCfgInput');
-  if (imgCfg) imgCfg.value = imgGen.cfgScale || 7.5;
+  if (imgCfg) imgCfg.value = imgGen.cfgScale ?? 7.5;
   const imgSampler = document.getElementById('imgSettingSamplerSelect');
   if (imgSampler) imgSampler.value = imgGen.sampler || 'auto';
   const imgSeed = document.getElementById('imgSettingSeedInput');
@@ -1860,35 +1865,19 @@ function openSettingsModal() {
   const imgNeg = document.getElementById('imgSettingNegativePromptInput');
   if (imgNeg) imgNeg.value = imgGen.negativePrompt || '';
 
-  if (typeof refreshImgModels === 'function') {
-    refreshImgModels('imgSettingDatalist', null, imgGen.provider || 'auto');
-  }
-
-  // 2. Populate Video Studio tab
+  // 2. Video Studio tab
   const vidGen = modalDraftSettings.videoGen || currentSettings.videoGen || {};
+  const isVidCustom = vidGen.provider === 'custom';
+  setEngineMode('video', isVidCustom ? 'custom' : 'preset', true);
   const vidProv = document.getElementById('videoSettingProviderSelect');
   if (vidProv) vidProv.value = vidGen.provider || 'auto';
   const vidModel = document.getElementById('videoSettingModelInput');
   if (vidModel) vidModel.value = vidGen.model || 'veo-3.0-generate-001';
   const vidBase = document.getElementById('videoSettingBaseUrlInput');
   if (vidBase) vidBase.value = vidGen.apiBase || vidGen.baseUrl || '';
-  const vidKey = document.getElementById('videoSettingApiKeyInput');
-  if (vidKey) {
-    if (vidGen.hasApiKey || vidGen.apiKey === REDACTED_SECRET) {
-      vidKey.value = '';
-      vidKey.placeholder = '•••••••• (an API key is saved)';
-    } else {
-      vidKey.value = vidGen.apiKey || '';
-      vidKey.placeholder = 'FAL_KEY, GEMINI_API_KEY, or Custom Key';
-    }
-  }
+  populateMediaSecretInput('videoSettingApiKeyInput', vidGen.hasApiKey, vidGen.apiKey, 'FAL_KEY, GEMINI_API_KEY, or Custom Key');
   const vidHeaders = document.getElementById('videoSettingCustomHeadersInput');
-  if (vidHeaders) {
-    vidHeaders.value =
-      typeof vidGen.customHeaders === 'object' && vidGen.customHeaders !== null
-        ? JSON.stringify(vidGen.customHeaders)
-        : vidGen.customHeaders || '';
-  }
+  if (vidHeaders) vidHeaders.value = serializeHeadersField(vidGen.customHeaders);
   const vidDur = document.getElementById('videoSettingDurationInput');
   if (vidDur) vidDur.value = String(vidGen.durationSeconds || vidGen.duration || 5);
   const vidRes = document.getElementById('videoSettingResolutionSelect');
@@ -1896,46 +1885,30 @@ function openSettingsModal() {
   const vidFps = document.getElementById('videoSettingFpsSelect');
   if (vidFps) vidFps.value = String(vidGen.fps || 24);
   const vidMotion = document.getElementById('videoSettingMotionInput');
-  if (vidMotion) vidMotion.value = vidGen.motionBucket || 127;
+  if (vidMotion) vidMotion.value = vidGen.motionBucket ?? 127;
   const vidNeg = document.getElementById('videoSettingNegativePromptInput');
   if (vidNeg) vidNeg.value = vidGen.negativePrompt || '';
 
-  if (typeof refreshVideoModels === 'function') {
-    refreshVideoModels(null, vidGen.provider || 'auto');
-  }
-
-  // 3. Populate Audio & Media tab
+  // 3. Audio & Media tab
   const audGen = modalDraftSettings.audioGen || currentSettings.audioGen || {};
+  const isAudCustom = audGen.provider === 'custom';
+  setEngineMode('audio', isAudCustom ? 'custom' : 'preset', true);
   const audProv = document.getElementById('audioSettingProviderSelect');
   if (audProv) audProv.value = audGen.provider || 'browser';
   const audModel = document.getElementById('audioSettingModelInput');
   if (audModel) audModel.value = audGen.model || 'tts-1';
   const audBase = document.getElementById('audioSettingBaseUrlInput');
   if (audBase) audBase.value = audGen.apiBase || audGen.baseUrl || '';
-  const audKey = document.getElementById('audioSettingApiKeyInput');
-  if (audKey) {
-    if (audGen.hasApiKey || audGen.apiKey === REDACTED_SECRET) {
-      audKey.value = '';
-      audKey.placeholder = '•••••••• (an API key is saved)';
-    } else {
-      audKey.value = audGen.apiKey || '';
-      audKey.placeholder = 'Defaults to active provider API Key';
-    }
-  }
+  populateMediaSecretInput('audioSettingApiKeyInput', audGen.hasApiKey, audGen.apiKey, 'Defaults to active provider API Key');
   const audHeaders = document.getElementById('audioSettingCustomHeadersInput');
-  if (audHeaders) {
-    audHeaders.value =
-      typeof audGen.customHeaders === 'object' && audGen.customHeaders !== null
-        ? JSON.stringify(audGen.customHeaders)
-        : audGen.customHeaders || '';
-  }
+  if (audHeaders) audHeaders.value = serializeHeadersField(audGen.customHeaders);
   const audVoice = document.getElementById('audioSettingVoiceInput');
   if (audVoice) audVoice.value = audGen.voice || 'alloy';
   const audFormat = document.getElementById('audioSettingFormatSelect');
   if (audFormat) audFormat.value = audGen.format || 'mp3';
   const audSpeed = document.getElementById('audioSettingSpeedInput');
   const audSpeedBadge = document.getElementById('audioSettingSpeedBadge');
-  const speedVal = audGen.speed || 1.0;
+  const speedVal = audGen.speed ?? 1.0;
   if (audSpeed) audSpeed.value = speedVal;
   if (audSpeedBadge) audSpeedBadge.textContent = `${parseFloat(speedVal).toFixed(2)}x`;
 
@@ -1945,39 +1918,25 @@ function openSettingsModal() {
   if (sttModel) sttModel.value = audGen.sttModel || 'whisper-1';
   const sttBase = document.getElementById('audioSettingSttBaseUrlInput');
   if (sttBase) sttBase.value = audGen.sttApiBase || '';
-  const sttKey = document.getElementById('audioSettingSttApiKeyInput');
-  if (sttKey) {
-    if (audGen.hasSttApiKey || audGen.sttApiKey === REDACTED_SECRET) {
-      sttKey.value = '';
-      sttKey.placeholder = '•••••••• (an API key is saved)';
-    } else {
-      sttKey.value = audGen.sttApiKey || '';
-      sttKey.placeholder = 'Defaults to Audio API Key';
-    }
-  }
+  populateMediaSecretInput('audioSettingSttApiKeyInput', audGen.hasSttApiKey, audGen.sttApiKey, 'Defaults to Audio API Key');
 
-  if (typeof refreshAudioModels === 'function') {
-    refreshAudioModels();
-  }
-
-  // 4. Populate Auto & Adaptive Routing tab
+  // 4. Auto & Adaptive Routing tab
   const adaptive = modalDraftSettings.adaptiveMediaRouting || currentSettings.adaptiveMediaRouting || {};
-  const healCb = document.getElementById('settingAutoHealImageErrors');
-  if (healCb) healCb.checked = adaptive.autoHealImageModelErrors !== false && adaptive.autoHealImageErrors !== false;
-  const intentCb = document.getElementById('settingAutoDetectPromptIntent');
-  if (intentCb) intentCb.checked = adaptive.autoDetectPromptIntent !== false;
-  const fallbackCb = document.getElementById('settingAdaptiveFallback');
-  if (fallbackCb) fallbackCb.checked = adaptive.adaptiveFallback !== false && adaptive.enabled !== false;
-  const privacyLockCb = document.getElementById('settingLocalPrivacyLock');
-  if (privacyLockCb) privacyLockCb.checked = Boolean(adaptive.localPrivacyLock);
+  const setChecked = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = Boolean(val);
+  };
+  setChecked('settingAutoHealImageErrors', adaptive.autoHealImageModelErrors !== false && adaptive.autoHealImageErrors !== false);
+  setChecked('settingAutoDetectPromptIntent', adaptive.autoDetectPromptIntent !== false);
+  setChecked('settingAdaptiveFallback', adaptive.adaptiveFallback !== false && adaptive.enabled !== false);
+  setChecked('settingLocalPrivacyLock', adaptive.localPrivacyLock);
   const fbProv = document.getElementById('settingFallbackProviderSelect');
   if (fbProv) fbProv.value = adaptive.fallbackProvider || 'harness';
   const reqTimeout = document.getElementById('settingRequestTimeoutInput');
   if (reqTimeout) reqTimeout.value = String(adaptive.requestTimeoutSeconds || 120);
   const maxRetries = document.getElementById('settingMaxRetriesInput');
   if (maxRetries) maxRetries.value = String(adaptive.maxRetries !== undefined ? adaptive.maxRetries : 2);
-  const truncGuard = document.getElementById('settingAutoTruncateOutputCheck');
-  if (truncGuard) truncGuard.checked = adaptive.autoTruncateLargeOutput !== false;
+  setChecked('settingAutoTruncateOutputCheck', adaptive.autoTruncateLargeOutput !== false);
   const fastRouter = document.getElementById('settingFastRouterModelInput');
   if (fastRouter) fastRouter.value = adaptive.fastRouterModel || '';
   const visionModel = document.getElementById('settingVisionModelInput');
@@ -1985,15 +1944,18 @@ function openSettingsModal() {
   const embedModel = document.getElementById('settingEmbeddingModelInput');
   if (embedModel) embedModel.value = adaptive.embeddingModel || '';
 
-  // 5. Populate Autonomy & General tab
-  document.getElementById('settingPermissionSelect').value = modalDraftSettings.permissionMode || 'FULL_AUTO';
-  document.getElementById('settingAutoUpdate').checked = modalDraftSettings.autoUpdateEnabled !== false;
-  const autoContEl = document.getElementById('settingAutoContinueQuestions');
-  if (autoContEl) autoContEl.checked = modalDraftSettings.autoContinueQuestions !== false;
-  const subagentsEl = document.getElementById('settingAllowSubagents');
-  if (subagentsEl) subagentsEl.checked = modalDraftSettings.allowSubagents !== false;
-  const todoEl = document.getElementById('settingShowTodoList');
-  if (todoEl) todoEl.checked = modalDraftSettings.showTodoList !== false;
+  // 5. Autonomy & General tab
+  const permEl = document.getElementById('settingPermissionSelect');
+  if (permEl) permEl.value = modalDraftSettings.permissionMode || 'FULL_AUTO';
+  setChecked('settingAutoUpdate', modalDraftSettings.autoUpdateEnabled !== false);
+  setChecked('settingAutoContinueQuestions', modalDraftSettings.autoContinueQuestions !== false);
+  setChecked('settingAllowSubagents', modalDraftSettings.allowSubagents !== false);
+  setChecked('settingShowTodoList', modalDraftSettings.showTodoList !== false);
+  setChecked('settingBrowserHeadless', modalDraftSettings.browserHeadless !== false);
+  setChecked('settingBrowserElevated', Boolean(modalDraftSettings.browserElevated));
+
+  const shellEl = document.getElementById('settingShellPreference');
+  if (shellEl) shellEl.value = modalDraftSettings.shellPreference || 'powershell';
 
   const gCtx = document.getElementById('settingGlobalContextWindowInput');
   if (gCtx) gCtx.value = String(modalDraftSettings.globalModelDefaults?.contextWindow || 128000);
@@ -2004,91 +1966,92 @@ function openSettingsModal() {
   if (threshBg) threshBg.textContent = `${compactThresh}%`;
 
   const thinkSel = document.getElementById('settingThinkingLevelSelect');
-  if (thinkSel)
+  if (thinkSel) {
     thinkSel.value =
       modalDraftSettings.globalModelDefaults?.thinkingLevel || modalDraftSettings.thinkingLevel || 'medium';
+  }
   const gInst = document.getElementById('settingGlobalCustomInstructionsInput');
   if (gInst) gInst.value = modalDraftSettings.globalModelDefaults?.customInstructions || '';
-
   const maxIterEl = document.getElementById('settingMaxRunIterationsInput');
-  if (maxIterEl) maxIterEl.value = String(modalDraftSettings.maxRunIterations || 25);
+  if (maxIterEl) maxIterEl.value = String(modalDraftSettings.maxRunIterations || 60);
   const runTimeoutEl = document.getElementById('settingRunTimeoutSecondsInput');
   if (runTimeoutEl) runTimeoutEl.value = String(Math.round((Number(modalDraftSettings.runTimeoutMs) || 0) / 1000));
-
   const resumePromptEl = document.getElementById('settingResumePromptInput');
   if (resumePromptEl) resumePromptEl.value = modalDraftSettings.resumePrompt || '';
+  const cavemanEl = document.getElementById('settingCavemanModeSelect');
+  if (cavemanEl) cavemanEl.value = modalDraftSettings.cavemanMode || 'off';
+  const layout = modalDraftSettings.chatLayout || {};
+  const spacingEl = document.getElementById('settingChatSpacingSelect');
+  if (spacingEl) spacingEl.value = layout.spacing || 'default';
+  const lineSpacingEl = document.getElementById('settingChatLineSpacingInput');
+  if (lineSpacingEl) lineSpacingEl.value = String(layout.lineSpacing ?? 1.5);
+  const sideMarginEl = document.getElementById('settingChatSideMarginInput');
+  if (sideMarginEl) sideMarginEl.value = String(layout.sideMargin ?? 16);
+  const progressStyleEl = document.getElementById('settingProgressBarStyleSelect');
+  if (progressStyleEl) progressStyleEl.value = modalDraftSettings.progressBarStyle || 'squiggly';
 
   const searchProvEl = document.getElementById('settingWebSearchProvider');
-  const searchKeysGroup = document.getElementById('settingSearchKeysGroup');
-  const searchKeysInput = document.getElementById('settingSearchKeysInput');
-
-  let searchKeysListenerAttached = false;
-  function updateSearchKeysVisibility() {
-    const sel = searchProvEl ? searchProvEl.value : 'keyless';
-    if (!searchKeysGroup) return;
-    if (sel === 'brave' || sel === 'tavily') {
-      searchKeysGroup.classList.remove('hidden');
-      const existingKeys = modalDraftSettings.searchKeys?.[sel] || [];
-      const hasRedacted = Array.isArray(existingKeys) ? existingKeys.some(k => k === REDACTED_SECRET) : false;
-      if (searchKeysInput) {
-        if (hasRedacted && !editedSearchKeys.has(sel)) {
-          searchKeysInput.value = '';
-          const saved = Array.isArray(existingKeys) ? existingKeys.filter(k => k === REDACTED_SECRET).length : 0;
-          searchKeysInput.placeholder = `•••••••• (${saved} key${saved === 1 ? '' : 's'} saved) — paste new key(s) to replace`;
-        } else {
-          searchKeysInput.value = Array.isArray(existingKeys)
-            ? existingKeys.filter(k => k !== REDACTED_SECRET).join('\n')
-            : String(existingKeys || '');
-          searchKeysInput.placeholder =
-            sel === 'brave'
-              ? 'Paste Brave Search API key(s) (X-Subscription-Token)'
-              : 'Paste Tavily Search API key(s) (tvly-...)';
-        }
-        if (!searchKeysListenerAttached && searchKeysInput) {
-          searchKeysListenerAttached = true;
-          searchKeysInput.addEventListener('input', () => {
-            if (searchProvEl) editedSearchKeys.add(searchProvEl.value);
-          });
-        }
-      }
-    } else {
-      searchKeysGroup.classList.add('hidden');
-    }
-  }
-
   if (searchProvEl) {
     searchProvEl.value = modalDraftSettings.webSearchProvider || 'keyless';
     searchProvEl.onchange = updateSearchKeysVisibility;
     updateSearchKeysVisibility();
   }
 
-  // Initialize dedicated mode switchers and live active engine banners across all tabs
-  const isChatCustom = isCustomProvider(provId);
-  setEngineMode('chat', isChatCustom ? 'custom' : 'preset', true);
-
-  const isImgCustom = imgGen.provider === 'custom' || imgGen.provider === 'openai-compat';
-  setEngineMode('image', isImgCustom ? 'custom' : 'preset', true);
-
-  const isVidCustom = vidGen.provider === 'custom';
-  setEngineMode('video', isVidCustom ? 'custom' : 'preset', true);
-
-  const isAudCustom = audGen.provider === 'custom';
-  setEngineMode('audio', isAudCustom ? 'custom' : 'preset', true);
-
   updateSttFields();
   updateAllActiveEngineBanners();
+
+  // Clear any leftover search state and switch to the requested tab
+  if (initialTab && SETTINGS_PANE_IDS[initialTab]) {
+    activeSettingsTab = initialTab;
+  }
+  settingsSearchFilter('');
+  activateSettingsTab(activeSettingsTab, { refreshModels: true });
+  setSettingsDirty(false);
+
+  if (window.ModalManager) {
+    window.ModalManager.openModal('settingsModal', { focusSelector: '#settingsSearchInput' });
+  } else {
+    document.getElementById('settingsModal')?.classList.remove('hidden');
+  }
 }
 
 function closeSettingsModal() {
-  document.getElementById('settingsModal').classList.add('hidden');
+  document.getElementById('settingsModal')?.classList.add('hidden');
   modalDraftSettings = null;
   currentModalProviderId = null;
+  setSettingsDirty(false);
 }
 
 let isSavingSettings = false;
 
 async function saveSettings() {
   if (isSavingSettings) return;
+  const provId =
+    currentModalProviderId ||
+    document.getElementById('settingProviderSelect')?.value ||
+    currentSettings.activeProvider ||
+    'harness';
+
+  // Validate custom JSON headers before mutating or submitting
+  const headerChecks = [
+    ['settingCustomHeadersInput', 'Chat Custom HTTP Headers', 'chat'],
+    ['imgSettingCustomHeadersInput', 'Image Custom HTTP Headers', 'image'],
+    ['videoSettingCustomHeadersInput', 'Video Custom HTTP Headers', 'video'],
+    ['audioSettingCustomHeadersInput', 'Audio Custom HTTP Headers', 'audio'],
+  ];
+  const parsedHeadersMap = {};
+  for (const [elId, label, tabKey] of headerChecks) {
+    const raw = document.getElementById(elId)?.value || '';
+    const check = parseHeadersInput(raw, label);
+    if (!check.ok) {
+      activateSettingsTab(tabKey, { refreshModels: false });
+      document.getElementById(elId)?.focus();
+      showToast(check.error, 'error');
+      return;
+    }
+    parsedHeadersMap[elId] = check.value;
+  }
+
   isSavingSettings = true;
   const saveBtn = document.getElementById('saveSettingsBtn');
   if (saveBtn) {
@@ -2096,24 +2059,22 @@ async function saveSettings() {
     saveBtn.textContent = 'Saving…';
   }
   try {
-    const provId =
-      document.getElementById('settingProviderSelect')?.value || currentSettings.activeProvider || 'harness';
-
-    // Flush current form fields to active provider in draft
     flushModalFormToCurrentProvider(provId);
 
-    const model = document.getElementById('settingModelInput').value.trim();
-    const permissionMode = document.getElementById('settingPermissionSelect').value;
-    const autoUpdate = document.getElementById('settingAutoUpdate').checked;
+    const model = document.getElementById('settingModelInput')?.value.trim() || '';
+    const permissionMode = document.getElementById('settingPermissionSelect')?.value || 'FULL_AUTO';
+    const autoUpdate = document.getElementById('settingAutoUpdate')?.checked !== false;
     const autoContinueQuestions = document.getElementById('settingAutoContinueQuestions')?.checked !== false;
     const allowSubagents = document.getElementById('settingAllowSubagents')?.checked !== false;
     const showTodoList = document.getElementById('settingShowTodoList')?.checked !== false;
+    const browserHeadless = document.getElementById('settingBrowserHeadless')?.checked !== false;
+    const browserElevated = document.getElementById('settingBrowserElevated')?.checked === true;
+    const shellPreference = document.getElementById('settingShellPreference')?.value || 'powershell';
 
     const mergedProviders = {
       ...currentSettings.providers,
       ...(modalDraftSettings?.providers || {}),
     };
-
     if (Array.isArray(modalDraftSettings?.deletedProviders)) {
       for (const delId of modalDraftSettings.deletedProviders) {
         delete mergedProviders[delId];
@@ -2122,7 +2083,6 @@ async function saveSettings() {
 
     const resumePrompt = document.getElementById('settingResumePromptInput')?.value?.trim() || '';
     const webSearchProvider = document.getElementById('settingWebSearchProvider')?.value || 'keyless';
-
     const rawKeys = document.getElementById('settingSearchKeysInput')?.value || '';
     const parsedKeys = rawKeys
       .split(/[\n,]/)
@@ -2133,131 +2093,100 @@ async function saveSettings() {
       ...(currentSettings.searchKeys || {}),
       ...(modalDraftSettings?.searchKeys || {}),
     };
-    if (webSearchProvider === 'brave' || webSearchProvider === 'tavily') {
-      // Only overwrite the stored key list if the user edited the textarea.
-      if (editedSearchKeys.has(webSearchProvider)) {
-        searchKeys[webSearchProvider] = parsedKeys;
-      }
+    if (KEYED_SEARCH_PROVIDERS.has(webSearchProvider) && editedSearchKeys.has(webSearchProvider)) {
+      searchKeys[webSearchProvider] = parsedKeys;
     }
 
-    // 1. Extract and save Image Studio settings
+    // 1. Image Studio settings
     const prevImgGen = modalDraftSettings?.imageGen || currentSettings.imageGen || {};
     const igProvVal = document.getElementById('imgSettingProviderSelect')?.value || 'auto';
-    const igModelVal = document.getElementById('imgSettingModelInput')?.value.trim() || 'agnes-image-2.5-flash';
-    const igBaseVal = document.getElementById('imgSettingBaseUrlInput')?.value.trim() || '';
     const igAspectVal = document.getElementById('imgSettingAspectSelect')?.value || '1:1';
-    let igWidth = 1024,
-      igHeight = 1024;
-    if (igAspectVal === '16:9') {
-      igWidth = 1792;
-      igHeight = 1024;
-    } else if (igAspectVal === '9:16') {
-      igWidth = 1024;
-      igHeight = 1792;
-    } else if (igAspectVal === '4:3') {
-      igWidth = 1152;
-      igHeight = 864;
-    } else if (igAspectVal === '3:4') {
-      igWidth = 864;
-      igHeight = 1152;
-    }
+    const aspectDims = {
+      '1:1': [1024, 1024],
+      '16:9': [1792, 1024],
+      '9:16': [1024, 1792],
+      '4:3': [1152, 864],
+      '3:4': [864, 1152],
+    }[igAspectVal] || [1024, 1024];
 
     let igKeyVal = document.getElementById('imgSettingApiKeyInput')?.value.trim() || '';
     if (!editedImageApiKey && (prevImgGen.hasApiKey || prevImgGen.apiKey === REDACTED_SECRET)) {
       igKeyVal = REDACTED_SECRET;
     }
 
-    const rawImgHeaders = document.getElementById('imgSettingCustomHeadersInput')?.value.trim() || '';
-    let igCustomHeaders = rawImgHeaders;
-    try {
-      if (rawImgHeaders) igCustomHeaders = JSON.parse(rawImgHeaders);
-    } catch {}
-
     const imageGen = {
       provider: igProvVal,
-      model: igModelVal,
-      apiBase: igBaseVal,
+      model: document.getElementById('imgSettingModelInput')?.value.trim() || 'agnes-image-2.5-flash',
+      apiBase: document.getElementById('imgSettingBaseUrlInput')?.value.trim() || '',
       apiKey: igKeyVal,
-      customHeaders: igCustomHeaders,
+      customHeaders: parsedHeadersMap.imgSettingCustomHeadersInput,
       aspectRatio: igAspectVal,
-      width: igWidth,
-      height: igHeight,
+      width: aspectDims[0],
+      height: aspectDims[1],
       format: document.getElementById('imgSettingFormatSelect')?.value || 'png',
-      steps: parseInt(document.getElementById('imgSettingStepsInput')?.value, 10) || 25,
-      cfgScale: parseFloat(document.getElementById('imgSettingCfgInput')?.value) || 7.5,
+      steps: parseNum(document.getElementById('imgSettingStepsInput')?.value, 25, { min: 1, max: 100, integer: true }),
+      cfgScale: parseNum(document.getElementById('imgSettingCfgInput')?.value, 7.5, { min: 1, max: 25 }),
       sampler: document.getElementById('imgSettingSamplerSelect')?.value || 'auto',
-      seed: parseInt(document.getElementById('imgSettingSeedInput')?.value, 10) ?? -1,
+      seed: parseNum(document.getElementById('imgSettingSeedInput')?.value, -1, { integer: true }),
       negativePrompt: document.getElementById('imgSettingNegativePromptInput')?.value.trim() || '',
     };
 
-    // 2. Extract and save Video Studio settings
+    // 2. Video Studio settings
     const prevVidGen = modalDraftSettings?.videoGen || currentSettings.videoGen || {};
     const vidProvVal = document.getElementById('videoSettingProviderSelect')?.value || 'auto';
-    const vidModelVal = document.getElementById('videoSettingModelInput')?.value.trim() || 'veo-3.0-generate-001';
-    const vidBaseVal = document.getElementById('videoSettingBaseUrlInput')?.value.trim() || '';
-    const vidDurVal = parseInt(document.getElementById('videoSettingDurationInput')?.value, 10) || 5;
-
     let vidKeyVal = document.getElementById('videoSettingApiKeyInput')?.value.trim() || '';
     if (!editedVideoApiKey && (prevVidGen.hasApiKey || prevVidGen.apiKey === REDACTED_SECRET)) {
       vidKeyVal = REDACTED_SECRET;
     }
 
-    const rawVidHeaders = document.getElementById('videoSettingCustomHeadersInput')?.value.trim() || '';
-    let vidCustomHeaders = rawVidHeaders;
-    try {
-      if (rawVidHeaders) vidCustomHeaders = JSON.parse(rawVidHeaders);
-    } catch {}
-
     const videoGen = {
       provider: vidProvVal,
-      model: vidModelVal,
-      apiBase: vidBaseVal,
+      model: document.getElementById('videoSettingModelInput')?.value.trim() || 'veo-3.0-generate-001',
+      apiBase: document.getElementById('videoSettingBaseUrlInput')?.value.trim() || '',
       apiKey: vidKeyVal,
-      customHeaders: vidCustomHeaders,
-      durationSeconds: vidDurVal,
+      customHeaders: parsedHeadersMap.videoSettingCustomHeadersInput,
+      durationSeconds: parseNum(document.getElementById('videoSettingDurationInput')?.value, 5, {
+        min: 1,
+        max: 60,
+        integer: true,
+      }),
       resolution: document.getElementById('videoSettingResolutionSelect')?.value || '720p',
-      fps: parseInt(document.getElementById('videoSettingFpsSelect')?.value, 10) || 24,
-      motionBucket: parseInt(document.getElementById('videoSettingMotionInput')?.value, 10) || 127,
+      fps: parseNum(document.getElementById('videoSettingFpsSelect')?.value, 24, { min: 1, max: 120, integer: true }),
+      motionBucket: parseNum(document.getElementById('videoSettingMotionInput')?.value, 127, {
+        min: 1,
+        max: 255,
+        integer: true,
+      }),
       negativePrompt: document.getElementById('videoSettingNegativePromptInput')?.value.trim() || '',
     };
 
-    // 3. Extract and save Audio settings
+    // 3. Audio settings
     const prevAudGen = modalDraftSettings?.audioGen || currentSettings.audioGen || {};
-    const audProvVal = document.getElementById('audioSettingProviderSelect')?.value || 'browser';
-    const audModelVal = document.getElementById('audioSettingModelInput')?.value.trim() || 'tts-1';
-    const audBaseVal = document.getElementById('audioSettingBaseUrlInput')?.value.trim() || '';
     let audKeyVal = document.getElementById('audioSettingApiKeyInput')?.value.trim() || '';
     if (!editedAudioApiKey && (prevAudGen.hasApiKey || prevAudGen.apiKey === REDACTED_SECRET)) {
       audKeyVal = REDACTED_SECRET;
     }
-
-    const rawAudHeaders = document.getElementById('audioSettingCustomHeadersInput')?.value.trim() || '';
-    let audCustomHeaders = rawAudHeaders;
-    try {
-      if (rawAudHeaders) audCustomHeaders = JSON.parse(rawAudHeaders);
-    } catch {}
-
     let sttKeyVal = document.getElementById('audioSettingSttApiKeyInput')?.value.trim() || '';
     if (!editedSttApiKey && (prevAudGen.hasSttApiKey || prevAudGen.sttApiKey === REDACTED_SECRET)) {
       sttKeyVal = REDACTED_SECRET;
     }
 
     const audioGen = {
-      provider: audProvVal,
-      model: audModelVal,
-      apiBase: audBaseVal,
+      provider: document.getElementById('audioSettingProviderSelect')?.value || 'browser',
+      model: document.getElementById('audioSettingModelInput')?.value.trim() || 'tts-1',
+      apiBase: document.getElementById('audioSettingBaseUrlInput')?.value.trim() || '',
       apiKey: audKeyVal,
-      customHeaders: audCustomHeaders,
+      customHeaders: parsedHeadersMap.audioSettingCustomHeadersInput,
       voice: document.getElementById('audioSettingVoiceInput')?.value.trim() || 'alloy',
       format: document.getElementById('audioSettingFormatSelect')?.value || 'mp3',
-      speed: parseFloat(document.getElementById('audioSettingSpeedInput')?.value) || 1.0,
+      speed: parseNum(document.getElementById('audioSettingSpeedInput')?.value, 1.0, { min: 0.5, max: 2.0 }),
       sttProvider: document.getElementById('audioSettingSttProviderSelect')?.value || 'browser',
       sttModel: document.getElementById('audioSettingSttModelInput')?.value.trim() || 'whisper-1',
       sttApiBase: document.getElementById('audioSettingSttBaseUrlInput')?.value.trim() || '',
       sttApiKey: sttKeyVal,
     };
 
-    // 4. Extract and save Adaptive Media Routing settings
+    // 4. Adaptive Media Routing
     const autoHeal = document.getElementById('settingAutoHealImageErrors')?.checked !== false;
     const autoDetect = document.getElementById('settingAutoDetectPromptIntent')?.checked !== false;
     const adaptiveFb = document.getElementById('settingAdaptiveFallback')?.checked !== false;
@@ -2271,8 +2200,16 @@ async function saveSettings() {
       adaptiveFallback: adaptiveFb,
       localPrivacyLock,
       fallbackProvider: document.getElementById('settingFallbackProviderSelect')?.value || 'harness',
-      requestTimeoutSeconds: parseInt(document.getElementById('settingRequestTimeoutInput')?.value, 10) || 120,
-      maxRetries: parseInt(document.getElementById('settingMaxRetriesInput')?.value, 10) || 2,
+      requestTimeoutSeconds: parseNum(document.getElementById('settingRequestTimeoutInput')?.value, 120, {
+        min: 5,
+        max: 3600,
+        integer: true,
+      }),
+      maxRetries: parseNum(document.getElementById('settingMaxRetriesInput')?.value, 2, {
+        min: 0,
+        max: 10,
+        integer: true,
+      }),
       autoTruncateLargeOutput: document.getElementById('settingAutoTruncateOutputCheck')?.checked !== false,
       fastRouterModel: document.getElementById('settingFastRouterModelInput')?.value.trim() || '',
       visionModel: document.getElementById('settingVisionModelInput')?.value.trim() || '',
@@ -2281,18 +2218,44 @@ async function saveSettings() {
       defaultVideoProvider: vidProvVal,
     };
 
-    // 5. Global model defaults
+    // 5. Global model defaults & run limits
+    const thinkingLevel = document.getElementById('settingThinkingLevelSelect')?.value || 'medium';
     const globalModelDefaults = {
-      contextWindow: parseInt(document.getElementById('settingGlobalContextWindowInput')?.value, 10) || 128000,
-      autoCompactThreshold: parseInt(document.getElementById('settingAutoCompactThresholdInput')?.value, 10) || 80,
-      thinkingLevel: document.getElementById('settingThinkingLevelSelect')?.value || 'medium',
+      contextWindow: parseNum(document.getElementById('settingGlobalContextWindowInput')?.value, 128000, {
+        min: 1024,
+        max: 2000000,
+        integer: true,
+      }),
+      autoCompactThreshold: parseNum(document.getElementById('settingAutoCompactThresholdInput')?.value, 80, {
+        min: 50,
+        max: 95,
+        integer: true,
+      }),
+      thinkingLevel,
       customInstructions: document.getElementById('settingGlobalCustomInstructionsInput')?.value.trim() || '',
     };
 
-    const maxIterRaw = parseInt(document.getElementById('settingMaxRunIterationsInput')?.value, 10);
-    const maxRunIterations = Number.isFinite(maxIterRaw) && maxIterRaw > 0 ? Math.min(200, maxIterRaw) : 25;
-    const runTimeoutRaw = parseInt(document.getElementById('settingRunTimeoutSecondsInput')?.value, 10);
-    const runTimeoutMs = Number.isFinite(runTimeoutRaw) && runTimeoutRaw > 0 ? Math.min(3600, runTimeoutRaw) * 1000 : 0;
+    const maxRunIterations = parseNum(document.getElementById('settingMaxRunIterationsInput')?.value, 60, {
+      min: 1,
+      max: 200,
+      integer: true,
+    });
+    const runTimeoutSec = parseNum(document.getElementById('settingRunTimeoutSecondsInput')?.value, 0, {
+      min: 0,
+      max: 3600,
+      integer: true,
+    });
+    const runTimeoutMs = runTimeoutSec * 1000;
+
+    const prevBrowserHeadless = currentSettings.browserHeadless !== false;
+
+    const cavemanMode = document.getElementById('settingCavemanModeSelect')?.value || 'off';
+    const chatLayout = {
+      spacing: document.getElementById('settingChatSpacingSelect')?.value || 'default',
+      lineSpacing: parseNum(document.getElementById('settingChatLineSpacingInput')?.value, 1.5, { min: 1.2, max: 2.0 }),
+      sideMargin: parseNum(document.getElementById('settingChatSideMarginInput')?.value, 16, { min: 4, max: 48, integer: true }),
+    };
+    const progressBarStyle = document.getElementById('settingProgressBarStyleSelect')?.value || 'squiggly';
 
     const updated = {
       ...currentSettings,
@@ -2301,6 +2264,13 @@ async function saveSettings() {
       permissionMode,
       maxRunIterations,
       runTimeoutMs,
+      thinkingLevel,
+      cavemanMode,
+      chatLayout,
+      progressBarStyle,
+      shellPreference,
+      browserHeadless,
+      browserElevated,
       autoUpdateEnabled: autoUpdate,
       autoContinueQuestions,
       allowSubagents,
@@ -2330,10 +2300,22 @@ async function saveSettings() {
       try {
         const e = await res.json();
         if (e && e.error) apiError = e.error;
-      } catch (_) {}
+      } catch {}
       throw new Error(apiError);
     }
     currentSettings = await res.json();
+
+    // Sync live dedicated browser mode if headless setting changed
+    if (browserHeadless !== prevBrowserHeadless) {
+      fetch('/api/browser/mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ headless: browserHeadless }),
+      })
+        .then(() => typeof refreshNativeEdgeToggle === 'function' && refreshNativeEdgeToggle())
+        .catch(() => {});
+    }
+
     applySettingsToUI();
     closeSettingsModal();
     showToast('Settings saved successfully', 'success');
@@ -2350,7 +2332,8 @@ async function saveSettings() {
 }
 
 function toggleAgentMode() {
-  const newMode = currentSettings.agentMode === 'ACT' ? 'PLAN' : 'ACT';
+  const curUpper = String(currentSettings.agentMode || 'CODE').toUpperCase();
+  const newMode = curUpper === 'PLAN' || curUpper === 'ARCHITECT' ? 'ACT' : 'PLAN';
   currentSettings.agentMode = newMode;
   document.getElementById('agentModeText').textContent = newMode;
 
@@ -2359,8 +2342,7 @@ function toggleAgentMode() {
   if (modeLabel && modeBtn) {
     const isPlan = newMode === 'PLAN';
     modeLabel.textContent = isPlan ? 'PLAN MODE' : 'ACT MODE';
-    if (isPlan) modeBtn.classList.add('plan-mode');
-    else modeBtn.classList.remove('plan-mode');
+    modeBtn.classList.toggle('plan-mode', isPlan);
   }
 
   fetch('/api/settings', {

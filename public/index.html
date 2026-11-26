@@ -165,6 +165,7 @@
     <link rel="stylesheet" href="css/responsive.css?v=6.0" />
     <link rel="stylesheet" href="css/modern.css?v=6.2" />
     <link rel="stylesheet" href="css/media-library.css?v=1.0" />
+    <link rel="stylesheet" href="css/media-studio.css?v=1.0" />
     <link rel="stylesheet" href="css/cockpit.css?v=1.0" />
     <link
       rel="stylesheet"
@@ -586,6 +587,25 @@
 
               <button
                 class="nav-tab"
+                id="tab-studio"
+                data-tab="studio"
+                role="tab"
+                aria-selected="false"
+                aria-controls="panel-studio"
+                tabindex="-1"
+                title="Media Studio — 3D Scene Stage, Prompt Engineering, Image, Video & Audio Generation"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                  <path d="M2 17l10 5 10-5" />
+                  <path d="M2 12l10 5 10-5" />
+                </svg>
+                <span>Media Studio</span>
+                <span class="tab-badge">PRO</span>
+              </button>
+
+              <button
+                class="nav-tab"
                 id="tab-library"
                 data-tab="library"
                 role="tab"
@@ -816,6 +836,11 @@
                 <div class="autocomplete-popover hidden" id="autocompletePopover">
                   <div class="autocomplete-header">
                     <span id="autocompleteTitle">Suggestions</span>
+                    <div class="autocomplete-filter-chips hidden" id="autocompleteFilterChips">
+                      <button type="button" class="ac-chip active" data-ac-filter="all">All</button>
+                      <button type="button" class="ac-chip" data-ac-filter="commands">Commands</button>
+                      <button type="button" class="ac-chip" data-ac-filter="skills">Skills</button>
+                    </div>
                     <span class="autocomplete-kbd">Tab / Enter to select, Esc to dismiss</span>
                   </div>
                   <div class="autocomplete-list" id="autocompleteList"></div>
@@ -873,6 +898,19 @@
                         <span class="mode-dot"></span>
                         <span id="composerModeLabel">ACT MODE</span>
                       </button>
+                    </div>
+                  </div>
+
+                  <!-- Goal Mode Progress Bar -->
+                  <div class="goal-progress-bar hidden" id="goalProgressBar">
+                    <div class="goal-bar-main">
+                      <span class="goal-status-badge" id="goalStatusBadge">Working</span>
+                      <span class="goal-title-text" id="goalTitleText"></span>
+                      <span class="goal-meta-text" id="goalMetaText">Turn 0/20</span>
+                    </div>
+                    <div class="goal-bar-actions">
+                      <button type="button" class="btn-text-micro" id="goalInspectBtn">Details</button>
+                      <button type="button" class="btn-text-micro hidden" id="goalResumeBtn">Resume</button>
                     </div>
                   </div>
 
@@ -1102,6 +1140,10 @@
                     </svg>
                     <span>Export All</span>
                   </button>
+                  <button class="btn-secondary" id="btnHistoryImportBackup" title="Restore conversations from a JSON backup">
+                    <span>Import Backup</span>
+                  </button>
+                  <input type="file" id="historyImportFileInput" accept=".json,.harnessbackup" class="hidden" />
                   <button class="btn-secondary danger" id="btnHistoryTabClearAll" title="Clear all saved history">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                       <polyline points="3 6 5 6 21 6" />
@@ -1148,6 +1190,13 @@
             </div>
           </section>
 
+          <!-- ═══════ 2.4. MEDIA STUDIO ═══════ -->
+          <section class="tab-panel" id="panel-studio" role="tabpanel" aria-labelledby="tab-studio">
+            <div class="studio-loading-placeholder" id="studioLoadingPlaceholder">
+              <span>Initializing Media Studio…</span>
+            </div>
+          </section>
+
           <!-- ═══════ 2.5. MEDIA LIBRARY ═══════ -->
           <section class="tab-panel" id="panel-library" role="tabpanel" aria-labelledby="tab-library">
             <div class="media-library-panel">
@@ -1161,6 +1210,7 @@
                 </div>
                 <div class="media-lib-header-actions">
                   <span class="gallery-total-badge" id="mediaLibTotalBadge">0 files</span>
+                  <button type="button" class="btn-primary-sm" id="openMediaStudioFromLibBtn" title="Open Media Studio">🎨 Open Studio</button>
                   <button type="button" class="btn-secondary-sm" id="mediaLibRefreshBtn" title="Refresh library">🔄 Refresh</button>
                 </div>
               </div>
@@ -1436,6 +1486,13 @@
                     title="Import cookies from real Edge/Chrome profile"
                   >
                     🍪 Cookies
+                  </button>
+                  <button
+                    class="btn-secondary-sm"
+                    id="browserOpenExternalBtn"
+                    title="Open current URL in your standalone Edge/Chrome browser (complete sign-in or verification there, then click Cookies to import)"
+                  >
+                    🌐 Real Browser
                   </button>
                   <button
                     class="btn-secondary-sm"
@@ -1740,6 +1797,14 @@
                   </div>
                 </div>
                 <div class="auto-form-column">
+                  <div class="auto-form-row" style="margin-bottom: 6px;">
+                    <input
+                      id="autoPlanInput"
+                      class="auto-input"
+                      placeholder='Describe when to run (e.g. "every weekday at 9am" or "every 2 hours")'
+                    />
+                    <button type="button" class="btn-secondary" id="autoPlanBtn">AI Plan</button>
+                  </div>
                   <input id="autoName" class="auto-input" placeholder="Name (e.g. nightly report)" />
                   <textarea
                     id="autoPrompt"
@@ -1749,17 +1814,17 @@
                   ></textarea>
                   <div class="auto-form-row">
                     <select id="autoKind" class="auto-input auto-select">
-                      <option value="interval">Interval</option>
-                      <option value="daily">Daily</option>
+                      <option value="interval">Interval (ms)</option>
+                      <option value="hourly">Hourly</option>
+                      <option value="daily">Daily (HH:MM)</option>
+                      <option value="cron">Cron (5-field)</option>
                     </select>
                     <input
                       id="autoEvery"
                       class="auto-input auto-number"
-                      type="number"
-                      min="1000"
-                      step="1000"
+                      type="text"
                       value="60000"
-                      title="Interval: every ms; Daily: HH:MM"
+                      title="Interval: ms; Hourly: hours; Daily: HH:MM; Cron: m h dom mon dow"
                     />
                     <button class="btn-primary" id="autoAddBtn">Add</button>
                   </div>
@@ -2153,7 +2218,7 @@
         aria-modal="true"
         aria-labelledby="settingsModalTitle"
       >
-        <div class="modal-card">
+        <div class="modal-card modal-card-settings">
           <div class="modal-header">
             <div class="modal-title-with-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="modal-title-svg">
@@ -2162,1135 +2227,1104 @@
                   d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
                 />
               </svg>
-              <h3 id="settingsModalTitle">Settings & Configuration</h3>
+              <div>
+                <h3 id="settingsModalTitle">Settings &amp; Configuration</h3>
+                <p class="modal-subtitle">Configure AI models, media studios, routing, and autonomy</p>
+              </div>
             </div>
-            <button class="close-modal" id="closeSettingsBtn" aria-label="Close settings">&times;</button>
+            <button type="button" class="close-modal" id="closeSettingsBtn" aria-label="Close settings">&times;</button>
           </div>
-          <div class="modal-body">
-            <div class="settings-searchbar">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="settings-search-icon" aria-hidden="true">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input
-                type="search"
-                id="settingsSearchInput"
-                class="settings-search-input"
-                placeholder="Search settings…  (name, e.g. provider, tokens, voice, memory)"
-                autocomplete="off"
-                aria-label="Search settings"
-              />
-              <button type="button" class="settings-search-clear hidden" id="settingsSearchClear" aria-label="Clear search">&times;</button>
-            </div>
-            <div class="workspace-tabs settings-tabs" id="settingsTabList" role="tablist" aria-label="Settings categories">
-              <button type="button" class="ws-subtab active" role="tab" aria-selected="true" data-tab="chat">💬 Chat & Models</button>
-              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="image">🖼️ Image Studio</button>
-              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="video">🎬 Video Studio</button>
-              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="audio">🎵 Audio & Media</button>
-              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="adaptive">⚡ Auto & Adaptive</button>
-              <button type="button" class="ws-subtab" role="tab" aria-selected="false" data-tab="general">⚙️ Autonomy & General</button>
-            </div>
-
-            <form id="settingsForm" novalidate>
-              <!-- 1. CHAT & MODELS PANE -->
-              <div class="settings-tab-pane active" id="settingsPaneChat">
-                <!-- Live Active Engine Status Banner -->
-                <div class="active-engine-banner" id="chatActiveEngineBanner">
-                  <div class="active-engine-badge">
-                    <span class="status-dot" id="chatActiveEngineDot"></span>
-                    <span class="active-engine-label" id="chatActiveEngineText">Active Engine: <strong>Harness Keyless</strong> · kilo-auto/free</span>
-                  </div>
-                  <span class="active-engine-tag" id="chatActiveEngineTag">Standard Cloud</span>
+          <div class="modal-body settings-modal-body">
+            <div class="settings-shell">
+              <aside class="settings-sidebar">
+                <div class="settings-searchbar">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="settings-search-icon" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                  <input
+                    type="search"
+                    id="settingsSearchInput"
+                    class="settings-search-input"
+                    placeholder="Search settings…"
+                    autocomplete="off"
+                    aria-label="Search settings"
+                  />
+                  <button type="button" class="settings-search-clear hidden" id="settingsSearchClear" aria-label="Clear search">&times;</button>
                 </div>
-
-                <!-- Dedicated Mode Switcher: Standard Presets vs Custom Endpoint -->
-                <div class="engine-mode-segmented-bar" id="chatEngineModeBar">
-                  <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnChatModePreset">
-                    <span>🌐 Standard & Keyless Cloud</span>
+                <div class="settings-tabs" id="settingsTabList" role="tablist" aria-label="Settings categories">
+                  <button type="button" class="ws-subtab settings-nav-btn active" id="settingsTabChat" role="tab" aria-selected="true" aria-controls="settingsPaneChat" data-tab="chat">
+                    <span>💬 Chat &amp; Models</span>
                   </button>
-                  <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnChatModeCustom">
-                    <span>⚙️ Custom / Self-Hosted Endpoint</span>
+                  <button type="button" class="ws-subtab settings-nav-btn" id="settingsTabImage" role="tab" aria-selected="false" aria-controls="settingsPaneImage" data-tab="image">
+                    <span>🖼️ Image Studio</span>
+                  </button>
+                  <button type="button" class="ws-subtab settings-nav-btn" id="settingsTabVideo" role="tab" aria-selected="false" aria-controls="settingsPaneVideo" data-tab="video">
+                    <span>🎬 Video Studio</span>
+                  </button>
+                  <button type="button" class="ws-subtab settings-nav-btn" id="settingsTabAudio" role="tab" aria-selected="false" aria-controls="settingsPaneAudio" data-tab="audio">
+                    <span>🎵 Audio &amp; Media</span>
+                  </button>
+                  <button type="button" class="ws-subtab settings-nav-btn" id="settingsTabAdaptive" role="tab" aria-selected="false" aria-controls="settingsPaneAdaptive" data-tab="adaptive">
+                    <span>⚡ Auto &amp; Adaptive</span>
+                  </button>
+                  <button type="button" class="ws-subtab settings-nav-btn" id="settingsTabGeneral" role="tab" aria-selected="false" aria-controls="settingsPaneGeneral" data-tab="general">
+                    <span>⚙️ Autonomy &amp; General</span>
                   </button>
                 </div>
+              </aside>
 
-                <div class="form-group" id="settingProviderGroup">
-                  <div class="label-with-action-row">
-                    <label for="settingProviderSelect">AI Provider</label>
-                    <div class="label-row-actions">
-                      <button
-                        type="button"
-                        class="btn-text-micro"
-                        id="btnAddCustomProvider"
-                        title="Add a new custom OpenAI-compatible provider"
-                      >
-                        ➕ Add Custom Provider
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-text-micro danger hidden"
-                        id="btnDeleteCustomProvider"
-                        title="Delete this custom provider"
-                      >
-                        🗑️ Delete
-                      </button>
-                    </div>
-                  </div>
-                  <select id="settingProviderSelect">
-                    <optgroup id="settingCustomOptgroup" label="Custom & Self-Hosted Providers">
-                      <option value="custom">⚙️ Custom OpenAI-Compatible (vLLM, LiteLLM, Local, Gateway)</option>
-                    </optgroup>
-                    <optgroup label="Keyless / Free Providers (No API Key Required)">
-                      <option value="harness">Harness Keyless Pool (Kilo Auto Free + Pollinations)</option>
-                      <option value="kilo">Kilo Code / Gateway (kilo-auto/free, DeepSeek, Qwen)</option>
-                      <option value="openrouter">OpenRouter (Free Models: DeepSeek R1, Llama 3.3, Gemini 2.0)</option>
-                      <option value="pollinations">Pollinations AI (100% Free & Keyless: openai-fast, mistral)</option>
-                      <option value="ollama">Ollama (Local Offline Zero-Key)</option>
-                      <option value="lmstudio">LM Studio (Local Offline Zero-Key)</option>
-                    </optgroup>
-                    <optgroup label="Standard & Keyed Providers">
-                      <option value="microsoftMai">Microsoft MAI (Foundry / Thinking, Code, Cyber)</option>
-                      <option value="groq">Groq Cloud (Fast)</option>
-                      <option value="deepseek">DeepSeek Official</option>
-                      <option value="openai">OpenAI (Official: GPT-4o, o3-mini)</option>
-                      <option value="anthropic">Anthropic Claude (3.7 Sonnet)</option>
-                      <option value="gemini">Google Gemini (2.5 Flash)</option>
-                      <option value="cloudflare">Cloudflare Workers AI (OpenAI-Compatible)</option>
-                    </optgroup>
-                  </select>
+              <div class="settings-main">
+                <div class="settings-search-empty hidden" id="settingsSearchEmpty" role="status">
+                  No settings match "<span id="settingsSearchEmptyQuery"></span>". Try searching for <code>provider</code>, <code>model</code>, <code>browser</code>, <code>timeout</code>, or <code>voice</code>.
                 </div>
 
-                <div class="form-group hidden" id="settingProviderNameGroup">
-                  <label>Provider Display Name</label>
-                  <input
-                    type="text"
-                    id="settingProviderNameInput"
-                    placeholder="e.g. TokenHarbor, Local vLLM, Corporate LiteLLM"
-                  />
-                  <span class="field-hint">A recognizable label for this custom provider.</span>
-                </div>
-
-                <div class="form-group">
-                  <div class="label-with-action-row">
-                    <label>Model Selection</label>
-                    <div class="label-row-actions">
-                      <button
-                        type="button"
-                        class="btn-text-micro"
-                        id="btnTestChatProvider"
-                        title="Test endpoint connectivity and verify models"
-                      >
-                        🧪 Test Connection
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-text-micro"
-                        id="btnFetchFreeCatalog"
-                        title="Query live model catalog from provider"
-                      >
-                        ⚡ Fetch Live Catalog
-                      </button>
-                    </div>
-                  </div>
-                  <select id="settingModelPresetSelect" class="model-preset-select" aria-label="Model Preset"></select>
-                  <input
-                    type="text"
-                    id="settingModelInput"
-                    placeholder="e.g. kilo-auto/free, deepseek/deepseek-r1:free, gpt-4o, qwen2.5-coder:32b"
-                  />
-                  <span class="field-hint" id="settingModelHint"
-                    >Select from catalog presets or type any custom model ID supported by the provider.</span
-                  >
-                </div>
-
-                <div class="form-group" id="settingApiKeyGroup">
-                  <label>API Key</label>
-                  <input
-                    type="password"
-                    id="settingApiKeyInput"
-                    placeholder="Enter API Key (Optional for Keyless / Local Providers)"
-                  />
-                  <span class="field-hint"
-                    >Keyless and local providers work without an API key. For Custom, enter your key or bearer token if required.</span
-                  >
-                </div>
-
-                <div class="form-group" id="settingBaseUrlGroup">
-                  <label>API Base URL</label>
-                  <input
-                    type="text"
-                    id="settingBaseUrlInput"
-                    placeholder="https://api.openai.com/v1 or http://localhost:8000/v1"
-                  />
-                  <div class="quick-runtime-chips">
-                    <span class="quick-runtime-chips-label">Quick local presets:</span>
-                    <button type="button" class="chip-btn" data-fill-url="http://localhost:11434/v1">Ollama (:11434)</button>
-                    <button type="button" class="chip-btn" data-fill-url="http://localhost:1234/v1">LM Studio (:1234)</button>
-                    <button type="button" class="chip-btn" data-fill-url="http://localhost:8000/v1">vLLM (:8000)</button>
-                    <button type="button" class="chip-btn" data-fill-url="http://localhost:4000/v1">LiteLLM (:4000)</button>
-                  </div>
-                  <span class="field-hint"
-                    >Target endpoint URL. For Custom, enter your server (e.g. <code>http://localhost:8000/v1</code>, vLLM, LiteLLM, or corporate gateway).</span
-                  >
-                </div>
-
-                <div class="form-group hidden" id="settingCfGroup">
-                  <label>Cloudflare API Token</label>
-                  <input
-                    type="password"
-                    id="settingCfTokenInput"
-                    placeholder="Your Cloudflare API Token (Workers AI role)"
-                  />
-                  <span class="field-hint"
-                    >Get a token at <code>https://dash.cloudflare.com/profile/api-tokens</code> (Workers AI role).</span
-                  >
-                  <label style="margin-top: 10px">Cloudflare Account ID</label>
-                  <input
-                    type="text"
-                    id="settingCfAccountInput"
-                    placeholder="e.g. 1a2b3c4d... (from Cloudflare dashboard)"
-                  />
-                  <span class="field-hint"
-                    >Shown under Workers &amp; Pages on your Cloudflare dashboard.</span
-                  >
-                </div>
-
-                <div class="form-group hidden" id="settingCustomHeadersGroup">
-                  <label>Custom HTTP Headers (Optional JSON)</label>
-                  <input
-                    type="text"
-                    id="settingCustomHeadersInput"
-                    placeholder='{"X-Custom-Auth": "token", "HTTP-Referer": "..."}'
-                  />
-                  <span class="field-hint"
-                    >Optional JSON dictionary of additional HTTP headers sent with every request.</span
-                  >
-                </div>
-
-                <!-- Active Model Inference & Parameter Controls -->
-                <div class="settings-section-card" id="settingCustomParamsCard">
-                  <div class="settings-section-title">
-                    <span>🎛️ Active Model Inference Parameters</span>
-                  </div>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="settingContextWindowInput">Context Window Budget (Tokens)</label>
-                      <select id="settingContextWindowInput">
-                        <option value="4096">4,096 (4K - Small / Embedded)</option>
-                        <option value="8192">8,192 (8K - Local Default)</option>
-                        <option value="16384">16,384 (16K)</option>
-                        <option value="32768">32,768 (32K - Standard Local)</option>
-                        <option value="65536">65,536 (64K)</option>
-                        <option value="128000" selected>128,000 (128K - Recommended)</option>
-                        <option value="200000">200,000 (200K - Claude / DeepSeek)</option>
-                        <option value="1000000">1,000,000 (1M - Long Context)</option>
-                      </select>
-                      <span class="field-hint">Defines the context budget and meter threshold for this model.</span>
-                    </div>
-                    <div class="form-group">
-                      <label for="settingMaxTokensInput">Max Completion Output Tokens</label>
-                      <input
-                        type="number"
-                        id="settingMaxTokensInput"
-                        min="256"
-                        max="65536"
-                        step="256"
-                        value="4096"
-                        placeholder="4096"
-                      />
-                      <span class="field-hint">Max tokens generated per completion (default: 4096).</span>
-                    </div>
-                  </div>
-
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <div class="label-with-action-row">
-                        <label for="settingTemperatureInput">Temperature</label>
-                        <span class="slider-val-badge" id="settingTemperatureBadge">0.2</span>
+                <form id="settingsForm" novalidate>
+                  <!-- 1. CHAT & MODELS PANE -->
+                  <div class="settings-tab-pane active" id="settingsPaneChat" role="tabpanel" aria-labelledby="settingsTabChat">
+                    <div class="active-engine-banner" id="chatActiveEngineBanner">
+                      <div class="active-engine-badge">
+                        <span class="status-dot" id="chatActiveEngineDot"></span>
+                        <span class="active-engine-label" id="chatActiveEngineText">Active Engine: <strong>Harness Keyless</strong> · kilo-auto/free</span>
                       </div>
-                      <div class="slider-container">
+                      <span class="active-engine-tag" id="chatActiveEngineTag">Standard Cloud</span>
+                    </div>
+
+                    <div class="engine-mode-segmented-bar" id="chatEngineModeBar" role="group" aria-label="Chat provider mode">
+                      <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnChatModePreset">
+                        <span>🌐 Standard &amp; Keyless Cloud</span>
+                      </button>
+                      <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnChatModeCustom">
+                        <span>⚙️ Custom / Self-Hosted Endpoint</span>
+                      </button>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🔌 Provider &amp; Credentials</div>
+
+                      <div class="form-group" id="settingProviderGroup">
+                        <div class="label-with-action-row">
+                          <label for="settingProviderSelect">AI Provider</label>
+                          <div class="label-row-actions">
+                            <button type="button" class="btn-text-micro" id="btnAddCustomProvider" title="Add a new custom OpenAI-compatible provider">
+                              ➕ Add Custom
+                            </button>
+                            <button type="button" class="btn-text-micro danger hidden" id="btnDeleteCustomProvider" title="Delete this custom provider">
+                              🗑️ Delete
+                            </button>
+                          </div>
+                        </div>
+                        <select id="settingProviderSelect">
+                          <optgroup id="settingCustomOptgroup" label="Custom &amp; Self-Hosted Providers">
+                            <option value="custom">⚙️ Custom OpenAI-Compatible (vLLM, LiteLLM, Local, Gateway)</option>
+                          </optgroup>
+                          <optgroup label="Keyless / Free Providers (No API Key Required)">
+                            <option value="harness">Harness Keyless Pool (Kilo Auto Free + Pollinations)</option>
+                            <option value="kilo">Kilo Code / Gateway (kilo-auto/free, DeepSeek, Qwen)</option>
+                            <option value="openrouter">OpenRouter (Free Models: DeepSeek R1, Llama 3.3, Gemini 2.0)</option>
+                            <option value="pollinations">Pollinations AI (100% Free &amp; Keyless: openai-fast, mistral)</option>
+                            <option value="ollama">Ollama (Local Offline Zero-Key)</option>
+                            <option value="lmstudio">LM Studio (Local Offline Zero-Key)</option>
+                          </optgroup>
+                          <optgroup label="Standard &amp; Keyed Providers">
+                            <option value="microsoftMai">Microsoft MAI (Foundry / Thinking, Code, Cyber)</option>
+                            <option value="groq">Groq Cloud (Fast)</option>
+                            <option value="deepseek">DeepSeek Official</option>
+                            <option value="openai">OpenAI (Official: GPT-4o, o3-mini)</option>
+                            <option value="anthropic">Anthropic Claude (3.7 Sonnet)</option>
+                            <option value="gemini">Google Gemini (2.5 Flash)</option>
+                            <option value="cloudflare">Cloudflare Workers AI (OpenAI-Compatible)</option>
+                          </optgroup>
+                        </select>
+                      </div>
+
+                      <div class="form-group hidden" id="settingProviderNameGroup">
+                        <label for="settingProviderNameInput">Provider Display Name</label>
                         <input
-                          type="range"
-                          id="settingTemperatureInput"
-                          min="0.0"
-                          max="2.0"
-                          step="0.05"
-                          value="0.2"
+                          type="text"
+                          id="settingProviderNameInput"
+                          placeholder="e.g. TokenHarbor, Local vLLM, Corporate LiteLLM"
                         />
+                        <span class="field-hint">A recognizable label for this custom provider.</span>
                       </div>
-                      <span class="field-hint">0.0 = Deterministic/Code, 0.7 = Balanced, 1.2+ = Creative.</span>
-                    </div>
-                    <div class="form-group">
-                      <label for="settingTopPInput">Top-P (Nucleus Sampling)</label>
-                      <input
-                        type="number"
-                        id="settingTopPInput"
-                        min="0.0"
-                        max="1.0"
-                        step="0.05"
-                        value="0.95"
-                        placeholder="0.95"
-                      />
-                      <span class="field-hint">Nucleus sampling threshold (default: 0.95).</span>
-                    </div>
-                  </div>
 
-                  <div class="form-group" style="margin-top: 10px;">
-                    <label class="toggle-row" for="settingSupportsToolsCheck" style="margin-bottom: 8px;">
-                      <input type="checkbox" id="settingSupportsToolsCheck" checked />
-                      <span><strong>Supports Tool & Function Calling:</strong> Model understands native JSON tool calls. Uncheck only for pure chat completion models.</span>
-                    </label>
-                    <label class="toggle-row" for="settingStreamCheck">
-                      <input type="checkbox" id="settingStreamCheck" checked />
-                      <span><strong>Enable SSE Streaming:</strong> Stream response tokens live into the chat interface.</span>
-                    </label>
-                  </div>
-
-                  <div class="form-group" style="margin-top: 12px; margin-bottom: 0;">
-                    <label for="settingProviderSystemPromptInput">Custom Provider System Instructions (Optional)</label>
-                    <textarea
-                      id="settingProviderSystemPromptInput"
-                      rows="2"
-                      placeholder="e.g. Always format responses in clean Markdown. For reasoning, use structured analysis steps..."
-                    ></textarea>
-                    <span class="field-hint">Instructions prepended specifically when this model/provider is active.</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 2. IMAGE STUDIO PANE -->
-              <div class="settings-tab-pane" id="settingsPaneImage">
-                <!-- Live Active Image Engine Status Banner -->
-                <div class="active-engine-banner" id="imageActiveEngineBanner">
-                  <div class="active-engine-badge">
-                    <span class="status-dot" id="imageActiveEngineDot"></span>
-                    <span class="active-engine-label" id="imageActiveEngineText">Active Engine: <strong>Auto (Adaptive)</strong> · agnes-image-2.5-flash</span>
-                  </div>
-                  <span class="active-engine-tag" id="imageActiveEngineTag">Standard Preset</span>
-                </div>
-
-                <!-- Dedicated Mode Switcher: Presets vs Custom Endpoint -->
-                <div class="engine-mode-segmented-bar" id="imageEngineModeBar">
-                  <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnImageModePreset">
-                    <span>🌐 Standard Presets & Free Cloud</span>
-                  </button>
-                  <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnImageModeCustom">
-                    <span>⚙️ Custom / Local OpenAI-Compatible</span>
-                  </button>
-                </div>
-
-                <div class="form-group" id="imgSettingProviderGroup">
-                  <div class="label-with-action-row">
-                    <label for="imgSettingProviderSelect">Image Generation Provider</label>
-                    <div class="label-row-actions">
-                      <button
-                        type="button"
-                        class="btn-text-micro"
-                        id="imgTestBtn"
-                        title="Test connection to the image generation endpoint"
-                      >
-                        🧪 Test Endpoint
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-text-micro"
-                        id="imgRefreshBtn"
-                        title="Refresh available models live from provider catalogs"
-                      >
-                        🔄 Refresh Models
-                      </button>
-                    </div>
-                  </div>
-                  <select id="imgSettingProviderSelect">
-                    <option value="auto">✨ Auto (Smart Adaptive Selection)</option>
-                    <option value="custom">⚙️ Custom / Local OpenAI-Compatible (vLLM, ComfyUI, Automatic1111, /v1/images/generations)</option>
-                    <option value="openai-compat">OpenAI-Compatible (Agnes, OpenAI DALL-E, Gateways)</option>
-                    <option value="pollinations">Pollinations (100% Free · Keyless)</option>
-                    <option value="cloudflare">Cloudflare Workers AI (Free Tier)</option>
-                    <option value="gemini">Google Gemini — Image (Nano Banana / Imagen)</option>
-                    <option value="mai">Microsoft MAI Image (Web · sign-in)</option>
-                    <option value="ezmaker">EzMaker AI Image (Web · free, no sign-up)</option>
-                    <option value="huggingface">Hugging Face Inference (Free Tier)</option>
-                  </select>
-                  <span class="field-hint">Provider used to generate images, photos, and artwork from prompts.</span>
-                </div>
-
-                <div class="form-group">
-                  <label for="imgSettingModelInput">Image Model</label>
-                  <select id="imgSettingModelPresetSelect" class="model-preset-select" style="margin-bottom: 8px;"></select>
-                  <input
-                    type="text"
-                    id="imgSettingModelInput"
-                    list="imgSettingDatalist"
-                    placeholder="e.g. agnes-image-2.5-flash, flux-2-dev, dall-e-3, sdxl-lightning"
-                    spellcheck="false"
-                  />
-                  <datalist id="imgSettingDatalist"></datalist>
-                  <span class="field-hint">Select a discovered preset from the dropdown or type any model ID.</span>
-                </div>
-
-                <div class="form-group img-custom-field" id="imgSettingBaseUrlGroup">
-                  <label for="imgSettingBaseUrlInput">Custom Image API Base URL</label>
-                  <input
-                    type="text"
-                    id="imgSettingBaseUrlInput"
-                    placeholder="e.g. http://localhost:8000/v1 or custom image endpoint"
-                  />
-                  <div class="quick-runtime-chips">
-                    <span class="quick-runtime-chips-label">Quick local presets:</span>
-                    <button type="button" class="chip-btn" data-fill-img-url="http://localhost:8188">ComfyUI (:8188)</button>
-                    <button type="button" class="chip-btn" data-fill-img-url="http://localhost:7860">Automatic1111 (:7860)</button>
-                    <button type="button" class="chip-btn" data-fill-img-url="http://localhost:8000/v1">Local vLLM (:8000)</button>
-                  </div>
-                  <span class="field-hint">Dedicated base URL for image generation (/v1/images/generations).</span>
-                </div>
-
-                <div class="form-group" id="imgSettingApiKeyGroup">
-                  <label for="imgSettingApiKeyInput">Image API Key (Optional)</label>
-                  <input
-                    type="password"
-                    id="imgSettingApiKeyInput"
-                    placeholder="Defaults to active provider API Key (Optional for free/local)"
-                  />
-                  <span class="field-hint">API key for keyed providers (Gemini, Cloudflare, or custom auth token).</span>
-                </div>
-
-                <div class="form-group img-custom-field" id="imgSettingCustomHeadersGroup">
-                  <label for="imgSettingCustomHeadersInput">Custom Image HTTP Headers (Optional JSON)</label>
-                  <input
-                    type="text"
-                    id="imgSettingCustomHeadersInput"
-                    placeholder='{"X-Custom-Auth": "token", "Authorization": "Bearer ..."}'
-                  />
-                  <span class="field-hint">Extra HTTP headers sent with image generation requests.</span>
-                </div>
-
-                <!-- Active Image Model Generation Parameters -->
-                <div class="settings-section-card">
-                  <div class="settings-section-title">
-                    <span>🎨 Active Image Generation Parameters & Quality</span>
-                  </div>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="imgSettingAspectSelect">Default Aspect Ratio / Dimensions</label>
-                      <select id="imgSettingAspectSelect">
-                        <option value="1:1">1:1 Square (1024x1024)</option>
-                        <option value="16:9">16:9 Landscape (1792x1024)</option>
-                        <option value="9:16">9:16 Portrait (1024x1792)</option>
-                        <option value="4:3">4:3 Standard (1152x864)</option>
-                        <option value="3:4">3:4 Book / Poster (864x1152)</option>
-                      </select>
-                    </div>
-                    <div class="form-group">
-                      <label for="imgSettingFormatSelect">Output Image Format</label>
-                      <select id="imgSettingFormatSelect">
-                        <option value="png" selected>PNG (Lossless & High Quality)</option>
-                        <option value="jpg">JPEG (Fast & Compact)</option>
-                        <option value="webp">WebP (Modern Web Standard)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="imgSettingStepsInput">Sampling Steps</label>
-                      <input
-                        type="number"
-                        id="imgSettingStepsInput"
-                        min="1"
-                        max="100"
-                        value="25"
-                        placeholder="25"
-                      />
-                      <span class="field-hint">Denoising iterations (e.g. 20-30 for SDXL/Flux).</span>
-                    </div>
-                    <div class="form-group">
-                      <label for="imgSettingCfgInput">Guidance / CFG Scale</label>
-                      <input
-                        type="number"
-                        id="imgSettingCfgInput"
-                        min="1.0"
-                        max="25.0"
-                        step="0.5"
-                        value="7.5"
-                        placeholder="7.5"
-                      />
-                      <span class="field-hint">Prompt adherence strength (standard: 7.0-8.0).</span>
-                    </div>
-                  </div>
-
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="imgSettingSamplerSelect">Sampler / Scheduler</label>
-                      <select id="imgSettingSamplerSelect">
-                        <option value="auto" selected>Auto (Provider Default)</option>
-                        <option value="euler_a">Euler a (Euler Ancestral)</option>
-                        <option value="dpm_2m_karras">DPM++ 2M Karras</option>
-                        <option value="lcm">LCM (Latent Consistency)</option>
-                        <option value="ddim">DDIM</option>
-                      </select>
-                    </div>
-                    <div class="form-group">
-                      <label for="imgSettingSeedInput">Fixed Seed (-1 for Random)</label>
-                      <input
-                        type="number"
-                        id="imgSettingSeedInput"
-                        value="-1"
-                        placeholder="-1"
-                      />
-                      <span class="field-hint">-1 generates a random seed each time.</span>
-                    </div>
-                  </div>
-
-                  <div class="form-group" style="margin-bottom: 0;">
-                    <label for="imgSettingNegativePromptInput">Negative Prompt Template (Optional)</label>
-                    <textarea
-                      id="imgSettingNegativePromptInput"
-                      rows="2"
-                      placeholder="blurry, low quality, distorted, extra limbs, watermark, artifacts"
-                    ></textarea>
-                    <span class="field-hint">Elements to avoid in generated images for diffusion models.</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 3. VIDEO STUDIO PANE -->
-              <div class="settings-tab-pane" id="settingsPaneVideo">
-                <!-- Live Active Video Engine Status Banner -->
-                <div class="active-engine-banner" id="videoActiveEngineBanner">
-                  <div class="active-engine-badge">
-                    <span class="status-dot" id="videoActiveEngineDot"></span>
-                    <span class="active-engine-label" id="videoActiveEngineText">Active Engine: <strong>Auto (Adaptive Video)</strong> · veo-3.0-generate-001</span>
-                  </div>
-                  <span class="active-engine-tag" id="videoActiveEngineTag">Standard Preset</span>
-                </div>
-
-                <!-- Dedicated Mode Switcher: Presets vs Custom Endpoint -->
-                <div class="engine-mode-segmented-bar" id="videoEngineModeBar">
-                  <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnVideoModePreset">
-                    <span>🌐 Standard Cloud Video</span>
-                  </button>
-                  <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnVideoModeCustom">
-                    <span>⚙️ Custom / OpenAI-Compatible Video</span>
-                  </button>
-                </div>
-
-                <div class="form-group" id="videoSettingProviderGroup">
-                  <div class="label-with-action-row">
-                    <label for="videoSettingProviderSelect">Video Generation Provider</label>
-                    <div class="label-row-actions">
-                      <button
-                        type="button"
-                        class="btn-text-micro"
-                        id="videoTestBtn"
-                        title="Test video endpoint connectivity"
-                      >
-                        🧪 Test Video Endpoint
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-text-micro"
-                        id="videoRefreshBtn"
-                        title="Refresh available video models live from provider catalogs"
-                      >
-                        🔄 Refresh Models
-                      </button>
-                    </div>
-                  </div>
-                  <select id="videoSettingProviderSelect">
-                    <option value="auto">✨ Auto (Smart Adaptive Video)</option>
-                    <option value="custom">⚙️ Custom / OpenAI-Compatible Video Endpoint (vLLM, CogVideoX, ComfyUI, Local Gateway)</option>
-                    <option value="fal">fal.ai — LTX Video (Fast & High Quality)</option>
-                    <option value="gemini">Google DeepMind — Veo 3 Video</option>
-                    <option value="replicate">Replicate Video (Wan2.1, Kling, SVD)</option>
-                  </select>
-                  <span class="field-hint">Provider used to generate cinematic video scenes and animations.</span>
-                </div>
-
-                <div class="form-group">
-                  <label for="videoSettingModelInput">Video Model</label>
-                  <select id="videoSettingModelPresetSelect" class="model-preset-select" style="margin-bottom: 8px;"></select>
-                  <input
-                    type="text"
-                    id="videoSettingModelInput"
-                    list="videoSettingDatalist"
-                    placeholder="e.g. veo-3.0-generate-001, fal-ai/ltx-video/v2/text-to-video, cogvideox-5b"
-                    spellcheck="false"
-                  />
-                  <datalist id="videoSettingDatalist"></datalist>
-                  <span class="field-hint">Select a discovered preset from the dropdown or type any model ID.</span>
-                </div>
-
-                <div class="form-group video-custom-field" id="videoSettingBaseUrlGroup">
-                  <label for="videoSettingBaseUrlInput">Custom Video API Base URL</label>
-                  <input
-                    type="text"
-                    id="videoSettingBaseUrlInput"
-                    placeholder="e.g. http://localhost:8000/v1 or custom video gateway"
-                  />
-                  <span class="field-hint">Dedicated base URL for custom video endpoints (defaults to active provider URL).</span>
-                </div>
-
-                <div class="form-group" id="videoSettingApiKeyGroup">
-                  <label for="videoSettingApiKeyInput">Video API Key (Optional)</label>
-                  <input
-                    type="password"
-                    id="videoSettingApiKeyInput"
-                    placeholder="FAL_KEY, GEMINI_API_KEY, or Custom Video Key"
-                  />
-                  <span class="field-hint">Authentication key for fal.ai, Google Veo, or custom video API.</span>
-                </div>
-
-                <div class="form-group video-custom-field" id="videoSettingCustomHeadersGroup">
-                  <label for="videoSettingCustomHeadersInput">Custom Video HTTP Headers (Optional JSON)</label>
-                  <input
-                    type="text"
-                    id="videoSettingCustomHeadersInput"
-                    placeholder='{"Authorization": "Bearer ...", "X-Custom-Auth": "..."}'
-                  />
-                  <span class="field-hint">Custom HTTP headers sent with video generation calls.</span>
-                </div>
-
-                <!-- Active Video Model Parameters -->
-                <div class="settings-section-card">
-                  <div class="settings-section-title">
-                    <span>🎬 Active Video Synthesis Controls</span>
-                  </div>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="videoSettingDurationInput">Default Video Duration</label>
-                      <select id="videoSettingDurationInput">
-                        <option value="3">3 Seconds (Short Clip)</option>
-                        <option value="5" selected>5 Seconds (Standard Scene)</option>
-                        <option value="8">8 Seconds (Extended)</option>
-                        <option value="10">10 Seconds (Cinematic)</option>
-                        <option value="15">15 Seconds (Long Form)</option>
-                      </select>
-                    </div>
-                    <div class="form-group">
-                      <label for="videoSettingResolutionSelect">Resolution & Aspect Ratio</label>
-                      <select id="videoSettingResolutionSelect">
-                        <option value="720p" selected>720p HD (1280x720 · 16:9 Landscape)</option>
-                        <option value="1080p">1080p Full HD (1920x1080 · 16:9 Landscape)</option>
-                        <option value="720p_portrait">720p Reels / Shorts (720x1280 · 9:16)</option>
-                        <option value="square">Square Format (720x720 · 1:1)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="videoSettingFpsSelect">Frame Rate (FPS)</label>
-                      <select id="videoSettingFpsSelect">
-                        <option value="16">16 FPS (Stylized / Lightweight)</option>
-                        <option value="24" selected>24 FPS (Cinematic Standard)</option>
-                        <option value="30">30 FPS (Smooth Motion)</option>
-                        <option value="60">60 FPS (Ultra Smooth)</option>
-                      </select>
-                    </div>
-                    <div class="form-group">
-                      <label for="videoSettingMotionInput">Motion Dynamics / Bucket (1-255)</label>
-                      <input
-                        type="number"
-                        id="videoSettingMotionInput"
-                        min="1"
-                        max="255"
-                        value="127"
-                        placeholder="127"
-                      />
-                      <span class="field-hint">Controls motion intensity (higher = more dynamic action).</span>
-                    </div>
-                  </div>
-
-                  <div class="form-group" style="margin-bottom: 0;">
-                    <label for="videoSettingNegativePromptInput">Video Negative Prompt (Optional)</label>
-                    <input
-                      type="text"
-                      id="videoSettingNegativePromptInput"
-                      placeholder="jitter, flickering, morphing, blurry, low frame rate, distorted faces"
-                    />
-                    <span class="field-hint">Artifacts and unwanted camera motion to suppress.</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 4. AUDIO & MEDIA PANE -->
-              <div class="settings-tab-pane" id="settingsPaneAudio">
-                <!-- Live Active Audio Engine Status Banner -->
-                <div class="active-engine-banner" id="audioActiveEngineBanner">
-                  <div class="active-engine-badge">
-                    <span class="status-dot" id="audioActiveEngineDot"></span>
-                    <span class="active-engine-label" id="audioActiveEngineText">Active Engine: <strong>Native Browser</strong> · Local & Offline</span>
-                  </div>
-                  <span class="active-engine-tag" id="audioActiveEngineTag">Browser Local</span>
-                </div>
-
-                <!-- Dedicated Mode Switcher: Browser/Cloud vs Custom Endpoint -->
-                <div class="engine-mode-segmented-bar" id="audioEngineModeBar">
-                  <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnAudioModePreset">
-                    <span>🌐 Browser & Standard Cloud TTS</span>
-                  </button>
-                  <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnAudioModeCustom">
-                    <span>⚙️ Custom OpenAI-Compatible TTS</span>
-                  </button>
-                </div>
-
-                <div class="form-group" id="audioSettingProviderGroup">
-                  <div class="label-with-action-row">
-                    <label for="audioSettingProviderSelect">Speech / Audio Provider (TTS)</label>
-                    <div class="label-row-actions">
-                      <button
-                        type="button"
-                        class="btn-text-micro"
-                        id="audioTestBtn"
-                        title="Play a test spoken sample"
-                      >
-                        🔊 Test Voice Synthesis
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-text-micro"
-                        id="audioRefreshBtn"
-                        title="Refresh available audio models live from provider catalogs"
-                      >
-                        🔄 Refresh Models
-                      </button>
-                    </div>
-                  </div>
-                  <select id="audioSettingProviderSelect">
-                    <option value="browser">Native Browser Web Speech API (Local & Offline)</option>
-                    <option value="mai">Microsoft MAI Voice (mai-voice-2.1, mai-realtime)</option>
-                    <option value="custom">⚙️ Custom OpenAI-Compatible TTS (Kokoro, XTTS-v2, Piper, Sherpa, /v1/audio/speech)</option>
-                    <option value="openai">OpenAI TTS (tts-1 / tts-1-hd)</option>
-                    <option value="gemini">Google Gemini Audio</option>
-                    <option value="elevenlabs">ElevenLabs Voice API</option>
-                  </select>
-                  <span class="field-hint">Voice synthesis and audio playback engine.</span>
-                </div>
-
-                <div class="form-group">
-                  <label for="audioSettingModelInput">TTS Audio Model</label>
-                  <select id="audioSettingModelPresetSelect" class="model-preset-select" style="margin-bottom: 8px;"></select>
-                  <input
-                    type="text"
-                    id="audioSettingModelInput"
-                    list="audioSettingDatalist"
-                    placeholder="e.g. tts-1, tts-1-hd, kokoro-82m, xtts_v2, piper-en"
-                  />
-                  <datalist id="audioSettingDatalist"></datalist>
-                  <span class="field-hint">Select a discovered preset from the dropdown or type any model ID.</span>
-                </div>
-
-                <div class="form-group audio-custom-field" id="audioSettingBaseUrlGroup">
-                  <label for="audioSettingBaseUrlInput">Custom Audio API Base URL</label>
-                  <input
-                    type="text"
-                    id="audioSettingBaseUrlInput"
-                    placeholder="e.g. http://localhost:8880/v1 or https://api.openai.com/v1"
-                  />
-                  <div class="quick-runtime-chips">
-                    <span class="quick-runtime-chips-label">Quick local presets:</span>
-                    <button type="button" class="chip-btn" data-fill-aud-url="http://localhost:8880/v1">Kokoro TTS (:8880)</button>
-                    <button type="button" class="chip-btn" data-fill-aud-url="http://localhost:5000/v1">Piper / XTTS (:5000)</button>
-                  </div>
-                  <span class="field-hint">Endpoint URL for speech synthesis (defaults to active provider URL).</span>
-                </div>
-
-                <div class="form-group" id="audioSettingApiKeyGroup">
-                  <label for="audioSettingApiKeyInput">Audio API Key (Optional)</label>
-                  <input
-                    type="password"
-                    id="audioSettingApiKeyInput"
-                    placeholder="Defaults to active provider API Key"
-                  />
-                  <span class="field-hint">Dedicated API key for keyed audio endpoints.</span>
-                </div>
-
-                <div class="form-group audio-custom-field" id="audioSettingCustomHeadersGroup">
-                  <label for="audioSettingCustomHeadersInput">Custom Audio HTTP Headers (Optional JSON)</label>
-                  <input
-                    type="text"
-                    id="audioSettingCustomHeadersInput"
-                    placeholder='{"Authorization": "Bearer ...", "xi-api-key": "..."}'
-                  />
-                  <span class="field-hint">Extra HTTP headers sent with audio synthesis calls.</span>
-                </div>
-
-                <!-- Active Voice Controls -->
-                <div class="settings-section-card">
-                  <div class="settings-section-title">
-                    <span>🎙️ Voice Personality & Audio Output</span>
-                  </div>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="audioSettingVoiceInput">Voice Personality / ID</label>
-                      <input
-                        type="text"
-                        id="audioSettingVoiceInput"
-                        placeholder="e.g. alloy, echo, fable, onyx, nova, shimmer, or custom voice ID"
-                      />
-                      <span class="field-hint">Speaker name or voice ID identifier.</span>
-                    </div>
-                    <div class="form-group">
-                      <label for="audioSettingFormatSelect">Audio Output Format</label>
-                      <select id="audioSettingFormatSelect">
-                        <option value="mp3" selected>MP3 (Universal Playback)</option>
-                        <option value="opus">Opus (Low Latency / High Efficiency)</option>
-                        <option value="aac">AAC (Stream-Optimized)</option>
-                        <option value="wav">WAV (Uncompressed PCM)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div class="form-group" style="margin-bottom: 0;">
-                    <div class="label-with-action-row">
-                      <label for="audioSettingSpeedInput">Speech Speed / Rate</label>
-                      <span class="slider-val-badge" id="audioSettingSpeedBadge">1.0x</span>
-                    </div>
-                    <div class="slider-container">
-                      <input
-                        type="range"
-                        id="audioSettingSpeedInput"
-                        min="0.5"
-                        max="2.0"
-                        step="0.05"
-                        value="1.0"
-                      />
-                    </div>
-                    <span class="field-hint">Playback speed multiplier (0.5x to 2.0x).</span>
-                  </div>
-                </div>
-
-                <!-- Speech-to-Text (STT) Configuration -->
-                <div class="settings-section-card">
-                  <div class="settings-section-title" style="display: flex; justify-content: space-between; align-items: center;">
-                    <span>👂 Speech-to-Text (STT / Voice Input) Configuration</span>
-                    <button
-                      type="button"
-                      class="btn-text-micro"
-                      id="audioSttTestBtn"
-                      title="Test STT endpoint connectivity"
-                    >
-                      ⚡ Test STT Endpoint
-                    </button>
-                  </div>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="audioSettingSttProviderSelect">Speech Recognition Provider</label>
-                      <select id="audioSettingSttProviderSelect">
-                        <option value="browser" selected>Native Web Speech API (Local & Offline)</option>
-                        <option value="mai">Microsoft MAI Transcribe (mai-transcribe-2)</option>
-                        <option value="custom">⚙️ Custom / Local Whisper (/v1/audio/transcriptions)</option>
-                        <option value="openai">OpenAI Whisper (whisper-1)</option>
-                      </select>
-                    </div>
-                    <div class="form-group">
-                      <label for="audioSettingSttModelInput">STT Model Identifier</label>
-                      <select id="audioSettingSttModelPresetSelect" class="model-preset-select" style="margin-bottom: 8px;"></select>
-                      <input
-                        type="text"
-                        id="audioSettingSttModelInput"
-                        list="audioSettingSttDatalist"
-                        value="whisper-1"
-                        placeholder="whisper-1 or whisper-large-v3"
-                      />
-                      <datalist id="audioSettingSttDatalist"></datalist>
-                    </div>
-                  </div>
-                  <div class="form-row-2col" style="margin-bottom: 0;">
-                    <div class="form-group" id="audioSettingSttBaseUrlGroup" style="margin-bottom: 0;">
-                      <label for="audioSettingSttBaseUrlInput">STT Endpoint URL (Optional)</label>
-                      <input
-                        type="text"
-                        id="audioSettingSttBaseUrlInput"
-                        placeholder="Defaults to Audio Base URL"
-                      />
-                    </div>
-                    <div class="form-group" id="audioSettingSttApiKeyGroup" style="margin-bottom: 0;">
-                      <label for="audioSettingSttApiKeyInput">STT API Key (Optional)</label>
-                      <input
-                        type="password"
-                        id="audioSettingSttApiKeyInput"
-                        placeholder="Defaults to Audio API Key"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 5. AUTO & ADAPTIVE ROUTING PANE -->
-              <div class="settings-tab-pane" id="settingsPaneAdaptive">
-                <div class="form-group">
-                  <label>Innovative Automatic Adaptation Engine</label>
-                  <div class="toggle-row" style="margin-bottom: 10px;">
-                    <input type="checkbox" id="settingAutoHealImageErrors" checked />
-                    <span><strong>Auto-adjust on image model rejection:</strong> When a provider returns HTTP 400 (e.g. <em>"Model agnes-image-2.5-flash is an image model. Use /v1/images/generations"</em>), automatically reroute to the image generation endpoint without failing the chat.</span>
-                  </div>
-                  <div class="toggle-row" style="margin-bottom: 10px;">
-                    <input type="checkbox" id="settingAutoDetectPromptIntent" checked />
-                    <span><strong>Auto-detect media prompts in chat:</strong> When you ask to "draw", "make an image", or "create a video", automatically route to media generators and embed rich cards.</span>
-                  </div>
-                  <div class="toggle-row" style="margin-bottom: 10px;">
-                    <input type="checkbox" id="settingAdaptiveFallback" checked />
-                    <span><strong>Resilient multi-provider fallback:</strong> If a keyed provider hits rate limits or quota caps, automatically degrade gracefully to backup generators so your request is always completed.</span>
-                  </div>
-                  <div class="toggle-row">
-                    <input type="checkbox" id="settingLocalPrivacyLock" />
-                    <span><strong>🔒 Local-Only Privacy Lock:</strong> Never allow silent failover from custom or self-hosted local endpoints to public cloud providers. Protects enterprise code and proprietary data from leaving your network.</span>
-                  </div>
-                </div>
-
-                <!-- Active Model Fallback & Reliability Strategy -->
-                <div class="settings-section-card">
-                  <div class="settings-section-title">
-                    <span>🛡️ Fallback & Timeout Policies</span>
-                  </div>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="settingFallbackProviderSelect">Fallback Provider Strategy</label>
-                      <select id="settingFallbackProviderSelect">
-                        <option value="harness" selected>Harness Keyless Pool (Kilo / Pollinations)</option>
-                        <option value="microsoftMai">Microsoft MAI (Foundry)</option>
-                        <option value="pollinations">Pollinations AI (Fast Zero-Key)</option>
-                        <option value="openrouter">OpenRouter Free Tier</option>
-                        <option value="custom">Secondary Custom Provider</option>
-                        <option value="none">Strict: Do Not Fallback (Throw Error Immediately)</option>
-                      </select>
-                      <span class="field-hint">Failover target when active model returns 429, 500, or network timeouts.</span>
-                    </div>
-                    <div class="form-group">
-                      <label for="settingRequestTimeoutInput">Request Timeout (Seconds)</label>
-                      <select id="settingRequestTimeoutInput">
-                        <option value="30">30 Seconds (Fast APIs)</option>
-                        <option value="60">60 Seconds (Standard Cloud)</option>
-                        <option value="120" selected>120 Seconds (Recommended for Local LLMs)</option>
-                        <option value="180">180 Seconds (Heavy Reasoning / 70B Models)</option>
-                        <option value="300">300 Seconds (5 Minutes - Deep vLLM / Ollama Batches)</option>
-                      </select>
-                      <span class="field-hint">Time allowed before aborting or triggering adaptive fallback.</span>
-                    </div>
-                  </div>
-
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="settingMaxRetriesInput">Max Auto-Retry Attempts</label>
-                      <select id="settingMaxRetriesInput">
-                        <option value="0">0 (No retries - fail fast)</option>
-                        <option value="1">1 Retry</option>
-                        <option value="2" selected>2 Retries (Recommended)</option>
-                        <option value="3">3 Retries</option>
-                      </select>
-                    </div>
-                    <div class="form-group">
-                      <label>Context Truncation Guard</label>
-                      <div class="toggle-row" style="margin-top: 8px;">
-                        <input type="checkbox" id="settingAutoTruncateOutputCheck" checked />
-                        <span>Auto-prune large command tool outputs to protect custom model context ceiling.</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Specialized Task Routing -->
-                <div class="settings-section-card">
-                  <div class="settings-section-title">
-                    <span>🔀 Specialized Task Routing (Fast, Vision, Embedding)</span>
-                  </div>
-                  <div class="form-group">
-                    <label for="settingFastRouterModelInput">Fast / Router Model Identifier (Optional)</label>
-                    <input
-                      type="text"
-                      id="settingFastRouterModelInput"
-                      placeholder="e.g. kilo-auto/free, qwen2.5-coder:7b, gemini-2.0-flash, gpt-4o-mini"
-                    />
-                    <span class="field-hint">Lightweight model used for intent routing, session naming, and micro-tasks without tying up heavy models.</span>
-                  </div>
-
-                  <div class="form-group">
-                    <label for="settingVisionModelInput">Multimodal / Vision Model (Optional)</label>
-                    <input
-                      type="text"
-                      id="settingVisionModelInput"
-                      placeholder="e.g. gemini-2.5-flash, qwen2-vl, gpt-4o-mini, llava"
-                    />
-                    <span class="field-hint">Model invoked when images or screenshots are pasted/attached to the chat.</span>
-                  </div>
-
-                  <div class="form-group" style="margin-bottom: 0;">
-                    <label for="settingEmbeddingModelInput">Codebase Embedding Model (Optional)</label>
-                    <input
-                      type="text"
-                      id="settingEmbeddingModelInput"
-                      placeholder="e.g. text-embedding-3-small, nomic-embed-text, bge-m3"
-                    />
-                    <span class="field-hint">Vector model used for semantic code graph indexing and memory retrieval.</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- 6. GENERAL & AUTONOMY PANE -->
-              <div class="settings-tab-pane" id="settingsPaneGeneral">
-                <div class="form-group">
-                  <label>Default Permission Mode</label>
-                  <select id="settingPermissionSelect">
-                    <option value="FULL_AUTO">Full Auto (Run workspace tools automatically)</option>
-                    <option value="CONFIRM_RISKY">Confirm Risky (Prompt on shell & deletion)</option>
-                    <option value="CONFIRM_ALL">Confirm All (Prompt before every tool call)</option>
-                    <option value="FULL_ACCESS">Full Access (Lift sandbox containment on Windows)</option>
-                  </select>
-                </div>
-
-                <div class="form-group">
-                  <label>Agent Autonomy & Controls</label>
-                  <div class="toggle-row">
-                    <input type="checkbox" id="settingAutoContinueQuestions" checked />
-                    <span>Auto-continue unanswered questions after 5 min with recommended option</span>
-                  </div>
-                  <div class="toggle-row">
-                    <input type="checkbox" id="settingAllowSubagents" checked />
-                    <span>Allow sub-agents (master switch for subagent_run)</span>
-                  </div>
-                  <div class="toggle-row">
-                    <input type="checkbox" id="settingShowTodoList" checked />
-                    <span>Show live to-do list during agent execution</span>
-                  </div>
-                </div>
-
-                <!-- Global Context Budget & Memory Controls -->
-                <div class="settings-section-card">
-                  <div class="settings-section-title">
-                    <span>🧠 Global Context Budget & Memory Limits</span>
-                  </div>
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="settingGlobalContextWindowInput">Default Context Window Ceiling</label>
-                      <select id="settingGlobalContextWindowInput">
-                        <option value="8192">8,192 Tokens (Compact Local)</option>
-                        <option value="16384">16,384 Tokens</option>
-                        <option value="32768">32,768 Tokens</option>
-                        <option value="65536">65,536 Tokens</option>
-                        <option value="128000" selected>128,000 Tokens (Standard Ceiling)</option>
-                        <option value="200000">200,000 Tokens</option>
-                        <option value="1000000">1,000,000 Tokens (1M Ultra-Context)</option>
-                      </select>
-                      <span class="field-hint">Fallback context budget applied to custom models without explicit limits.</span>
-                    </div>
-                    <div class="form-group">
-                      <div class="label-with-action-row">
-                        <label for="settingAutoCompactThresholdInput">Auto-Compact Trigger Threshold</label>
-                        <span class="slider-val-badge" id="settingAutoCompactThresholdBadge">80%</span>
-                      </div>
-                      <div class="slider-container">
+                      <div class="form-group">
+                        <div class="label-with-action-row">
+                          <label for="settingModelInput">Model Selection</label>
+                          <div class="label-row-actions">
+                            <button type="button" class="btn-text-micro" id="btnTestChatProvider" title="Test endpoint connectivity and verify models">
+                              🧪 Test Connection
+                            </button>
+                            <button type="button" class="btn-text-micro" id="btnFetchFreeCatalog" title="Query live model catalog from provider">
+                              ⚡ Fetch Live Catalog
+                            </button>
+                          </div>
+                        </div>
+                        <select id="settingModelPresetSelect" class="model-preset-select" aria-label="Model Preset"></select>
                         <input
-                          type="range"
-                          id="settingAutoCompactThresholdInput"
-                          min="50"
-                          max="95"
-                          step="5"
-                          value="80"
+                          type="text"
+                          id="settingModelInput"
+                          placeholder="e.g. kilo-auto/free, deepseek/deepseek-r1:free, gpt-4o, qwen2.5-coder:32b"
                         />
+                        <span class="field-hint" id="settingModelHint"
+                          >Select from catalog presets or type any custom model ID supported by the provider.</span
+                        >
                       </div>
-                      <span class="field-hint">Automatically compacts older tool history when this % is reached.</span>
+
+                      <div class="form-group" id="settingApiKeyGroup">
+                        <label for="settingApiKeyInput">API Key</label>
+                        <input
+                          type="password"
+                          id="settingApiKeyInput"
+                          autocomplete="new-password"
+                          placeholder="Enter API Key (Optional for Keyless / Local Providers)"
+                        />
+                        <span class="field-hint"
+                          >Keyless and local providers work without an API key. Leave blank to keep a previously saved key.</span
+                        >
+                      </div>
+
+                      <div class="form-group" id="settingBaseUrlGroup">
+                        <label for="settingBaseUrlInput">API Base URL</label>
+                        <input
+                          type="text"
+                          id="settingBaseUrlInput"
+                          placeholder="https://api.openai.com/v1 or http://localhost:8000/v1"
+                        />
+                        <div class="quick-runtime-chips">
+                          <span class="quick-runtime-chips-label">Quick local presets:</span>
+                          <button type="button" class="chip-btn" data-fill-url="http://localhost:11434/v1">Ollama (:11434)</button>
+                          <button type="button" class="chip-btn" data-fill-url="http://localhost:1234/v1">LM Studio (:1234)</button>
+                          <button type="button" class="chip-btn" data-fill-url="http://localhost:8000/v1">vLLM (:8000)</button>
+                          <button type="button" class="chip-btn" data-fill-url="http://localhost:4000/v1">LiteLLM (:4000)</button>
+                        </div>
+                        <span class="field-hint"
+                          >Target endpoint URL (e.g. <code>http://localhost:8000/v1</code>, vLLM, LiteLLM, or gateway).</span
+                        >
+                      </div>
+
+                      <div class="form-group hidden" id="settingCfGroup">
+                        <label for="settingCfTokenInput">Cloudflare API Token</label>
+                        <input
+                          type="password"
+                          id="settingCfTokenInput"
+                          autocomplete="new-password"
+                          placeholder="Your Cloudflare API Token (Workers AI role)"
+                        />
+                        <span class="field-hint"
+                          >Get a token at <code>dash.cloudflare.com/profile/api-tokens</code> (Workers AI role).</span
+                        >
+                        <label for="settingCfAccountInput" class="settings-sub-label">Cloudflare Account ID</label>
+                        <input
+                          type="text"
+                          id="settingCfAccountInput"
+                          placeholder="e.g. 1a2b3c4d... (from Cloudflare dashboard)"
+                        />
+                        <span class="field-hint">Shown under Workers &amp; Pages on your Cloudflare dashboard.</span>
+                      </div>
+
+                      <div class="form-group hidden" id="settingCustomHeadersGroup">
+                        <label for="settingCustomHeadersInput">Custom HTTP Headers (Optional JSON)</label>
+                        <input
+                          type="text"
+                          id="settingCustomHeadersInput"
+                          placeholder='{"X-Custom-Auth": "token", "HTTP-Referer": "..."}'
+                        />
+                        <span class="field-hint">Optional JSON dictionary of additional HTTP headers sent with every request.</span>
+                      </div>
+                    </div>
+
+                    <div class="settings-section-card" id="settingCustomParamsCard">
+                      <div class="settings-section-title">🎛️ Active Model Inference Parameters</div>
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="settingContextWindowInput">Provider Context Window (Tokens)</label>
+                          <select id="settingContextWindowInput">
+                            <option value="4096">4,096 (4K - Small / Embedded)</option>
+                            <option value="8192">8,192 (8K - Local Default)</option>
+                            <option value="16384">16,384 (16K)</option>
+                            <option value="32768">32,768 (32K - Standard Local)</option>
+                            <option value="65536">65,536 (64K)</option>
+                            <option value="128000" selected>128,000 (128K - Recommended)</option>
+                            <option value="200000">200,000 (200K - Claude / DeepSeek)</option>
+                            <option value="1000000">1,000,000 (1M - Long Context)</option>
+                          </select>
+                          <span class="field-hint">Context budget for the selected provider.</span>
+                        </div>
+                        <div class="form-group">
+                          <label for="settingMaxTokensInput">Max Completion Output Tokens</label>
+                          <input
+                            type="number"
+                            id="settingMaxTokensInput"
+                            min="256"
+                            max="65536"
+                            step="256"
+                            value="4096"
+                            placeholder="4096"
+                          />
+                          <span class="field-hint">Max tokens generated per completion (default: 4096).</span>
+                        </div>
+                      </div>
+
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <div class="label-with-action-row">
+                            <label for="settingTemperatureInput">Temperature</label>
+                            <span class="slider-val-badge" id="settingTemperatureBadge">0.2</span>
+                          </div>
+                          <div class="slider-container">
+                            <input type="range" id="settingTemperatureInput" min="0.0" max="2.0" step="0.05" value="0.2" />
+                          </div>
+                          <span class="field-hint">0.0 = Deterministic/Code, 0.7 = Balanced, 1.2+ = Creative.</span>
+                        </div>
+                        <div class="form-group">
+                          <label for="settingTopPInput">Top-P (Nucleus Sampling)</label>
+                          <input
+                            type="number"
+                            id="settingTopPInput"
+                            min="0.0"
+                            max="1.0"
+                            step="0.05"
+                            value="0.95"
+                            placeholder="0.95"
+                          />
+                          <span class="field-hint">Nucleus sampling threshold (default: 0.95).</span>
+                        </div>
+                      </div>
+
+                      <div class="form-group">
+                        <label class="toggle-row" for="settingSupportsToolsCheck">
+                          <input type="checkbox" id="settingSupportsToolsCheck" checked />
+                          <span><strong>Supports Tool &amp; Function Calling:</strong> Model understands native JSON tool calls.</span>
+                        </label>
+                        <label class="toggle-row" for="settingStreamCheck">
+                          <input type="checkbox" id="settingStreamCheck" checked />
+                          <span><strong>Enable SSE Streaming:</strong> Stream response tokens live into the chat interface.</span>
+                        </label>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="settingProviderSystemPromptInput">Custom Provider System Instructions (Optional)</label>
+                        <textarea
+                          id="settingProviderSystemPromptInput"
+                          rows="2"
+                          placeholder="e.g. Always format responses in clean Markdown..."
+                        ></textarea>
+                        <span class="field-hint">Instructions prepended specifically when this provider is active.</span>
+                      </div>
                     </div>
                   </div>
 
-                  <div class="form-group">
-                    <label for="settingThinkingLevelSelect">Reasoning / Thinking Effort</label>
-                    <select id="settingThinkingLevelSelect">
-                      <option value="off">Off (Standard generation speed)</option>
-                      <option value="low">Low (Quick reasoning sketch)</option>
-                      <option value="medium" selected>Medium (Balanced deep thinking)</option>
-                      <option value="high">High (Maximum reasoning budget for complex architecture)</option>
-                    </select>
-                    <span class="field-hint">Passed to reasoning-capable models (DeepSeek R1, Claude 3.7, o1/o3).</span>
-                  </div>
-
-                  <div class="form-row-2col">
-                    <div class="form-group">
-                      <label for="settingMaxRunIterationsInput">Max Agent Iterations / Run</label>
-                      <input
-                        type="number"
-                        id="settingMaxRunIterationsInput"
-                        min="1"
-                        max="200"
-                        value="25"
-                      />
-                      <span class="field-hint">Maximum tool-loop turns per user message before pausing.</span>
+                  <!-- 2. IMAGE STUDIO PANE -->
+                  <div class="settings-tab-pane" id="settingsPaneImage" role="tabpanel" aria-labelledby="settingsTabImage">
+                    <div class="active-engine-banner" id="imageActiveEngineBanner">
+                      <div class="active-engine-badge">
+                        <span class="status-dot" id="imageActiveEngineDot"></span>
+                        <span class="active-engine-label" id="imageActiveEngineText">Active Engine: <strong>Auto (Adaptive)</strong> · agnes-image-2.5-flash</span>
+                      </div>
+                      <span class="active-engine-tag" id="imageActiveEngineTag">Standard Preset</span>
                     </div>
-                    <div class="form-group">
-                      <label for="settingRunTimeoutSecondsInput">Run Time Budget (seconds, 0 = unlimited)</label>
-                      <input
-                        type="number"
-                        id="settingRunTimeoutSecondsInput"
-                        min="0"
-                        max="3600"
-                        value="0"
-                      />
-                      <span class="field-hint">Maximum wall-clock runtime per agent turn before clean stop.</span>
+
+                    <div class="engine-mode-segmented-bar" id="imageEngineModeBar" role="group" aria-label="Image provider mode">
+                      <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnImageModePreset">
+                        <span>🌐 Standard Presets &amp; Free Cloud</span>
+                      </button>
+                      <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnImageModeCustom">
+                        <span>⚙️ Custom / Local OpenAI-Compatible</span>
+                      </button>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🔌 Image Provider &amp; Model</div>
+
+                      <div class="form-group" id="imgSettingProviderGroup">
+                        <div class="label-with-action-row">
+                          <label for="imgSettingProviderSelect">Image Generation Provider</label>
+                          <div class="label-row-actions">
+                            <button type="button" class="btn-text-micro" id="imgTestBtn" title="Test connection to the image generation endpoint">
+                              🧪 Test Endpoint
+                            </button>
+                            <button type="button" class="btn-text-micro" id="imgRefreshBtn" title="Refresh available models live from provider catalogs">
+                              🔄 Refresh Models
+                            </button>
+                          </div>
+                        </div>
+                        <select id="imgSettingProviderSelect">
+                          <option value="auto">✨ Auto (Smart Adaptive Selection)</option>
+                          <option value="custom">⚙️ Custom / Local OpenAI-Compatible (vLLM, ComfyUI, Automatic1111)</option>
+                          <option value="openai-compat">OpenAI-Compatible (Agnes, OpenAI DALL-E, Gateways)</option>
+                          <option value="agnes">Agnes AI — Image (OpenAI-Compatible Gateway)</option>
+                          <option value="pollinations">Pollinations (100% Free · Keyless)</option>
+                          <option value="cloudflare">Cloudflare Workers AI (Free Tier)</option>
+                          <option value="gemini">Google Gemini — Image (Nano Banana / Imagen)</option>
+                          <option value="mai">Microsoft MAI Image (Web · sign-in)</option>
+                          <option value="ezmaker">EzMaker AI Image (Web · free, no sign-up)</option>
+                          <option value="huggingface">Hugging Face Inference (Free Tier)</option>
+                        </select>
+                        <span class="field-hint">Provider used to generate images, photos, and artwork from prompts.</span>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="imgSettingModelInput">Image Model</label>
+                        <select id="imgSettingModelPresetSelect" class="model-preset-select" aria-label="Image Model Preset"></select>
+                        <input
+                          type="text"
+                          id="imgSettingModelInput"
+                          list="imgSettingDatalist"
+                          placeholder="e.g. agnes-image-2.5-flash, flux-2-dev, dall-e-3, sdxl-lightning"
+                          spellcheck="false"
+                        />
+                        <datalist id="imgSettingDatalist"></datalist>
+                        <span class="field-hint">Select a discovered preset or type any model ID.</span>
+                      </div>
+
+                      <div class="form-group img-custom-field" id="imgSettingBaseUrlGroup">
+                        <label for="imgSettingBaseUrlInput">Custom Image API Base URL</label>
+                        <input
+                          type="text"
+                          id="imgSettingBaseUrlInput"
+                          placeholder="e.g. http://localhost:8000/v1 or custom image endpoint"
+                        />
+                        <div class="quick-runtime-chips">
+                          <span class="quick-runtime-chips-label">Quick local presets:</span>
+                          <button type="button" class="chip-btn" data-fill-img-url="http://localhost:8188">ComfyUI (:8188)</button>
+                          <button type="button" class="chip-btn" data-fill-img-url="http://localhost:7860">Automatic1111 (:7860)</button>
+                          <button type="button" class="chip-btn" data-fill-img-url="http://localhost:8000/v1">Local vLLM (:8000)</button>
+                        </div>
+                        <span class="field-hint">Dedicated base URL for image generation (/v1/images/generations).</span>
+                      </div>
+
+                      <div class="form-group" id="imgSettingApiKeyGroup">
+                        <label for="imgSettingApiKeyInput">Image API Key (Optional)</label>
+                        <input
+                          type="password"
+                          id="imgSettingApiKeyInput"
+                          autocomplete="new-password"
+                          placeholder="Defaults to active provider API Key (Optional for free/local)"
+                        />
+                        <span class="field-hint">API key for keyed providers (Gemini, Cloudflare, or custom auth token).</span>
+                      </div>
+
+                      <div class="form-group img-custom-field" id="imgSettingCustomHeadersGroup">
+                        <label for="imgSettingCustomHeadersInput">Custom Image HTTP Headers (Optional JSON)</label>
+                        <input
+                          type="text"
+                          id="imgSettingCustomHeadersInput"
+                          placeholder='{"X-Custom-Auth": "token", "Authorization": "Bearer ..."}'
+                        />
+                        <span class="field-hint">Extra HTTP headers sent with image generation requests.</span>
+                      </div>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🎨 Active Image Generation Parameters &amp; Quality</div>
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="imgSettingAspectSelect">Default Aspect Ratio / Dimensions</label>
+                          <select id="imgSettingAspectSelect">
+                            <option value="1:1">1:1 Square (1024x1024)</option>
+                            <option value="16:9">16:9 Landscape (1792x1024)</option>
+                            <option value="9:16">9:16 Portrait (1024x1792)</option>
+                            <option value="4:3">4:3 Standard (1152x864)</option>
+                            <option value="3:4">3:4 Book / Poster (864x1152)</option>
+                          </select>
+                        </div>
+                        <div class="form-group">
+                          <label for="imgSettingFormatSelect">Output Image Format</label>
+                          <select id="imgSettingFormatSelect">
+                            <option value="png" selected>PNG (Lossless &amp; High Quality)</option>
+                            <option value="jpg">JPEG (Fast &amp; Compact)</option>
+                            <option value="webp">WebP (Modern Web Standard)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="imgSettingStepsInput">Sampling Steps</label>
+                          <input type="number" id="imgSettingStepsInput" min="1" max="100" value="25" placeholder="25" />
+                          <span class="field-hint">Denoising iterations (e.g. 20-30 for SDXL/Flux).</span>
+                        </div>
+                        <div class="form-group">
+                          <label for="imgSettingCfgInput">Guidance / CFG Scale</label>
+                          <input type="number" id="imgSettingCfgInput" min="1.0" max="25.0" step="0.5" value="7.5" placeholder="7.5" />
+                          <span class="field-hint">Prompt adherence strength (standard: 7.0-8.0).</span>
+                        </div>
+                      </div>
+
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="imgSettingSamplerSelect">Sampler / Scheduler</label>
+                          <select id="imgSettingSamplerSelect">
+                            <option value="auto" selected>Auto (Provider Default)</option>
+                            <option value="euler_a">Euler a (Euler Ancestral)</option>
+                            <option value="dpm_2m_karras">DPM++ 2M Karras</option>
+                            <option value="lcm">LCM (Latent Consistency)</option>
+                            <option value="ddim">DDIM</option>
+                          </select>
+                        </div>
+                        <div class="form-group">
+                          <label for="imgSettingSeedInput">Fixed Seed (-1 for Random)</label>
+                          <input type="number" id="imgSettingSeedInput" value="-1" placeholder="-1" />
+                          <span class="field-hint">-1 generates a random seed each time.</span>
+                        </div>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="imgSettingNegativePromptInput">Negative Prompt Template (Optional)</label>
+                        <textarea
+                          id="imgSettingNegativePromptInput"
+                          rows="2"
+                          placeholder="blurry, low quality, distorted, extra limbs, watermark, artifacts"
+                        ></textarea>
+                        <span class="field-hint">Elements to avoid in generated images for diffusion models.</span>
+                      </div>
                     </div>
                   </div>
 
-                  <div class="form-group" style="margin-bottom: 0;">
-                    <label for="settingGlobalCustomInstructionsInput">Global Custom Instructions (Appended to all prompts)</label>
-                    <textarea
-                      id="settingGlobalCustomInstructionsInput"
-                      rows="2"
-                      placeholder="e.g. Always write clean code with typed parameters, follow PowerShell conventions on Windows, and explain trade-offs."
-                    ></textarea>
-                    <span class="field-hint">Custom persona instructions injected into the system prompt for all agent sessions.</span>
+                  <!-- 3. VIDEO STUDIO PANE -->
+                  <div class="settings-tab-pane" id="settingsPaneVideo" role="tabpanel" aria-labelledby="settingsTabVideo">
+                    <div class="active-engine-banner" id="videoActiveEngineBanner">
+                      <div class="active-engine-badge">
+                        <span class="status-dot" id="videoActiveEngineDot"></span>
+                        <span class="active-engine-label" id="videoActiveEngineText">Active Engine: <strong>Auto (Adaptive Video)</strong> · veo-3.0-generate-001</span>
+                      </div>
+                      <span class="active-engine-tag" id="videoActiveEngineTag">Standard Preset</span>
+                    </div>
+
+                    <div class="engine-mode-segmented-bar" id="videoEngineModeBar" role="group" aria-label="Video provider mode">
+                      <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnVideoModePreset">
+                        <span>🌐 Standard Cloud Video</span>
+                      </button>
+                      <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnVideoModeCustom">
+                        <span>⚙️ Custom / OpenAI-Compatible Video</span>
+                      </button>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🔌 Video Provider &amp; Model</div>
+
+                      <div class="form-group" id="videoSettingProviderGroup">
+                        <div class="label-with-action-row">
+                          <label for="videoSettingProviderSelect">Video Generation Provider</label>
+                          <div class="label-row-actions">
+                            <button type="button" class="btn-text-micro" id="videoTestBtn" title="Test video endpoint connectivity">
+                              🧪 Test Endpoint
+                            </button>
+                            <button type="button" class="btn-text-micro" id="videoRefreshBtn" title="Refresh available video models live from provider catalogs">
+                              🔄 Refresh Models
+                            </button>
+                          </div>
+                        </div>
+                        <select id="videoSettingProviderSelect">
+                          <option value="auto">✨ Auto (Smart Adaptive Video)</option>
+                          <option value="custom">⚙️ Custom / OpenAI-Compatible Video Endpoint (vLLM, CogVideoX, ComfyUI)</option>
+                          <option value="fal">fal.ai — LTX Video (Fast &amp; High Quality)</option>
+                          <option value="gemini">Google DeepMind — Veo 3 Video</option>
+                          <option value="agnes">Agnes AI — Video (OpenAI-Compatible Gateway)</option>
+                          <option value="replicate">Replicate Video (Wan2.1, Kling, SVD)</option>
+                        </select>
+                        <span class="field-hint">Provider used to generate cinematic video scenes and animations.</span>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="videoSettingModelInput">Video Model</label>
+                        <select id="videoSettingModelPresetSelect" class="model-preset-select" aria-label="Video Model Preset"></select>
+                        <input
+                          type="text"
+                          id="videoSettingModelInput"
+                          list="videoSettingDatalist"
+                          placeholder="e.g. veo-3.0-generate-001, fal-ai/ltx-video/v2/text-to-video, cogvideox-5b"
+                          spellcheck="false"
+                        />
+                        <datalist id="videoSettingDatalist"></datalist>
+                        <span class="field-hint">Select a discovered preset or type any model ID.</span>
+                      </div>
+
+                      <div class="form-group video-custom-field" id="videoSettingBaseUrlGroup">
+                        <label for="videoSettingBaseUrlInput">Custom Video API Base URL</label>
+                        <input
+                          type="text"
+                          id="videoSettingBaseUrlInput"
+                          placeholder="e.g. http://localhost:8000/v1 or custom video gateway"
+                        />
+                        <span class="field-hint">Dedicated base URL for custom video endpoints (defaults to active provider URL).</span>
+                      </div>
+
+                      <div class="form-group" id="videoSettingApiKeyGroup">
+                        <label for="videoSettingApiKeyInput">Video API Key (Optional)</label>
+                        <input
+                          type="password"
+                          id="videoSettingApiKeyInput"
+                          autocomplete="new-password"
+                          placeholder="FAL_KEY, GEMINI_API_KEY, or Custom Video Key"
+                        />
+                        <span class="field-hint">Authentication key for fal.ai, Google Veo, or custom video API.</span>
+                      </div>
+
+                      <div class="form-group video-custom-field" id="videoSettingCustomHeadersGroup">
+                        <label for="videoSettingCustomHeadersInput">Custom Video HTTP Headers (Optional JSON)</label>
+                        <input
+                          type="text"
+                          id="videoSettingCustomHeadersInput"
+                          placeholder='{"Authorization": "Bearer ...", "X-Custom-Auth": "..."}'
+                        />
+                        <span class="field-hint">Custom HTTP headers sent with video generation calls.</span>
+                      </div>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🎬 Active Video Synthesis Controls</div>
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="videoSettingDurationInput">Default Video Duration</label>
+                          <select id="videoSettingDurationInput">
+                            <option value="3">3 Seconds (Short Clip)</option>
+                            <option value="5" selected>5 Seconds (Standard Scene)</option>
+                            <option value="8">8 Seconds (Extended)</option>
+                            <option value="10">10 Seconds (Cinematic)</option>
+                            <option value="15">15 Seconds (Long Form)</option>
+                          </select>
+                        </div>
+                        <div class="form-group">
+                          <label for="videoSettingResolutionSelect">Resolution &amp; Aspect Ratio</label>
+                          <select id="videoSettingResolutionSelect">
+                            <option value="720p" selected>720p HD (1280x720 · 16:9 Landscape)</option>
+                            <option value="1080p">1080p Full HD (1920x1080 · 16:9 Landscape)</option>
+                            <option value="720p_portrait">720p Reels / Shorts (720x1280 · 9:16)</option>
+                            <option value="square">Square Format (720x720 · 1:1)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="videoSettingFpsSelect">Frame Rate (FPS)</label>
+                          <select id="videoSettingFpsSelect">
+                            <option value="16">16 FPS (Stylized / Lightweight)</option>
+                            <option value="24" selected>24 FPS (Cinematic Standard)</option>
+                            <option value="30">30 FPS (Smooth Motion)</option>
+                            <option value="60">60 FPS (Ultra Smooth)</option>
+                          </select>
+                        </div>
+                        <div class="form-group">
+                          <label for="videoSettingMotionInput">Motion Dynamics / Bucket (1-255)</label>
+                          <input type="number" id="videoSettingMotionInput" min="1" max="255" value="127" placeholder="127" />
+                          <span class="field-hint">Controls motion intensity (higher = more dynamic action).</span>
+                        </div>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="videoSettingNegativePromptInput">Video Negative Prompt (Optional)</label>
+                        <input
+                          type="text"
+                          id="videoSettingNegativePromptInput"
+                          placeholder="jitter, flickering, morphing, blurry, low frame rate, distorted faces"
+                        />
+                        <span class="field-hint">Artifacts and unwanted camera motion to suppress.</span>
+                      </div>
+                    </div>
                   </div>
-                </div>
 
-                <div class="form-group">
-                  <label for="settingResumePromptInput">Resume Prompt Template</label>
-                  <textarea
-                    id="settingResumePromptInput"
-                    class="form-control"
-                    rows="3"
-                    placeholder="Resume the interrupted task from saved progress. Completed tool results are authoritative..."
-                  ></textarea>
-                  <span class="field-hint"
-                    >Custom prompt sent when resuming tasks. Leave empty to use built-in default.</span
-                  >
-                </div>
+                  <!-- 4. AUDIO & MEDIA PANE -->
+                  <div class="settings-tab-pane" id="settingsPaneAudio" role="tabpanel" aria-labelledby="settingsTabAudio">
+                    <div class="active-engine-banner" id="audioActiveEngineBanner">
+                      <div class="active-engine-badge">
+                        <span class="status-dot" id="audioActiveEngineDot"></span>
+                        <span class="active-engine-label" id="audioActiveEngineText">Active Engine: <strong>Native Browser</strong> · Local &amp; Offline</span>
+                      </div>
+                      <span class="active-engine-tag" id="audioActiveEngineTag">Browser Local</span>
+                    </div>
 
-                <div class="form-group">
-                  <label for="settingWebSearchProvider">Web Search Provider</label>
-                  <select id="settingWebSearchProvider">
-                    <option value="keyless">Keyless Engines (Concurrent DuckDuckGo, Bing, Brave, Google)</option>
-                    <option value="brave">Brave Search API</option>
-                    <option value="tavily">Tavily Search API</option>
-                  </select>
-                  <span class="field-hint"
-                    >Keyless engines require no API key. Brave and Tavily use real APIs with round-robin key pool and failover.</span
-                  >
-                </div>
+                    <div class="engine-mode-segmented-bar" id="audioEngineModeBar" role="group" aria-label="Audio provider mode">
+                      <button type="button" class="engine-mode-btn active" data-tab-mode="preset" id="btnAudioModePreset">
+                        <span>🌐 Browser &amp; Standard Cloud TTS</span>
+                      </button>
+                      <button type="button" class="engine-mode-btn" data-tab-mode="custom" id="btnAudioModeCustom">
+                        <span>⚙️ Custom OpenAI-Compatible TTS</span>
+                      </button>
+                    </div>
 
-                <div class="form-group hidden" id="settingSearchKeysGroup">
-                  <label for="settingSearchKeysInput" id="settingSearchKeysLabel">Search API Key(s)</label>
-                  <textarea
-                    id="settingSearchKeysInput"
-                    class="form-control"
-                    rows="2"
-                    placeholder="Paste API key(s), comma or newline separated for auto-failover pool"
-                  ></textarea>
-                  <span class="field-hint" id="settingSearchKeysHint"
-                    >Multiple keys form a pool with automatic round-robin and failover on rate limits (429) or quota errors.</span
-                  >
-                </div>
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🔌 Speech / Audio Provider (TTS)</div>
 
-                <div class="form-group">
-                  <label>Auto-Update Upstream Repo</label>
-                  <div class="toggle-row">
-                    <input type="checkbox" id="settingAutoUpdate" checked />
-                    <span>Automatically check for updates from Sanuu7/AndroidHarness</span>
+                      <div class="form-group" id="audioSettingProviderGroup">
+                        <div class="label-with-action-row">
+                          <label for="audioSettingProviderSelect">Speech / Audio Provider (TTS)</label>
+                          <div class="label-row-actions">
+                            <button type="button" class="btn-text-micro" id="audioTestBtn" title="Play a test spoken sample">
+                              🔊 Test Voice
+                            </button>
+                            <button type="button" class="btn-text-micro" id="audioRefreshBtn" title="Refresh available audio models live from provider catalogs">
+                              🔄 Refresh Models
+                            </button>
+                          </div>
+                        </div>
+                        <select id="audioSettingProviderSelect">
+                          <option value="browser">Native Browser Web Speech API (Local &amp; Offline)</option>
+                          <option value="mai">Microsoft MAI Voice (mai-voice-2.1, mai-realtime)</option>
+                          <option value="custom">⚙️ Custom OpenAI-Compatible TTS (Kokoro, XTTS-v2, Piper, Sherpa)</option>
+                          <option value="openai">OpenAI TTS (tts-1 / tts-1-hd)</option>
+                          <option value="gemini">Google Gemini Audio</option>
+                          <option value="elevenlabs">ElevenLabs Voice API</option>
+                        </select>
+                        <span class="field-hint">Voice synthesis and audio playback engine.</span>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="audioSettingModelInput">TTS Audio Model</label>
+                        <select id="audioSettingModelPresetSelect" class="model-preset-select" aria-label="TTS Audio Model Preset"></select>
+                        <input
+                          type="text"
+                          id="audioSettingModelInput"
+                          list="audioSettingDatalist"
+                          placeholder="e.g. tts-1, tts-1-hd, kokoro-82m, xtts_v2, piper-en"
+                        />
+                        <datalist id="audioSettingDatalist"></datalist>
+                        <span class="field-hint">Select a discovered preset or type any model ID.</span>
+                      </div>
+
+                      <div class="form-group audio-custom-field" id="audioSettingBaseUrlGroup">
+                        <label for="audioSettingBaseUrlInput">Custom Audio API Base URL</label>
+                        <input
+                          type="text"
+                          id="audioSettingBaseUrlInput"
+                          placeholder="e.g. http://localhost:8880/v1 or https://api.openai.com/v1"
+                        />
+                        <div class="quick-runtime-chips">
+                          <span class="quick-runtime-chips-label">Quick local presets:</span>
+                          <button type="button" class="chip-btn" data-fill-aud-url="http://localhost:8880/v1">Kokoro TTS (:8880)</button>
+                          <button type="button" class="chip-btn" data-fill-aud-url="http://localhost:5000/v1">Piper / XTTS (:5000)</button>
+                        </div>
+                        <span class="field-hint">Endpoint URL for speech synthesis (defaults to active provider URL).</span>
+                      </div>
+
+                      <div class="form-group" id="audioSettingApiKeyGroup">
+                        <label for="audioSettingApiKeyInput">Audio API Key (Optional)</label>
+                        <input
+                          type="password"
+                          id="audioSettingApiKeyInput"
+                          autocomplete="new-password"
+                          placeholder="Defaults to active provider API Key"
+                        />
+                        <span class="field-hint">Dedicated API key for keyed audio endpoints.</span>
+                      </div>
+
+                      <div class="form-group audio-custom-field" id="audioSettingCustomHeadersGroup">
+                        <label for="audioSettingCustomHeadersInput">Custom Audio HTTP Headers (Optional JSON)</label>
+                        <input
+                          type="text"
+                          id="audioSettingCustomHeadersInput"
+                          placeholder='{"Authorization": "Bearer ...", "xi-api-key": "..."}'
+                        />
+                        <span class="field-hint">Extra HTTP headers sent with audio synthesis calls.</span>
+                      </div>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🎙️ Voice Personality &amp; Audio Output</div>
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="audioSettingVoiceInput">Voice Personality / ID</label>
+                          <input
+                            type="text"
+                            id="audioSettingVoiceInput"
+                            placeholder="e.g. alloy, echo, fable, onyx, nova, shimmer"
+                          />
+                          <span class="field-hint">Speaker name or voice ID identifier.</span>
+                        </div>
+                        <div class="form-group">
+                          <label for="audioSettingFormatSelect">Audio Output Format</label>
+                          <select id="audioSettingFormatSelect">
+                            <option value="mp3" selected>MP3 (Universal Playback)</option>
+                            <option value="opus">Opus (Low Latency / High Efficiency)</option>
+                            <option value="aac">AAC (Stream-Optimized)</option>
+                            <option value="wav">WAV (Uncompressed PCM)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div class="form-group">
+                        <div class="label-with-action-row">
+                          <label for="audioSettingSpeedInput">Speech Speed / Rate</label>
+                          <span class="slider-val-badge" id="audioSettingSpeedBadge">1.00x</span>
+                        </div>
+                        <div class="slider-container">
+                          <input type="range" id="audioSettingSpeedInput" min="0.5" max="2.0" step="0.05" value="1.0" />
+                        </div>
+                        <span class="field-hint">Playback speed multiplier (0.5x to 2.0x).</span>
+                      </div>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title settings-section-title-split">
+                        <span>👂 Speech-to-Text (STT / Voice Input)</span>
+                        <button type="button" class="btn-text-micro" id="audioSttTestBtn" title="Test STT endpoint connectivity">
+                          ⚡ Test STT Endpoint
+                        </button>
+                      </div>
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="audioSettingSttProviderSelect">Speech Recognition Provider</label>
+                          <select id="audioSettingSttProviderSelect">
+                            <option value="browser" selected>Native Web Speech API (Local &amp; Offline)</option>
+                            <option value="mai">Microsoft MAI Transcribe (mai-transcribe-2)</option>
+                            <option value="custom">⚙️ Custom / Local Whisper (/v1/audio/transcriptions)</option>
+                            <option value="openai">OpenAI Whisper (whisper-1)</option>
+                          </select>
+                        </div>
+                        <div class="form-group">
+                          <label for="audioSettingSttModelInput">STT Model Identifier</label>
+                          <select id="audioSettingSttModelPresetSelect" class="model-preset-select" aria-label="STT Model Preset"></select>
+                          <input
+                            type="text"
+                            id="audioSettingSttModelInput"
+                            list="audioSettingSttDatalist"
+                            value="whisper-1"
+                            placeholder="whisper-1 or whisper-large-v3"
+                          />
+                          <datalist id="audioSettingSttDatalist"></datalist>
+                        </div>
+                      </div>
+                      <div class="form-row-2col">
+                        <div class="form-group" id="audioSettingSttBaseUrlGroup">
+                          <label for="audioSettingSttBaseUrlInput">STT Endpoint URL (Optional)</label>
+                          <input type="text" id="audioSettingSttBaseUrlInput" placeholder="Defaults to Audio Base URL" />
+                        </div>
+                        <div class="form-group" id="audioSettingSttApiKeyGroup">
+                          <label for="audioSettingSttApiKeyInput">STT API Key (Optional)</label>
+                          <input type="password" id="audioSettingSttApiKeyInput" autocomplete="new-password" placeholder="Defaults to Audio API Key" />
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                </div>
+
+                  <!-- 5. AUTO & ADAPTIVE ROUTING PANE -->
+                  <div class="settings-tab-pane" id="settingsPaneAdaptive" role="tabpanel" aria-labelledby="settingsTabAdaptive">
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">⚡ Automatic Adaptation &amp; Privacy</div>
+                      <div class="form-group">
+                        <label class="toggle-row" for="settingAutoHealImageErrors">
+                          <input type="checkbox" id="settingAutoHealImageErrors" checked />
+                          <span><strong>Auto-adjust on image model rejection:</strong> When a chat endpoint returns HTTP 400 for an image model, automatically reroute to <code>/v1/images/generations</code>.</span>
+                        </label>
+                        <label class="toggle-row" for="settingAutoDetectPromptIntent">
+                          <input type="checkbox" id="settingAutoDetectPromptIntent" checked />
+                          <span><strong>Auto-detect media prompts in chat:</strong> Automatically route image/video generation requests to media generators and embed rich cards.</span>
+                        </label>
+                        <label class="toggle-row" for="settingAdaptiveFallback">
+                          <input type="checkbox" id="settingAdaptiveFallback" checked />
+                          <span><strong>Resilient multi-provider fallback:</strong> Automatically degrade to backup providers on rate limits or quota caps.</span>
+                        </label>
+                        <label class="toggle-row" for="settingLocalPrivacyLock">
+                          <input type="checkbox" id="settingLocalPrivacyLock" />
+                          <span><strong>🔒 Local-Only Privacy Lock:</strong> Never fail over from custom/local endpoints to public cloud providers.</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🛡️ Fallback &amp; Timeout Policies</div>
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="settingFallbackProviderSelect">Fallback Provider Strategy</label>
+                          <select id="settingFallbackProviderSelect">
+                            <option value="harness" selected>Harness Keyless Pool (Kilo / Pollinations)</option>
+                            <option value="microsoftMai">Microsoft MAI (Foundry)</option>
+                            <option value="pollinations">Pollinations AI (Fast Zero-Key)</option>
+                            <option value="openrouter">OpenRouter Free Tier</option>
+                            <option value="custom">Secondary Custom Provider</option>
+                            <option value="none">Strict: Do Not Fallback (Throw Error Immediately)</option>
+                          </select>
+                          <span class="field-hint">Failover target when active model returns 429, 500, or network timeouts.</span>
+                        </div>
+                        <div class="form-group">
+                          <label for="settingRequestTimeoutInput">Request Timeout (Seconds)</label>
+                          <select id="settingRequestTimeoutInput">
+                            <option value="30">30 Seconds (Fast APIs)</option>
+                            <option value="60">60 Seconds (Standard Cloud)</option>
+                            <option value="120" selected>120 Seconds (Recommended for Local LLMs)</option>
+                            <option value="180">180 Seconds (Heavy Reasoning / 70B Models)</option>
+                            <option value="300">300 Seconds (5 Minutes - Deep vLLM / Ollama Batches)</option>
+                          </select>
+                          <span class="field-hint">Time allowed before aborting or triggering adaptive fallback.</span>
+                        </div>
+                      </div>
+
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="settingMaxRetriesInput">Max Auto-Retry Attempts</label>
+                          <select id="settingMaxRetriesInput">
+                            <option value="0">0 (No retries - fail fast)</option>
+                            <option value="1">1 Retry</option>
+                            <option value="2" selected>2 Retries (Recommended)</option>
+                            <option value="3">3 Retries</option>
+                          </select>
+                        </div>
+                        <div class="form-group">
+                          <label for="settingAutoTruncateOutputCheck">Context Truncation Guard</label>
+                          <label class="toggle-row" for="settingAutoTruncateOutputCheck">
+                            <input type="checkbox" id="settingAutoTruncateOutputCheck" checked />
+                            <span>Auto-prune large command tool outputs to protect custom model context ceiling.</span>
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🔀 Specialized Task Routing (Fast, Vision, Embedding)</div>
+                      <div class="form-group">
+                        <label for="settingFastRouterModelInput">Fast / Router Model Identifier (Optional)</label>
+                        <input
+                          type="text"
+                          id="settingFastRouterModelInput"
+                          placeholder="e.g. kilo-auto/free, qwen2.5-coder:7b, gemini-2.0-flash, gpt-4o-mini"
+                        />
+                        <span class="field-hint">Lightweight model used for intent routing, session naming, and micro-tasks.</span>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="settingVisionModelInput">Multimodal / Vision Model (Optional)</label>
+                        <input
+                          type="text"
+                          id="settingVisionModelInput"
+                          placeholder="e.g. gemini-2.5-flash, qwen2-vl, gpt-4o-mini, llava"
+                        />
+                        <span class="field-hint">Model invoked when images or screenshots are attached to the chat.</span>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="settingEmbeddingModelInput">Codebase Embedding Model (Optional)</label>
+                        <input
+                          type="text"
+                          id="settingEmbeddingModelInput"
+                          placeholder="e.g. text-embedding-3-small, nomic-embed-text, bge-m3"
+                        />
+                        <span class="field-hint">Vector model used for semantic code graph indexing and memory retrieval.</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 6. GENERAL & AUTONOMY PANE -->
+                  <div class="settings-tab-pane" id="settingsPaneGeneral" role="tabpanel" aria-labelledby="settingsTabGeneral">
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🛡️ Permissions &amp; Agent Controls</div>
+                      <div class="form-group">
+                        <label for="settingPermissionSelect">Default Permission Mode</label>
+                        <select id="settingPermissionSelect">
+                          <option value="FULL_AUTO">Full Auto (Run workspace tools automatically)</option>
+                          <option value="CONFIRM_RISKY">Confirm Risky (Prompt on shell &amp; deletion)</option>
+                          <option value="CONFIRM_ALL">Confirm All (Prompt before every tool call)</option>
+                          <option value="FULL_ACCESS">Full Access (Lift sandbox containment on Windows)</option>
+                        </select>
+                      </div>
+
+                      <div class="form-group">
+                        <label class="toggle-row" for="settingAutoContinueQuestions">
+                          <input type="checkbox" id="settingAutoContinueQuestions" checked />
+                          <span>Auto-continue unanswered questions after 5 min with recommended option</span>
+                        </label>
+                        <label class="toggle-row" for="settingAllowSubagents">
+                          <input type="checkbox" id="settingAllowSubagents" checked />
+                          <span>Allow sub-agents (master switch for <code>subagent_run</code>)</span>
+                        </label>
+                        <label class="toggle-row" for="settingShowTodoList">
+                          <input type="checkbox" id="settingShowTodoList" checked />
+                          <span>Show live to-do list during agent execution</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🧠 Global Context Budget &amp; Run Limits</div>
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="settingGlobalContextWindowInput">Default Context Window Ceiling</label>
+                          <select id="settingGlobalContextWindowInput">
+                            <option value="8192">8,192 Tokens (Compact Local)</option>
+                            <option value="16384">16,384 Tokens</option>
+                            <option value="32768">32,768 Tokens</option>
+                            <option value="65536">65,536 Tokens</option>
+                            <option value="128000" selected>128,000 Tokens (Standard Ceiling)</option>
+                            <option value="200000">200,000 Tokens</option>
+                            <option value="1000000">1,000,000 Tokens (1M Ultra-Context)</option>
+                          </select>
+                          <span class="field-hint">Fallback context budget for models without explicit limits.</span>
+                        </div>
+                        <div class="form-group">
+                          <div class="label-with-action-row">
+                            <label for="settingAutoCompactThresholdInput">Auto-Compact Trigger Threshold</label>
+                            <span class="slider-val-badge" id="settingAutoCompactThresholdBadge">80%</span>
+                          </div>
+                          <div class="slider-container">
+                            <input type="range" id="settingAutoCompactThresholdInput" min="50" max="95" step="5" value="80" />
+                          </div>
+                          <span class="field-hint">Automatically compacts older tool history when this % is reached.</span>
+                        </div>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="settingThinkingLevelSelect">Reasoning / Thinking Effort</label>
+                        <select id="settingThinkingLevelSelect">
+                          <option value="off">Off (Standard generation speed)</option>
+                          <option value="low">Low (Quick reasoning sketch)</option>
+                          <option value="medium" selected>Medium (Balanced deep thinking)</option>
+                          <option value="high">High (Deep reasoning budget)</option>
+                          <option value="xhigh">X-High (Extended reasoning for hard tasks)</option>
+                          <option value="max">Max (Maximum provider reasoning effort)</option>
+                        </select>
+                        <span class="field-hint">Passed to reasoning-capable models (OpenRouter, DeepSeek R1, Claude, o1/o3).</span>
+                      </div>
+
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="settingCavemanModeSelect">Reply Verbosity (Caveman Mode)</label>
+                          <select id="settingCavemanModeSelect">
+                            <option value="off" selected>Off (Standard conversational replies)</option>
+                            <option value="lite">Lite (Concise prose, no filler)</option>
+                            <option value="full">Full (Terse fragments, full code accuracy)</option>
+                            <option value="ultra">Ultra (Maximum compression)</option>
+                          </select>
+                        </div>
+                        <div class="form-group">
+                          <label>Memory Folders &amp; Map</label>
+                          <button type="button" class="btn-secondary" id="btnOpenMemoryManager" style="width: 100%;">
+                            🧠 Open Memory Manager &amp; Map
+                          </button>
+                        </div>
+                      </div>
+
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="settingChatSpacingSelect">Chat Spacing</label>
+                          <select id="settingChatSpacingSelect">
+                            <option value="compact">Compact</option>
+                            <option value="default" selected>Default</option>
+                            <option value="comfortable">Comfortable</option>
+                          </select>
+                        </div>
+                        <div class="form-group">
+                          <label for="settingProgressBarStyleSelect">Progress Ring &amp; Meter Style</label>
+                          <select id="settingProgressBarStyleSelect">
+                            <option value="squiggly" selected>Squiggly (Default)</option>
+                            <option value="flat">Flat</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="settingChatLineSpacingInput">Chat Line Spacing (1.2x – 2.0x)</label>
+                          <input type="number" id="settingChatLineSpacingInput" min="1.2" max="2.0" step="0.1" value="1.5" />
+                        </div>
+                        <div class="form-group">
+                          <label for="settingChatSideMarginInput">Chat Side Margin (px)</label>
+                          <input type="number" id="settingChatSideMarginInput" min="4" max="48" step="2" value="16" />
+                        </div>
+                      </div>
+
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="settingMaxRunIterationsInput">Max Agent Iterations / Run</label>
+                          <input type="number" id="settingMaxRunIterationsInput" min="1" max="200" value="60" />
+                          <span class="field-hint">Maximum tool-loop turns per user message before pausing.</span>
+                        </div>
+                        <div class="form-group">
+                          <label for="settingRunTimeoutSecondsInput">Run Time Budget (seconds, 0 = unlimited)</label>
+                          <input type="number" id="settingRunTimeoutSecondsInput" min="0" max="3600" value="0" />
+                          <span class="field-hint">Maximum wall-clock runtime per agent turn before clean stop.</span>
+                        </div>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="settingGlobalCustomInstructionsInput">Global Custom Instructions (Appended to all prompts)</label>
+                        <textarea
+                          id="settingGlobalCustomInstructionsInput"
+                          rows="2"
+                          placeholder="e.g. Always write clean code with typed parameters, follow PowerShell conventions on Windows..."
+                        ></textarea>
+                        <span class="field-hint">Custom persona instructions injected into the system prompt for all agent sessions.</span>
+                      </div>
+
+                      <div class="form-group">
+                        <label for="settingResumePromptInput">Resume Prompt Template</label>
+                        <textarea
+                          id="settingResumePromptInput"
+                          class="form-control"
+                          rows="2"
+                          placeholder="Resume the interrupted task from saved progress. Completed tool results are authoritative..."
+                        ></textarea>
+                        <span class="field-hint">Custom prompt sent when resuming tasks. Leave empty to use built-in default.</span>
+                      </div>
+                    </div>
+
+                    <div class="settings-section-card">
+                      <div class="settings-section-title">🌐 Browser, Shell &amp; Web Search</div>
+                      <div class="form-row-2col">
+                        <div class="form-group">
+                          <label for="settingShellPreference">Default Windows Shell</label>
+                          <select id="settingShellPreference">
+                            <option value="powershell" selected>PowerShell (Recommended)</option>
+                            <option value="cmd">Command Prompt (cmd.exe)</option>
+                          </select>
+                        </div>
+                        <div class="form-group">
+                          <label for="settingWebSearchProvider">Web Search Provider</label>
+                          <select id="settingWebSearchProvider">
+                            <option value="keyless">Keyless Engines (DuckDuckGo, Bing, Brave, Google)</option>
+                            <option value="auto">Auto Fallthrough (Enabled Keyed Providers → Keyless)</option>
+                            <option value="exa">Exa Semantic Search API (Search by Meaning)</option>
+                            <option value="brave">Brave Search API</option>
+                            <option value="tavily">Tavily Search API</option>
+                            <option value="serper">Serper (Google) Search API</option>
+                            <option value="linkup">Linkup AI Search API</option>
+                            <option value="jina">Jina Search API (s.jina.ai)</option>
+                            <option value="langsearch">LangSearch API</option>
+                            <option value="firecrawl">Firecrawl Search API</option>
+                            <option value="marginalia">Marginalia Search (Keyless Independent)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div class="form-group hidden" id="settingSearchKeysGroup">
+                        <label for="settingSearchKeysInput" id="settingSearchKeysLabel">Search API Key(s)</label>
+                        <textarea
+                          id="settingSearchKeysInput"
+                          class="form-control"
+                          rows="2"
+                          placeholder="Paste API key(s), comma or newline separated for auto-failover pool"
+                        ></textarea>
+                        <span class="field-hint" id="settingSearchKeysHint"
+                          >Multiple keys form a pool with automatic round-robin and failover on rate limits (429) or quota errors.</span
+                        >
+                      </div>
+
+                      <div class="form-group">
+                        <label class="toggle-row" for="settingBrowserHeadless">
+                          <input type="checkbox" id="settingBrowserHeadless" checked />
+                          <span><strong>Run Dedicated Browser Headless:</strong> Uncheck to keep a visible Native Edge window open on desktop.</span>
+                        </label>
+                        <label class="toggle-row" for="settingBrowserElevated">
+                          <input type="checkbox" id="settingBrowserElevated" />
+                          <span><strong>Browser Elevated Sandbox Flags:</strong> Disable Chromium sandbox flags for compatibility (weakens isolation).</span>
+                        </label>
+                        <label class="toggle-row" for="settingAutoUpdate">
+                          <input type="checkbox" id="settingAutoUpdate" checked />
+                          <span><strong>Auto-Update Upstream Repo:</strong> Automatically check for updates from Sanuu7/AndroidHarness.</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                </form>
               </div>
-            </form>
+            </div>
           </div>
-          <div class="modal-footer">
-            <button class="btn-secondary" id="cancelSettingsBtn">Cancel</button>
-            <button class="btn-primary" id="saveSettingsBtn">Save Settings</button>
+          <div class="modal-footer settings-modal-footer">
+            <span class="settings-dirty-badge hidden" id="settingsDirtyBadge">Unsaved changes</span>
+            <div class="settings-footer-actions">
+              <button type="button" class="btn-secondary" id="cancelSettingsBtn">Cancel</button>
+              <button type="button" class="btn-primary" id="saveSettingsBtn">Save Settings</button>
+            </div>
           </div>
         </div>
       </div>
@@ -3951,6 +3985,7 @@ tags: [test, automation]
           <div class="lightbox-title-area">
             <span class="lightbox-icon">🖼️</span>
             <span class="lightbox-title" id="lightboxTitle">Image Preview</span>
+            <span class="lightbox-counter hidden" id="lightboxCounter"></span>
           </div>
           <div class="lightbox-actions">
             <button type="button" class="icon-btn-micro" id="lightboxZoomInBtn" title="Zoom In (Ctrl + +)">➕</button>
@@ -3960,8 +3995,87 @@ tags: [test, automation]
             <button type="button" class="icon-btn-micro close-btn" id="lightboxCloseBtn" title="Close (Esc)">✕</button>
           </div>
         </div>
-        <div class="lightbox-img-wrapper" id="lightboxImgWrapper">
-          <img id="lightboxImg" src="" alt="Expanded Preview" />
+        <div class="lightbox-stage">
+          <button type="button" class="lightbox-nav-btn lightbox-nav-prev hidden" id="lightboxPrevBtn" title="Previous photo (←)" aria-label="Previous photo">‹</button>
+          <div class="lightbox-img-wrapper" id="lightboxImgWrapper">
+            <img id="lightboxImg" src="" alt="Expanded Preview" />
+          </div>
+          <button type="button" class="lightbox-nav-btn lightbox-nav-next hidden" id="lightboxNextBtn" title="Next photo (→)" aria-label="Next photo">›</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ GOAL MODE MODAL (/goal) ══════════════ -->
+    <div class="modal-overlay hidden" id="goalModal">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="goalModalTitle">
+        <div class="modal-header">
+          <h3 id="goalModalTitle">🎯 Set Autonomous Goal (/goal)</h3>
+          <button type="button" class="close-modal" id="goalModalClose">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="goalPromptInput">What does "done" look like?</label>
+            <textarea id="goalPromptInput" rows="3" placeholder="Describe the finish line, acceptance criteria, or objective..."></textarea>
+          </div>
+          <div class="form-row-2col">
+            <div class="form-group">
+              <label for="goalTurnLimitInput">Max Turns (1 – 100)</label>
+              <input type="number" id="goalTurnLimitInput" min="1" max="100" value="20" />
+            </div>
+            <div class="form-group">
+              <label for="goalCheckCmdInput">Check Command (Optional)</label>
+              <input type="text" id="goalCheckCmdInput" placeholder="e.g. npm test" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="toggle-row" for="goalKeepImprovingCheck">
+              <input type="checkbox" id="goalKeepImprovingCheck" />
+              <span>Keep improving (spend remaining turns polishing after goal is reached)</span>
+            </label>
+          </div>
+          <div class="form-group" id="goalFocusGroup">
+            <label for="goalImproveFocusInput">Improvement Focus Areas (comma-separated, optional)</label>
+            <input type="text" id="goalImproveFocusInput" placeholder="e.g. tests, accessibility, performance" />
+          </div>
+          <div id="goalHistoryView" class="hidden" style="margin-top: 10px;">
+            <div style="font-weight: 600; margin-bottom: 6px;">Tracked Parts &amp; Check History</div>
+            <div id="goalPartsContainer"></div>
+            <div id="goalChecksContainer" style="max-height: 200px; overflow-y: auto; margin-top: 8px;"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="goalCancelBtn">Close</button>
+          <button type="button" class="btn-primary" id="goalStartBtn">Start Goal</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ MEMORY MANAGER & MAP MODAL ══════════════ -->
+    <div class="modal-overlay hidden" id="memoryManagerModal">
+      <div class="modal-card modal-card-wide" role="dialog" aria-modal="true" aria-labelledby="memoryModalTitle">
+        <div class="modal-header">
+          <h3 id="memoryModalTitle">🧠 Universal Memory Folders &amp; Map</h3>
+          <button type="button" class="close-modal" id="memoryModalClose">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; align-items: center;">
+            <select id="memoryFolderFilter" style="min-width: 150px;"></select>
+            <input type="text" id="memoryNewFolderInput" placeholder="New folder name" style="max-width: 160px;" />
+            <button type="button" class="btn-secondary btn-sm" id="memoryCreateFolderBtn">+ Folder</button>
+            <button type="button" class="btn-secondary btn-sm" id="memoryToggleMapBtn">🕸️ Memory Map</button>
+            <button type="button" class="btn-secondary btn-sm" id="memoryBulkMoveBtn" disabled>Move Selected</button>
+            <button type="button" class="btn-danger btn-sm" id="memoryBulkDeleteBtn" disabled>Delete Selected</button>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 140px 1fr auto; gap: 6px; margin-bottom: 10px;">
+            <input type="text" id="memoryAddContentInput" placeholder="New fact, preference, or world-book lore..." />
+            <input type="text" id="memoryAddKeywordsInput" placeholder="Trigger words (comma)" />
+            <label style="display: flex; align-items: center; gap: 4px; font-size: 12px;">
+              <input type="checkbox" id="memoryAddWorldBookCheck" /> Only when triggered
+            </label>
+            <button type="button" class="btn-primary btn-sm" id="memoryAddEntryBtn">Add</button>
+          </div>
+          <div id="memoryMapContainer" class="hidden" style="border: 1px solid var(--border-color); border-radius: 8px; padding: 8px; margin-bottom: 10px; background: var(--surface-panel);"></div>
+          <div id="memoryListContainer" style="max-height: 320px; overflow-y: auto;"></div>
         </div>
       </div>
     </div>

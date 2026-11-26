@@ -300,6 +300,20 @@ export function createMediaRouter({ toolRegistry } = {}) {
         return res.json(data);
       }
 
+      if (provider === 'agnes') {
+        const map = new Map();
+        OPENAI_IMAGE_MODELS.filter(m => String(m.id).startsWith('agnes-image')).forEach(m => map.set(m.id, m));
+        const data = {
+          provider: 'agnes',
+          updatedAt: new Date().toISOString(),
+          source: 'agnes-curated',
+          note: 'Agnes AI · OpenAI-compatible gateway (uses IMAGE_API_KEY / IMAGE_API_BASE)',
+          imageModels: Array.from(map.values()),
+        };
+        imgModelsCacheMap.set(provider, { at: now, data });
+        return res.json(data);
+      }
+
       // Default / Auto
       const data = {
         provider: 'auto',
