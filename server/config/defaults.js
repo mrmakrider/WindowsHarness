@@ -9,18 +9,43 @@
 // client returns this placeholder unchanged.
 export const REDACTED_SECRET = '•••set•••';
 
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// Read a value from the workspace .env file when it is not already present in
+// process.env. This keeps shared gateway credentials (e.g. Agnes / OpenAI-compat
+// keys) usable regardless of how the server process is launched.
+function dotEnvValue(name) {
+  if (process.env[name]) return process.env[name];
+  try {
+    const file = join(process.cwd(), '.env');
+    if (!existsSync(file)) return '';
+    for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (m && m[1] === name) {
+        let v = m[2].trim();
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+        return v;
+      }
+    }
+  } catch { /* ignore */ }
+  return '';
+}
+
 export const DEFAULT_SETTINGS = {
   activeProvider: 'harness',
   activeModel: 'kilo-auto/free',
   permissionMode: 'FULL_AUTO', // 'CONFIRM_ALL' | 'CONFIRM_RISKY' | 'FULL_AUTO' | 'FULL_ACCESS'
   agentMode: 'CODE', // 'CODE' | 'ARCHITECT' | 'ASK' | 'DEBUG'
   conversationType: 'auto', // 'auto' | 'chat' | 'image' | 'video' | 'audio'
+  defaultImageProvider: 'mai',
   adaptiveMediaRouting: {
     enabled: true,
     autoDetectPromptIntent: true,
     autoHealImageModelErrors: true,
     autoHealImageErrors: true,
     adaptiveFallback: true,
+    localPrivacyLock: false,
     fallbackProvider: 'harness',
     fallbackModel: 'kilo-auto/free',
     requestTimeoutSeconds: 120,
@@ -29,12 +54,12 @@ export const DEFAULT_SETTINGS = {
     visionModel: '',
     embeddingModel: '',
     autoTruncateLargeOutput: true,
-    defaultImageProvider: 'auto',
+    defaultImageProvider: 'mai',
     defaultVideoProvider: 'auto',
   },
   imageGen: {
-    provider: 'auto',
-    model: 'agnes-image-2.5-flash',
+    provider: 'mai',
+    model: 'microsoft/mai-image-2.7-flash',
     apiBase: '',
     apiKey: '',
     customHeaders: '',
@@ -81,6 +106,7 @@ export const DEFAULT_SETTINGS = {
     thinkingLevel: 'medium',
     customInstructions: '',
   },
+  maxRunIterations: 60,
   currentWorkspace: process.cwd(),
   workspaceHistory: [process.cwd()],
   thinkingLevel: 'medium', // 'off' | 'low' | 'medium' | 'high'
@@ -95,10 +121,24 @@ export const DEFAULT_SETTINGS = {
   allowSubagents: true, // Master switch: enable or block subagent execution
   disabledSkills: [], // Disabled skill IDs list (upstream SkillsScreen parity)
   resumePrompt: '', // Custom prompt sent when resuming tasks (upstream #88)
-  webSearchProvider: 'keyless', // 'keyless' | 'brave' | 'tavily'
+  cavemanMode: 'off', // 'off' | 'lite' | 'full' | 'ultra' (upstream Caveman reply modes)
+  learnedContextLimits: {}, // { "providerId|model": number } learned from overflow rejections (#143)
+  chatLayout: {
+    spacing: 'default', // 'compact' | 'default' | 'comfortable'
+    lineSpacing: 1.5,
+    sideMargin: 16,
+  },
+  progressBarStyle: 'squiggly', // 'squiggly' | 'flat'
+  webSearchProvider: 'keyless', // 'keyless' | 'auto' | 'brave' | 'tavily' | 'exa' | 'serper' | 'linkup' | 'jina' | 'langsearch' | 'firecrawl' | 'marginalia'
   searchKeys: {
     brave: [],
     tavily: [],
+    exa: [],
+    serper: [],
+    linkup: [],
+    jina: [],
+    langsearch: [],
+    firecrawl: [],
   },
   providers: {
     custom: {
@@ -111,7 +151,7 @@ export const DEFAULT_SETTINGS = {
       customHeaders: '',
       temperature: 0.2,
       contextWindow: 128000,
-      maxTokens: 4096,
+      maxTokens: 16384,
       topP: 0.95,
       supportsTools: true,
       stream: true,
@@ -302,6 +342,25 @@ export const DEFAULT_SETTINGS = {
         { id: 'o3-mini', name: 'o3-mini', category: 'Reasoning' },
       ],
     },
+    agnes: {
+      id: 'agnes',
+      name: 'Agnes AI (OpenAI-Compatible Gateway)',
+      type: 'OPENAI_COMPAT',
+      baseUrl: 'https://apihub.agnes-ai.com/v1',
+      apiKey: dotEnvValue('AGNES_API_KEY') || dotEnvValue('IMAGE_API_KEY'),
+      defaultModel: 'agnes-3.0-pro',
+      contextWindow: 128000,
+      maxTokens: 8192,
+      temperature: 0.3,
+      supportsTools: true,
+      stream: true,
+      models: [
+        { id: 'agnes-3.0-pro', name: 'Agnes 3.0 Pro', category: 'Reasoning', note: 'Gateway · reasoning' },
+        { id: 'agnes-3.0-flash', name: 'Agnes 3.0 Flash', category: 'Fast', note: 'Gateway' },
+        { id: 'agnes-2.5-pro', name: 'Agnes 2.5 Pro', category: 'General', note: 'Gateway' },
+        { id: 'agnes-2.5-flash', name: 'Agnes 2.5 Flash', category: 'Fast', note: 'Gateway' },
+      ],
+    },
     anthropic: {
       id: 'anthropic',
       name: 'Anthropic Claude',
@@ -399,7 +458,7 @@ export const DEFAULT_SETTINGS = {
     },
     microsoftMai: {
       id: 'microsoftMai',
-      name: 'Microsoft MAI (Foundry / Azure AI Inference)',
+      name: 'Microsoft MAI (Foundry / Thinking, Code, Cyber)',
       type: 'OPENAI_COMPAT',
       baseUrl: '', // resolved from env MAI_FOUNDRY_ENDPOINT at call time
       apiKey: '',
@@ -447,7 +506,7 @@ export const DEFAULT_SETTINGS = {
           id: 'mai-image-2.7',
           name: 'MAI Image 2.7',
           category: 'Image',
-          note: 'Text-to-image · routes to image handler',
+          note: 'Text-to-image · routes to image studio',
         },
         {
           id: 'mai-voice-2.1',

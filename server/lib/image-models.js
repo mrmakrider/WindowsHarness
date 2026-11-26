@@ -182,6 +182,8 @@ export const OPENAI_IMAGE_MODELS = [
   { id: 'dall-e-3', name: 'DALL-E 3', author: 'OpenAI', note: 'High Detail & Prompt Adherence' },
   { id: 'dall-e-2', name: 'DALL-E 2', author: 'OpenAI', note: 'Fast Standard' },
   { id: 'agnes-image-2.5-flash', name: 'Agnes Image 2.5 Flash', author: 'Agnes Gateway', note: 'Adaptive High-Speed' },
+  { id: 'agnes-image-2.1-flash', name: 'Agnes Image 2.1 Flash', author: 'Agnes Gateway', note: 'Fast' },
+  { id: 'agnes-image-2.0-flash', name: 'Agnes Image 2.0 Flash', author: 'Agnes Gateway', note: 'Fast' },
   { id: 'flux-2-dev', name: 'FLUX.2 Dev Gateway', author: 'OpenAI-Compatible Gateway', note: 'Custom Endpoint' },
   {
     id: 'sdxl-lightning',
@@ -214,6 +216,8 @@ export const AUTO_IMAGE_MODELS = [
   },
   { id: 'sdxl-lightning', name: 'SDXL-Lightning (Fast SDXL)', author: 'ByteDance', note: 'Ultra-Fast' },
   { id: 'agnes-image-2.5-flash', name: 'Agnes Image 2.5 Flash', author: 'Adaptive Gateway', note: 'Adaptive' },
+  { id: 'agnes-image-2.1-flash', name: 'Agnes Image 2.1 Flash', author: 'Adaptive Gateway', note: 'Fast' },
+  { id: 'agnes-image-2.0-flash', name: 'Agnes Image 2.0 Flash', author: 'Adaptive Gateway', note: 'Fast' },
   {
     id: 'microsoft/mai-image-2.7',
     name: 'MAI Image 2.7 (Microsoft AI Web)',

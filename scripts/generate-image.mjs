@@ -290,7 +290,12 @@ async function providerOpenAICompat(prompt, opts) {
     if (opts.steps) payload.steps = opts.steps;
     if (opts.cfgScale) payload.guidance_scale = opts.cfgScale;
     if (opts.negativePrompt) payload.negative_prompt = opts.negativePrompt;
-    if (opts.seed !== undefined && opts.seed !== -1 && opts.seed !== null) payload.seed = opts.seed;
+    // Some OpenAI-compatible/Agnes gateways reject seeds outside -1..999.
+    // Omit any out-of-range or non-integer seed so the provider picks its own.
+    if (opts.seed !== undefined && opts.seed !== null && opts.seed !== -1
+      && Number.isInteger(opts.seed) && opts.seed >= 0 && opts.seed <= 999) {
+      payload.seed = opts.seed;
+    }
     if (opts.sampler && opts.sampler !== "auto") payload.sampler_name = opts.sampler;
     if (opts.format) payload.output_format = opts.format;
 
@@ -428,6 +433,59 @@ async function providerCustomVideo(prompt, opts) {
       return { buffer: buf, url: "", note: `Custom Video b64 (${opts.model})` };
     }
     throw new Error("No video url or binary returned by custom video endpoint");
+  } finally {
+    done();
+  }
+}
+
+// Agnes video generator (OpenAI-compatible async task API).
+// POST /v1/videos -> { video_id }; then poll GET /agnesapi?video_id=..&model_name=..
+// See https://wiki.agnes-ai.com/en/docs/agnes-video-25
+async function providerAgnesVideo(prompt, opts) {
+  const base = (process.env.IMAGE_API_BASE || process.env.VIDEO_API_BASE || "https://apihub.agnes-ai.com/v1").replace(/\/+$/, "");
+  const key = process.env.IMAGE_API_KEY || process.env.VIDEO_API_KEY;
+  if (!key) throw new Error("IMAGE_API_KEY env var required for Agnes video provider");
+  const host = base.replace(/\/v1$/, "");
+  const headers = { "content-type": "application/json", authorization: "Bearer " + key };
+  const seconds = String(opts.durationSeconds || opts.duration || 5);
+  const resRaw = (opts.resolution || "720p").toLowerCase();
+  const size = resRaw === "1080p" ? "1080P" : resRaw === "2k" ? "2K" : resRaw === "1k" ? "1K" : "720P";
+  const payload = { model: opts.model, prompt, mode: "text", seconds, size, aspect_ratio: "16:9" };
+  if (opts.seed != null) payload.seed = opts.seed;
+
+  const { signal, done } = timedSignal(300000);
+  try {
+    let createResp = null;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      createResp = await fetch(`${host}/v1/videos`, { method: "POST", headers, body: JSON.stringify(payload), signal });
+      if (createResp.ok) break;
+      const t = await createResp.text();
+      if (createResp.status === 503 && attempt < 5) {
+        await new Promise(r => setTimeout(r, 8000));
+        continue;
+      }
+      throw new Error(`Agnes video create failed HTTP ${createResp.status}: ${t.slice(0, 300)}`);
+    }
+    const createJson = await createResp.json();
+    const videoId = createJson.video_id || createJson.id || createJson.task_id;
+    if (!videoId) throw new Error("No video_id returned by Agnes video API: " + JSON.stringify(createJson).slice(0, 200));
+
+    const pollUrl = `${host}/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=${encodeURIComponent(opts.model)}`;
+    let result = null;
+    for (let i = 0; i < 90; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      const pr = await fetch(pollUrl, { headers, signal });
+      const pt = await pr.text();
+      let pj; try { pj = JSON.parse(pt); } catch { continue; }
+      const status = String(pj.status || pj.state || "").toLowerCase();
+      if (status === "completed" || status === "success" || status === "succeeded" || pj.url) { result = pj; break; }
+      if (status === "failed" || status === "error") throw new Error("Agnes video task failed: " + pt.slice(0, 300));
+    }
+    if (!result) throw new Error("Agnes video generation timed out");
+    const videoUrl = result.url || result.video_url || result.data?.[0]?.url;
+    if (!videoUrl) throw new Error("No video url in Agnes response: " + JSON.stringify(result).slice(0, 200));
+    const buf = await fetchBuffer(videoUrl);
+    return { buffer: buf, url: videoUrl, note: `Agnes Video (${opts.model})` };
   } finally {
     done();
   }
@@ -673,16 +731,20 @@ async function main() {
   const modelArg = argString(args.model, "");
 
   // Auto-resolve provider if set to "auto"
+  const POLLINATIONS_AUTO_SET = new Set(["flux", "flux-realism", "flux-anime", "flux-3d", "flux-pro", "turbo", "any-dark", "sana"]);
   if (provider === "auto" || !provider) {
-    if (modelArg && (modelArg.includes("microsoft/mai") || modelArg.includes("mai-image") || modelArg.includes("mai-"))) {
+    const lowModel = modelArg.toLowerCase();
+    if (modelArg && (lowModel.includes("microsoft/mai") || lowModel.includes("mai-image") || lowModel.includes("mai-"))) {
       provider = "mai";
+    } else if (modelArg && POLLINATIONS_AUTO_SET.has(lowModel)) {
+      provider = "pollinations";
     } else if (modelArg && (modelArg.startsWith("@cf/") || Object.keys(CF_IMAGE_MODELS).includes(modelArg)) && process.env.CF_API_TOKEN && process.env.CF_ACCOUNT_ID) {
       provider = "cloudflare";
-    } else if (modelArg && (modelArg.includes("gemini") || modelArg.includes("imagen")) && process.env.GEMINI_API_KEY) {
+    } else if (modelArg && (lowModel.includes("gemini") || lowModel.includes("imagen")) && process.env.GEMINI_API_KEY) {
       provider = "gemini";
-    } else if (modelArg && (modelArg.includes("stability") || modelArg.includes("hf-")) && process.env.HF_TOKEN) {
+    } else if (modelArg && (lowModel.includes("stability") || lowModel.includes("hf-") || lowModel.includes("black-forest-labs/")) && process.env.HF_TOKEN) {
       provider = "huggingface";
-    } else if (process.env.IMAGE_API_KEY || (modelArg && (modelArg.includes("agnes") || modelArg.includes("dall-e") || modelArg.includes("openai")))) {
+    } else if (process.env.IMAGE_API_KEY || (modelArg && (lowModel.includes("agnes") || lowModel.includes("dall-e") || lowModel.includes("openai")) && (process.env.IMAGE_API_KEY || process.env.IMAGE_API_BASE))) {
       provider = "openai-compat";
     } else if (process.env.CF_API_TOKEN && process.env.CF_ACCOUNT_ID) {
       provider = "cloudflare";
@@ -692,7 +754,9 @@ async function main() {
   }
 
   if (videoProvider === "auto" || !videoProvider) {
-    if (modelArg && modelArg.includes("veo") && process.env.GEMINI_API_KEY) {
+    if (modelArg && modelArg.includes("agnes-video")) {
+      videoProvider = "agnes";
+    } else if (modelArg && modelArg.includes("veo") && process.env.GEMINI_API_KEY) {
       videoProvider = "gemini";
     } else if (process.env.FAL_KEY) {
       videoProvider = "fal";
@@ -715,6 +779,7 @@ async function main() {
   const VIDEO_PROVIDER_FN = {
     custom: providerCustomVideo,
     "openai-compat": providerCustomVideo,
+    agnes: providerAgnesVideo,
     fal: providerFalVideo,
     gemini: providerGeminiVideo,
   };
@@ -728,7 +793,10 @@ async function main() {
       provider === "gemini" ? GEMINI_IMAGE_MODEL :
       provider === "huggingface" ? "stabilityai/stable-diffusion-xl-base-1.0" :
       provider === "mai" ? MAI_API_DEFAULT_MODEL : "flux");
-  const defaultVideoModel = videoProvider === "gemini" ? GEMINI_VIDEO_MODEL : "fal-ai/ltx-video/v2/text-to-video";
+  const defaultVideoModel =
+    videoProvider === "gemini" ? GEMINI_VIDEO_MODEL :
+    videoProvider === "agnes" ? "agnes-video-2.5-flash" :
+    "fal-ai/ltx-video/v2/text-to-video";
   const opts = {
     prompt,
     provider,
