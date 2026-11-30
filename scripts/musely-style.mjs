@@ -362,14 +362,18 @@ async function main() {
   if (negative) console.log(`negative: ${negative}`);
   console.log("");
 
-  // ── Fallback chain (a reliability layer Musely does NOT have) ─────────────
+  // ── Fallback chain (verified working providers only) ──────────────────────
+  // Tested 2026-11-30:
+  //   • openai-compat / agnes-image-2.5-flash — WORKS (AgnesAI gateway, keyed)
+  //   • pollinations / flux                          — WORKS (free keyless, rate-limited ~4/min, transient 503)
+  // Disabled (tested, do NOT auto-use):
+  //   • gemini        — free-tier image quota = 0 (429) unless billing linked
+  //   • cloudflare    — no CF_API_TOKEN / CF_ACCOUNT_ID configured
+  //   • huggingface   — no HF_TOKEN configured
+  //   • mai (CLI)     — requires MAI_FOUNDRY creds (web-session variant only)
   const FREE_PROVIDER_CHAIN = [
+    { provider: "openai-compat", model: "agnes-image-2.5-flash" },
     { provider: "pollinations", model: "flux" },
-    { provider: "cloudflare", model: "flux-2-dev" },
-    { provider: "huggingface", model: "stabilityai/stable-diffusion-xl-base-1.0" },
-    { provider: "gemini", model: "gemini-2.5-flash-image" },
-    { provider: "openai-compat", model: "dall-e-3" },
-    { provider: "mai", model: "microsoft/mai-image-2.7" },
   ];
   let chain;
   if (provider) {

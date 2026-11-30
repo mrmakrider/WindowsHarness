@@ -306,14 +306,26 @@ async function providerOpenAICompat(prompt, opts) {
       signal,
     });
     if (!res.ok && res.status === 400) {
-      // Retry without response_format if rejected by older/strict backends
-      delete payload.response_format;
-      res = await fetch(endpoint, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
-        signal,
-      });
+      // Some OpenAI-compatible/Agnes gateways reject unsupported fields.
+      // Gracefully retry: drop whichever field the 400 error names.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const errBody400 = (await res.text()).slice(0, 400);
+        if (/response_format/i.test(errBody400) && payload.response_format !== undefined) {
+          delete payload.response_format;
+        } else if (/negative_prompt/i.test(errBody400) && payload.negative_prompt !== undefined) {
+          // AgnesAI "text image queue" does not support negative_prompt
+          delete payload.negative_prompt;
+        } else {
+          break; // no recognizable field to drop — keep this response
+        }
+        res = await fetch(endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+          signal,
+        });
+        if (res.ok) break;
+      }
     }
   } catch (netErr) {
     if (isExplicitCustom) {
