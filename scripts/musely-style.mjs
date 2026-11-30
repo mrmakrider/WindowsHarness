@@ -161,15 +161,31 @@ function parsePromptTokens(prompt) {
   return found;
 }
 
+// ── Prompt assembly (Musely's actual "snippet template" pattern) ───────────
+// Replicates the exact templates returned by Musely's /api/tools/config:
+//   ScenarioPrompt: "A high-quality, detailed, and aesthetically pleasing image of"
+//   Overall Style   -> "in the style of [userInput]."
+//   Shot Type       -> "This is a [userInput] of the subject."
+//   Lighting Style  -> "The scene is illuminated with [userInput]."
+//   Camera Angle    -> "The image is shot from a [userInput]."
+//   Color Scheme    -> "The image features a [userInput] color scheme."
+//   Things to Avoid -> "--no [userInput]" (negative prompt)
+const SCENARIO_PROMPT = "A high-quality, detailed, and aesthetically pleasing image of";
+
 function buildPrompt(rawPrompt, style, tokens) {
-  const parts = [rawPrompt.trim()];
-  if (style) parts.push(style.prompt);
-  if (tokens.lighting.length) parts.push(tokens.lighting.join(", ") + " lighting");
-  if (tokens.camera.length) parts.push("camera: " + tokens.camera.join(", "));
-  if (tokens.color.length) parts.push("color palette: " + tokens.color.join(", "));
-  return parts.filter(Boolean).join(", ");
+  const parts = [SCENARIO_PROMPT];
+  // primary subject (raw prompt) — paste verbatim
+  parts.push(rawPrompt.trim());
+  // style preset → "in the style of <style>."
+  if (style) parts.push(`in the style of ${style.label}.`);
+  // advanced token → snippet templates
+  if (tokens.lighting.length) parts.push(`The scene is illuminated with ${tokens.lighting.join(", ")}.`);
+  if (tokens.camera.length) parts.push(`The image is shot from a ${tokens.camera.join(", ")}.`);
+  if (tokens.color.length) parts.push(`The image features a ${tokens.color.join(", ")} color scheme.`);
+  return parts.filter(Boolean).join(" ");
 }
 
+// Negative prompt: Musely uses `--no <things to avoid>` (plus preset negatives).
 function buildNegative(userNegative, style) {
   const parts = [];
   if (style?.negative) parts.push(style.negative);
@@ -346,16 +362,32 @@ async function main() {
   if (negative) console.log(`negative: ${negative}`);
   console.log("");
 
-  const pushArgs = (seed) => {
+  // ── Fallback chain (a reliability layer Musely does NOT have) ─────────────
+  const FREE_PROVIDER_CHAIN = [
+    { provider: "pollinations", model: "flux" },
+    { provider: "cloudflare", model: "flux-2-dev" },
+    { provider: "huggingface", model: "stabilityai/stable-diffusion-xl-base-1.0" },
+    { provider: "gemini", model: "gemini-2.5-flash-image" },
+    { provider: "openai-compat", model: "dall-e-3" },
+    { provider: "mai", model: "microsoft/mai-image-2.7" },
+  ];
+  let chain;
+  if (provider) {
+    chain = [{ provider, model: model || "" }, ...FREE_PROVIDER_CHAIN.filter((p) => p.provider !== provider)];
+  } else {
+    chain = FREE_PROVIDER_CHAIN;
+  }
+
+  const pushArgs = (seed, prov, mdl) => {
     const a = [
       "--prompt", finalPrompt,
-      "--provider", provider,
-      "--model", model,
+      "--provider", prov,
       "--width", String(width),
       "--height", String(height),
       "--seed", String(seed),
       "--out", path.join(outDir, `v${seed}.png`),
     ];
+    if (mdl) a.push("--model", mdl);
     if (negative) a.push("--negative-prompt", negative);
     return a;
   };
@@ -367,15 +399,24 @@ async function main() {
   const results = [];
   for (let i = 0; i < seedSpace.length; i++) {
     const seed = seedSpace[i];
-    process.stdout.write(`  [${i + 1}/${seedSpace.length}] generating seed ${seed} ... `);
-    try {
-      const res = await runGenerate(pushArgs(seed));
-      const f = res.file;
-      const size = fs.statSync(path.join(ROOT, f)).size;
-      results.push({ seed, file: f, abs: path.join(ROOT, f), size, promptUsed: finalPrompt });
-      console.log(`ok (${(size / 1024).toFixed(0)} KB)`);
-    } catch (e) {
-      console.log(`FAILED: ${e.message}`);
+    let used = null;
+    for (const cand of chain) {
+      process.stdout.write(`  [${i + 1}/${seedSpace.length}] generating seed ${seed} via ${cand.provider}${cand.model ? "/" + cand.model : ""} ... `);
+      try {
+        const res = await runGenerate(pushArgs(seed, cand.provider, cand.model));
+        const f = res.file;
+        const size = fs.statSync(path.join(ROOT, f)).size;
+        results.push({ seed, file: f, abs: path.join(ROOT, f), size, promptUsed: finalPrompt, provider: cand.provider, model: cand.model || res.model });
+        used = cand;
+        console.log(`ok (${(size / 1024).toFixed(0)} KB)`);
+        break;
+      } catch (e) {
+        console.log(`FAILED: ${e.message}`);
+        await sleep(1500);
+      }
+    }
+    if (!used) {
+      console.error(`  ✗ all providers failed for seed ${seed}`);
     }
     if (i < seedSpace.length - 1) await new Promise((r) => setTimeout(r, 800));
   }
