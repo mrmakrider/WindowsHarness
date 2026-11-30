@@ -43,6 +43,30 @@ Styles: `photo`, `wildlife`, `product`, `editorial`, `cinematic`, `portrait`,
 `landscape`, `logo`, `concept`, `wallpaper`. Run
 `node scripts/bing-brief.mjs --list-styles`.
 
+## 1b. Musely-mode (wrapper — replicates Musely.ai's product layer)
+
+`scripts/musely-style.mjs` reproduces the *product layer* that sites like
+Musely.ai add on top of raw diffusion models — no website required. It composes
+with the providers below (free keyless Pollinations by default) and performs:
+
+1. **Prompt tokenizing** — probes for lighting / camera / color tokens
+   (Musely's "Advanced Settings" dropdowns) and injects them as control text.
+2. **Style-preset injection** — 12+ curated presets (photorealistic, anime,
+   watercolor, 3D, line-art, cyberpunk, steampunk, fantasy, vintage-photo,
+   minimalist-icon, oil-painting, digital-painting) appended to the prompt +
+   a matching negative prompt.
+3. **Multi-variation** — 4 images by default from a common seed space.
+4. **Best-of selection** — largest file (detail/entropy) is flagged `best`.
+5. **2K/4K upscale path** — re-renders the best variation at 2048×2048 via
+   the provider (`--target 2k|4k`), or via a local upscaler if
+   `UPSCALE_API_BASE` is set.
+
+```powershell
+node scripts/musely-style.mjs --prompt "a red-eyed tree frog on a dewy leaf" `
+  --style photorealistic --variations 4 --target 2k --provider pollinations --model flux
+node scripts/musely-style.mjs --list-styles   # list the 12+ presets
+```
+
 ## 2. Programmatic generators (API-based · automatable)
 
 Use these when you need images produced without a human in the loop.
