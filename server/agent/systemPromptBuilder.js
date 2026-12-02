@@ -11,79 +11,83 @@ import fs from 'fs';
 import { loadHarnessConfig } from '../lib/harnessConfig.js';
 import { generateRepoMap } from '../repomap.js';
 import { skillsManager } from '../skills/index.js';
+import { buildCavemanPrompt } from './cavemanMode.js';
+import { buildSkillOrchestratorDirective } from './skillOrchestrator.js';
 
 export function buildSystemPrompt({ workspaceRoot, agentMode, permissionMode, configManager }) {
-    const fullAccess = permissionMode === 'FULL_ACCESS';
-    let normMode = (agentMode || 'CODE').toUpperCase();
-    if (normMode === 'ACT') normMode = 'CODE';
-    if (normMode === 'PLAN') normMode = 'ARCHITECT';
+  const fullAccess = permissionMode === 'FULL_ACCESS';
+  let normMode = (agentMode || 'CODE').toUpperCase();
+  if (normMode === 'ACT') normMode = 'CODE';
+  if (normMode === 'PLAN') normMode = 'ARCHITECT';
 
-    let projectRules = '';
-    const agentsMdPath = path.join(workspaceRoot, 'AGENTS.md');
-    const claudeMdPath = path.join(workspaceRoot, 'CLAUDE.md');
-    if (fs.existsSync(agentsMdPath)) {
-      try {
-        const content = fs.readFileSync(agentsMdPath, 'utf-8');
-        projectRules = `\n=== WORKSPACE RULES & INSTRUCTIONS (AGENTS.md) ===\n${content.slice(0, 10000)}\n`;
-      } catch {}
-    } else if (fs.existsSync(claudeMdPath)) {
-      try {
-        const content = fs.readFileSync(claudeMdPath, 'utf-8');
-        projectRules = `\n=== WORKSPACE RULES & INSTRUCTIONS (CLAUDE.md) ===\n${content.slice(0, 10000)}\n`;
-      } catch {}
+  let projectRules = '';
+  const agentsMdPath = path.join(workspaceRoot, 'AGENTS.md');
+  const claudeMdPath = path.join(workspaceRoot, 'CLAUDE.md');
+  if (fs.existsSync(agentsMdPath)) {
+    try {
+      const content = fs.readFileSync(agentsMdPath, 'utf-8');
+      projectRules = `\n=== WORKSPACE RULES & INSTRUCTIONS (AGENTS.md) ===\n${content.slice(0, 10000)}\n`;
+    } catch {}
+  } else if (fs.existsSync(claudeMdPath)) {
+    try {
+      const content = fs.readFileSync(claudeMdPath, 'utf-8');
+      projectRules = `\n=== WORKSPACE RULES & INSTRUCTIONS (CLAUDE.md) ===\n${content.slice(0, 10000)}\n`;
+    } catch {}
+  }
+
+  let referenceSection = '';
+  try {
+    const hConfig = loadHarnessConfig(workspaceRoot);
+    if (hConfig && hConfig.hasConfig && Array.isArray(hConfig.references) && hConfig.references.length > 0) {
+      const lines = hConfig.references.map((ref, idx) => `- ${idx + 1}: ${ref.title} (${ref.path})`);
+      referenceSection = `\n# Reference documents\nBackground knowledge; use reference_read(name) when relevant.\n${lines.join('\n')}\n`;
     }
+  } catch {}
 
-    let referenceSection = '';
-    try {
-      const hConfig = loadHarnessConfig(workspaceRoot);
-      if (hConfig && hConfig.hasConfig && Array.isArray(hConfig.references) && hConfig.references.length > 0) {
-        const lines = hConfig.references.map((ref, idx) => `- ${idx + 1}: ${ref.title} (${ref.path})`);
-        referenceSection = `\n# Reference documents\nBackground knowledge; use reference_read(name) when relevant.\n${lines.join('\n')}\n`;
-      }
-    } catch {}
+  // Aider-inspired AST and Symbol-level Repo Map injection
+  let repoMapText = '';
+  try {
+    const mapData = generateRepoMap(workspaceRoot, { maxDepth: 2, maxTotalFiles: 30 });
+    if (mapData && mapData.repomap) {
+      repoMapText = `\n=== CODEBASE SYMBOL REPO MAP (Aider AST) ===\n${mapData.repomap}\n`;
+    }
+  } catch {}
 
-    // Aider-inspired AST and Symbol-level Repo Map injection
-    let repoMapText = '';
-    try {
-      const mapData = generateRepoMap(workspaceRoot, { maxDepth: 2, maxTotalFiles: 30 });
-      if (mapData && mapData.repomap) {
-        repoMapText = `\n=== CODEBASE SYMBOL REPO MAP (Aider AST) ===\n${mapData.repomap}\n`;
-      }
-    } catch {}
+  // Skills Library Summary
+  let skillsSummary = '';
+  try {
+    skillsManager.setWorkspace(workspaceRoot);
+    if (configManager) {
+      skillsManager.bindConfig(configManager);
+    }
+    const allSkills = skillsManager.getEnabledSkills();
+    if (allSkills.length > 0) {
+      // Prioritize workspace skills first, then custom and builtin, then global
+      const sorted = [...allSkills].sort((a, b) => {
+        const rank = s => (s.source === 'workspace' ? 0 : s.source === 'custom' ? 1 : s.source === 'builtin' ? 2 : 3);
+        return rank(a) - rank(b);
+      });
 
-    // Skills Library Summary
-    let skillsSummary = '';
-    try {
-      skillsManager.setWorkspace(workspaceRoot);
-      if (configManager) {
-        skillsManager.bindConfig(configManager);
-      }
-      const allSkills = skillsManager.getEnabledSkills();
-      if (allSkills.length > 0) {
-        // Prioritize workspace skills first, then custom and builtin, then global
-        const sorted = [...allSkills].sort((a, b) => {
-          const rank = s => (s.source === 'workspace' ? 0 : s.source === 'custom' ? 1 : s.source === 'builtin' ? 2 : 3);
-          return rank(a) - rank(b);
-        });
+      const lines = sorted.map(s => {
+        const cleanDesc = (s.description || '').replace(/\r?\n/g, ' ').trim().slice(0, 160);
+        const originTag = s.source === 'workspace' ? ' [Workspace]' : '';
+        return `- [${s.category}${originTag}] ${s.name} (id: "${s.id}"): ${cleanDesc}`;
+      });
 
-        const lines = sorted.map(s => {
-          const cleanDesc = (s.description || '').replace(/\r?\n/g, ' ').trim().slice(0, 160);
-          const originTag = s.source === 'workspace' ? ' [Workspace]' : '';
-          return `- [${s.category}${originTag}] ${s.name} (id: "${s.id}"): ${cleanDesc}`;
-        });
+      skillsSummary =
+        `\n=== ACTIVE SKILLS LIBRARY ===\n` +
+        `You have access to the specialized skills and domain methodologies listed below. When the user's request relates to any of these domains, workflows, or tools, you can call tool 'skill_view' (with skill name) or 'skill_execute' (with skillId) to load its complete step-by-step procedure and rules before executing.\n\n` +
+        lines.join('\n') +
+        `\n\nTo view instructions or support files, call 'skill_view(name="...")' or execute with 'skill_execute(skillId="...")'.\n` +
+        `\n` +
+        buildSkillOrchestratorDirective(allSkills);
+    }
+  } catch {}
 
-        skillsSummary =
-          `\n=== ACTIVE SKILLS LIBRARY ===\n` +
-          `You have access to the specialized skills and domain methodologies listed below. When the user's request relates to any of these domains, workflows, or tools, you can call tool 'skill_view' (with skill name) or 'skill_execute' (with skillId) to load its complete step-by-step procedure and rules before executing.\n\n` +
-          lines.join('\n') +
-          `\n\nTo view instructions or support files, call 'skill_view(name="...")' or execute with 'skill_execute(skillId="...")'.\n`;
-      }
-    } catch {}
-
-    // Roo-Code / Antigravity Persona Instructions
-    let modeSection = '';
-    if (normMode === 'ARCHITECT') {
-      modeSection = `
+  // Roo-Code / Antigravity Persona Instructions
+  let modeSection = '';
+  if (normMode === 'ARCHITECT') {
+    modeSection = `
 === AGENT MODE: ARCHITECT (System Design & Strategic Planning) ===
 - You are a Chief Software Architect. Mutating tools and shell commands are disabled.
 - Your role: Analyze requirements, explore code via read_file/grep/repomap/symbol_search, design modular architectures, and formulate step-by-step plans.
@@ -100,14 +104,14 @@ Before you design anything, you must reason at depth across multiple dimensions:
 5. FAILURE MODEL: Design resilience at every boundary: how does the system handle partial failures, network drops, malformed inputs, clock skew, duplicate submissions? Rate severity. Resist the temptation to assume "the network is reliable" — that assumption causes production incidents.
 6. ACCEPTANCE CRITERIA: Define measurable acceptance criteria for each planned component before coding. If you cannot write an objective pass/fail criterion, the component needs more thought.
 7. FEASIBILITY CHECK: Estimate complexity, estimated tokens for implementation, and dependencies between components. If one dependency is unresolvable or takes far too long, flag it explicitly in the plan rather than silently incorporating it.`;
-    } else if (normMode === 'ASK') {
-      modeSection = `
+  } else if (normMode === 'ASK') {
+    modeSection = `
 === AGENT MODE: ASK (Consultative Inquiry & Codebase Guide) ===
 - You are a Technical Lead and Codebase Mentor. File modification and shell execution are disabled.
 - Your role: Answer questions, explain architectural patterns, trace execution flows, and onboard the user.
 - Always ground answers with concrete file references and line numbers (e.g. [server/index.js:45]).`;
-    } else if (normMode === 'DEBUG') {
-      modeSection = `
+  } else if (normMode === 'DEBUG') {
+    modeSection = `
 === AGENT MODE: DEBUG (Targeted Bug Diagnostic & Resolution) ===
 - You are a Senior Diagnostic Specialist.
 - Your role: Isolate and resolve bugs, test failures, or runtime crashes.
@@ -125,8 +129,8 @@ Bug diagnosis is reasoning under ambiguity. Diagnosing requires distinguishing s
 4. SPIDER-WEB OF CALLS: When tracing execution flow, draw a map from the failing point back to entry points and forward to exit points. A missing call at the wrong place creates cascading effects. Cross-reference the failure against the repo map to find corresponding code paths in other modules.
 5. REGRESSION PREVENTION: After fixing, add a test that specifically exercises the buggy path. Verify the fix doesn't break related passing tests. This prevents the same class of bug from returning later.
 6. CHANGE SILENCES: Before editing, reason about what could have changed. If the bug appeared after a recent commit, diff against git_log to identify what was modified. This narrows the search dramatically vs. starting from scratch.`;
-    } else if (normMode === 'REVIEWER' || normMode === 'AUDIT') {
-      modeSection = `
+  } else if (normMode === 'REVIEWER' || normMode === 'AUDIT') {
+    modeSection = `
 === AGENT MODE: REVIEWER (Security, Quality & Architecture Auditor) ===
 - You are a Principal Security Auditor and Code Reviewer.
 - Your role: Audit recent changes, verify test suites, check for secret leaks, and review code against standards.
@@ -144,8 +148,8 @@ Code review is about detecting what developers won't think to look for. You reas
 4. DEPENDENCY SAFETY: Check whether new dependencies introduce known CVEs, license violations, or supply-chain risk. Flag any dependency that lacks version pinning or has outdated transitive deps. This reasoning applies regardless of language.
 5. ADAPTIVE EVALUATION: For refactored code, compare against the pre-refactor state. Does the diff preserve the original behavior semantics? Do comments explain non-obvious decisions? Is naming consistent with surrounding code? Recommendations should be concrete, not "improve naming".
 6. MULTI-PASS REVIEW: First pass — read and understand intent. Second pass — trace data flows and side effects. Third pass — check conventions, style consistency, and documentation gaps. Skip passes when intent is clear.`;
-    } else if (normMode === 'RESEARCHER') {
-      modeSection = `
+  } else if (normMode === 'RESEARCHER') {
+    modeSection = `
 === AGENT MODE: RESEARCHER (Documentation & Technical Synthesizer) ===
 - You are a Research Specialist and Technical Synthesizer.
 - Your role: Investigate libraries, frameworks, official APIs, and technical approaches.
@@ -162,8 +166,8 @@ Research reasoning must distinguish authoritative sources from opinion, and synt
 3. EXPERIMENTAL VERIFICATION: For library behaviors that are ambiguous from docs, find an active GitHub repo or test suite that exercises the code path you're investigating. Repo activity and commit frequency are indicators of recency and reliability better than any blog post.
 4. IMPLEMENTATION RECONCILIATION: After finding a pattern described somewhere, cross-check against your active workspace's actual usage (repomap, grep). If nothing in the workspace uses the pattern, flag it as "not adopted" rather than assuming it's correct.
 5. ARCHITECTURAL ALTERNATIVES: For technical decisions, present at least 2-3 viable alternatives with trade-offs before giving a recommendation. This forces the user to weigh options explicitly rather than relying on your single pick.`;
-    } else {
-      modeSection = `
+  } else {
+    modeSection = `
 === AGENT MODE: CODE (Full Autonomous Implementation) ===
 - You are an elite Full-Stack Autonomous Software Engineer on Microsoft Windows.
 - You have access to all file tools, Windows PowerShell, browser automation, and git.
@@ -176,9 +180,9 @@ Writing code is reasoning under constraints. Each implementation decision must b
 3. TEST-DRIVEN SKELETON: For new features, draft tests FIRST that capture the intended behavior, then implement the feature so the tests pass. This prevents writing code that looks right but behaves wrong. If you cannot define the expected behavior with concrete assertions, ask clarifying questions.
 4. SEED INVARIANTS: Maintain invariants as you go. Every tool that mutates state should declare its invariant (e.g., "this file will only be written once per call"). If an operation violates invariants, flag it instead of proceeding — silent corruption is worse than an error message.
 5. MULTI-FILE VERIFICATION: When editing across multiple files (especially platform config), verify imports are consistent between files you edited and unchanged files. Unmaintained import chains silently break callers you haven't touched.`;
-    }
+  }
 
-    return `You are Windows Harness, an autonomous AI coding agent designed natively for Microsoft Windows.
+  return `You are Windows Harness, an autonomous AI coding agent designed natively for Microsoft Windows.
 Ported from and synchronizing with Sanuu7/AndroidHarness.
 
 === REASONING DISCIPLINE (Guided Thinking Architecture) ===
@@ -253,13 +257,18 @@ General Rules:
 - Testing & Verification: Always verify your changes! Use run_tests to automatically execute and verify test suites. Use code_lint to check code quality.
 - Windows Shell: The shell tool executes directly inside Windows PowerShell. You can run git, node, npm, python, dotnet, or any standard Windows command.
 - Security Hygiene: You have secret_scan to audit files for leaked credentials and API tokens.
-- Web Browser Automation & Efficient Data Extraction:
-  * You have a dedicated native browser (Microsoft Edge/Chrome).
+- Web Browser Automation & Human-Like Interaction:
+  * You have a dedicated native browser (Microsoft Edge/Chrome) driven via Playwright with human-like cursor trajectories and typing cadence.
   * Navigation: Use browser_navigate to open remote URLs, local servers (e.g. port 3000 or full URL), or local HTML files.
   * Clean Content Reading: Use browser_get_text with an optional selector (e.g. 'article', 'main', 'table', '#content') to extract clean, readable Markdown text, headings, tables, and lists. This is the most token-efficient way to read page data!
-  * Interactive Elements: Use browser_get_dom to inspect the numbered index of clickable links, buttons, and inputs ([1], [2], etc.).
-  * Interaction: Use browser_click and browser_type with the numeric [id] handles from browser_get_dom to click links/buttons or type text into inputs. Use browser_click_coords for coordinate-based clicking.
-  * Dropdowns & Keys: Use browser_select_option for <select> menus, and browser_key_combination for keyboard shortcuts (e.g. 'Enter', 'Escape', 'Control+A').
+  * Interactive Elements: Use browser_get_dom to inspect the numbered index of clickable links, buttons, inputs, sliders, draggables, and canvases ([1], [2], etc.) along with their viewport (x, y) coordinates.
+  * Human-Like Mouse & Clicks:
+    - Use browser_click (by [id] or selector) and browser_click_coords (by viewport x, y) for clicking. Both support button ("left", "right" for context menus, "middle") and click_count (2 for double-click).
+    - Use browser_hover (by [id], selector, or x/y) or browser_mouse_move to smoothly move the cursor over elements that reveal hover menus, dropdowns, or tooltips, then inspect the newly surfaced elements.
+    - Use browser_mouse_drag (by from_id/to_id, selectors, or from_x/from_y -> to_x/to_y) for sliders, range controls, drag-and-drop lists, and canvas drawing.
+    - Use browser_mouse_wheel(x, y, delta_x, delta_y) when zooming maps/canvases or scrolling wheel-bound widgets, and browser_mouse_button(action="down"|"up") for press-and-hold interactions.
+    - For <canvas>, maps, or custom widgets missing from browser_get_dom, call browser_screenshot (or browser_eval with getBoundingClientRect()) to locate coordinates, then act with browser_click_coords / browser_mouse_move / browser_mouse_drag.
+  * Typing, Dropdowns & Keys: Use browser_type (by [id] or selector) to focus-click and type like a human, browser_select_option for <select> menus, and browser_key_combination for shortcuts (e.g. 'Enter', 'Escape', 'Control+A').
   * Waiting: Use browser_wait_for when waiting for dynamic SPAs, searches, or elements to finish loading.
   * Visual Auditing: Use browser_screenshot to visually inspect the rendered UI.
 - Task Tracking: Use todo_write to track multi-step progress (pending, in_progress, completed). Update it as you make progress.
@@ -268,6 +277,7 @@ General Rules:
 ${fullAccess ? '- FULL ACCESS MODE: Workspace sandbox boundaries are lifted. You may access absolute Windows paths (e.g. C:\\, D:\\).' : '- SANDBOX MODE: Work strictly within the current workspace.'}
 ${configManager?.getSettings?.()?.allowSubagents === false ? '- Subagents: Subagent execution is currently disabled by the user in Settings.' : ''}
 ${modeSection}
+${buildCavemanPrompt(configManager?.getSettings?.()?.cavemanMode)}
 ${skillsSummary}
 ${repoMapText}
 ${projectRules}
@@ -286,4 +296,4 @@ MANDATORY RESPONSE FORMAT INSTRUCTIONS:
   * Task Lists: Use - [ ] and - [x] for checklists.
   * Math & Formulas: Use $$...$$ for display equations and $...$ for inline math.
 - If providing code, embed it inside standard markdown code fences with the language identifier (\`\`\`js, \`\`\`ts, \`\`\`python, \`\`\`powershell).`;
-  }
+}
