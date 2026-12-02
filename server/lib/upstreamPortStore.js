@@ -88,7 +88,9 @@ export function renderManifest(report, opts = {}) {
     lines.push('| --- | --- | --- | --- |');
     for (const c of relevant) {
       const files = c.portWorthyFiles && c.portWorthyFiles.length ? c.portWorthyFiles.slice(0, 3).join(', ') : '';
-      lines.push(`| \`${c.sha?.slice(0, 7)}\` | ${(c.title || '').replace(/\|/g, '\\|')} | ${c.relevance}% | ${files} |`);
+      lines.push(
+        `| \`${c.sha?.slice(0, 7)}\` | ${(c.title || '').replace(/\|/g, '\\|')} | ${c.relevance}% | ${files} |`,
+      );
     }
     lines.push('');
   }

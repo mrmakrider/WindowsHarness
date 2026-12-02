@@ -55,9 +55,7 @@ async function main() {
   console.log('Highest-relevance port-worthy commits:');
   if (summary.topRelevant.length) {
     for (const c of summary.topRelevant.slice(0, 10)) {
-      console.log(
-        `  ${c.sha?.slice(0, 7)}  ${String(c.relevance).padStart(3)}%  ${c.title || ''}`,
-      );
+      console.log(`  ${c.sha?.slice(0, 7)}  ${String(c.relevance).padStart(3)}%  ${c.title || ''}`);
     }
   } else {
     console.log('  (none — mirror is up to date or all commits are Android-only)');
@@ -76,7 +74,7 @@ async function main() {
   console.log('re-implement its behavior in the Node/Windows stack.');
 }
 
-main().catch((err) => {
+main().catch(err => {
   console.error('Triage failed:', err.message);
   process.exit(1);
 });

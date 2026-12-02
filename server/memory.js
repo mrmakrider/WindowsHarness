@@ -17,11 +17,72 @@ import { getUserDataDir } from './lib/userIdentity.js';
  *  - Relevance uses a deterministic token-overlap score so retrieval is
  *    stable and unit-testable (no external embeddings required).
  */
+export const BUILTIN_MEMORY_FOLDERS = Object.freeze(['profile', 'preference', 'project', 'decision', 'fact']);
+const MAX_CUSTOM_FOLDERS = 50;
+const MAX_FOLDER_NAME = 40;
+const MAX_KEYWORDS = 12;
+const MAX_KEYWORD_LEN = 40;
+
+const GRAPH_STOPWORDS = new Set(
+  'about,after,again,also,always,because,been,before,being,could,does,doing,each,every,from,have,having,into,just,like,made,make,more,most,much,must,never,only,other,over,same,should,some,such,than,that,their,them,then,there,these,they,thing,things,this,those,through,uses,using,very,want,wants,were,what,when,where,which,while,will,with,would,your,user,users,prefers,prefer'.split(
+    ',',
+  ),
+);
+
+export function normalizeKeywords(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : String(raw || '')
+        .split(/[,;\n]+/);
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    const clean = String(item || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^[.!?]+|[.!?]+$/g, '')
+      .slice(0, MAX_KEYWORD_LEN);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_KEYWORDS) break;
+  }
+  return out;
+}
+
+export function keywordHitsQuery(keywords = [], query = '') {
+  if (!Array.isArray(keywords) || keywords.length === 0 || !query) return 0;
+  const lower = String(query).toLowerCase();
+  let hits = 0;
+  for (const kw of keywords) {
+    const k = String(kw || '').trim().toLowerCase();
+    if (!k) continue;
+    const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?<![a-z0-9_])${escaped}(?![a-z0-9_])`, 'i');
+    if (re.test(lower)) hits++;
+  }
+  return hits;
+}
+
+export function normalizeFolderName(raw, fallback = 'fact') {
+  const clean = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return fallback;
+  const lower = clean.toLowerCase();
+  const singular = lower.endsWith('s') ? lower.slice(0, -1) : lower;
+  if (BUILTIN_MEMORY_FOLDERS.includes(lower)) return lower;
+  if (BUILTIN_MEMORY_FOLDERS.includes(singular)) return singular;
+  return clean.replace(/,/g, '').slice(0, MAX_FOLDER_NAME);
+}
+
 class PersistentAgentMemory {
   constructor(dataDir = null, opts = {}) {
     this.dataDir = dataDir || getUserDataDir(process.cwd());
     this.memoryFile = path.join(this.dataDir, 'memory.json');
+    this.foldersFile = path.join(this.dataDir, 'memory-folders.json');
     this.entries = [];
+    this.folderMeta = {}; // folderKey -> { name, allowedAgents: string[] }
     // Optional cap on total entries (0/undefined = unlimited). When exceeded the
     // least-important, oldest entries are evicted first.
     this.maxEntries = opts.maxEntries || Number(process.env.MEMORY_MAX_ENTRIES) || 0;
@@ -38,7 +99,7 @@ class PersistentAgentMemory {
     }
   }
 
-  /** Load entries from disk. Corrupt/partial data is tolerated. */
+  /** Load entries + folder metadata from disk. Corrupt/partial data is tolerated. */
   load() {
     try {
       if (fs.existsSync(this.memoryFile)) {
@@ -51,6 +112,14 @@ class PersistentAgentMemory {
     } catch (e) {
       this.entries = [];
     }
+    try {
+      if (fs.existsSync(this.foldersFile)) {
+        const parsed = JSON.parse(fs.readFileSync(this.foldersFile, 'utf-8'));
+        if (parsed && typeof parsed === 'object') this.folderMeta = parsed;
+      }
+    } catch {
+      this.folderMeta = {};
+    }
     if (!this.entries.length) this.ensureFile();
   }
 
@@ -59,6 +128,7 @@ class PersistentAgentMemory {
     try {
       if (!fs.existsSync(this.dataDir)) fs.mkdirSync(this.dataDir, { recursive: true });
       fs.writeFileSync(this.memoryFile, JSON.stringify(this.entries, null, 2), 'utf-8');
+      fs.writeFileSync(this.foldersFile, JSON.stringify(this.folderMeta, null, 2), 'utf-8');
     } catch (e) {
       // Fail soft: never crash the agent because memory could not persist.
     }
@@ -100,12 +170,25 @@ class PersistentAgentMemory {
    * @param {number} [opts.importance] 1 (low) .. 5 (critical). Default 3.
    * @param {string} [opts.scope]     Workspace path the memory applies to.
    */
-  add({ content, tags = [], importance = 3, scope = null, section = 'shared' } = {}) {
+  add({
+    content,
+    tags = [],
+    importance = 3,
+    scope = null,
+    section = 'shared',
+    folder = 'fact',
+    keywords = [],
+    onlyWhenTriggered = false,
+    pinned = false,
+  } = {}) {
     if (!content || typeof content !== 'string') {
       return { error: 'Memory content must be a non-empty string.' };
     }
     const importanceNum = Math.max(1, Math.min(5, Number(importance) || 3));
     const sectionName = ['chat', 'code', 'shared'].includes(section) ? section : 'shared';
+    const folderName = normalizeFolderName(folder, 'fact');
+    const cleanKeywords = normalizeKeywords(keywords);
+    this._ensureCustomFolder(folderName);
     const entry = {
       id: this._nextId(),
       content: content.slice(0, 2000),
@@ -113,6 +196,10 @@ class PersistentAgentMemory {
       importance: importanceNum,
       scope: scope || null,
       section: sectionName,
+      folder: folderName,
+      keywords: cleanKeywords,
+      onlyWhenTriggered: Boolean(onlyWhenTriggered),
+      pinned: Boolean(pinned),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       refCount: 0,
@@ -133,6 +220,14 @@ class PersistentAgentMemory {
     if (typeof patch.importance === 'number') {
       e.importance = Math.max(1, Math.min(5, patch.importance));
     }
+    if (typeof patch.folder === 'string') {
+      e.folder = normalizeFolderName(patch.folder, e.folder || 'fact');
+      this._ensureCustomFolder(e.folder);
+    }
+    if (patch.keywords !== undefined) e.keywords = normalizeKeywords(patch.keywords);
+    if (typeof patch.onlyWhenTriggered === 'boolean') e.onlyWhenTriggered = patch.onlyWhenTriggered;
+    if (typeof patch.pinned === 'boolean') e.pinned = patch.pinned;
+    if (['chat', 'code', 'shared'].includes(patch.section)) e.section = patch.section;
     e.updatedAt = new Date().toISOString();
     this.saveFile();
     return { success: true, entry: e };
@@ -151,7 +246,10 @@ class PersistentAgentMemory {
    * Recall the most relevant memories for a query.
    * Scoring = tag match bonus + content token-overlap + importance/recency.
    */
-  recall(query = '', { limit = 5, scope = null, minImportance = 1, section = null } = {}) {
+  recall(
+    query = '',
+    { limit = 5, scope = null, minImportance = 1, section = null, folder = null, agentId = null, tokenBudget = 0, respectWorldBook = false } = {},
+  ) {
     if (this.entries.length === 0) return { success: true, results: [] };
     const queryTerms = this._tokenize(query);
 
@@ -160,7 +258,21 @@ class PersistentAgentMemory {
         // Scope filter (only if a scope was requested).
         if (scope && e.scope && e.scope !== scope) return null;
         if (section && e.section !== section) return null;
+        const entryFolder = e.folder || 'fact';
+        if (folder && entryFolder.toLowerCase() !== String(folder).trim().toLowerCase()) return null;
         if (e.importance < minImportance) return null;
+
+        // Folder agent scoping (if folder is limited to specific agents)
+        const fMeta = this.folderMeta[entryFolder.toLowerCase()];
+        if (agentId && Array.isArray(fMeta?.allowedAgents) && fMeta.allowedAgents.length > 0) {
+          if (!fMeta.allowedAgents.includes(agentId)) return null;
+        }
+
+        const kwHits = keywordHitsQuery(e.keywords || [], query);
+        // World-book mode (#11ac5f62): keep out of auto-recalled prompt until trigger words match
+        if (respectWorldBook && e.onlyWhenTriggered && kwHits === 0) {
+          return null;
+        }
 
         const contentTerms = this._tokenize(e.content);
         const contentOverlap = this._overlap(queryTerms, contentTerms);
@@ -175,14 +287,29 @@ class PersistentAgentMemory {
           }
         }
 
+        const pinBoost = e.pinned ? 5.0 : 0;
+        const triggerBoost = kwHits * 3.5;
         const recencyScore = this._recency(e.createdAt); // 0..1
-        const score = contentOverlap * 1.0 + tagBonus * 1.4 + recencyScore * 0.2 + e.importance * 0.3;
-        return { entry: e, score };
+        const score =
+          pinBoost + triggerBoost + contentOverlap * 1.0 + tagBonus * 1.4 + recencyScore * 0.2 + e.importance * 0.3;
+        return { entry: e, score, triggerMatched: kwHits > 0 };
       })
       .filter(Boolean)
       .sort((a, b) => b.score - a.score);
 
-    const results = scored.slice(0, limit).map(s => {
+    const selected = [];
+    let usedTokens = 0;
+    for (const s of scored) {
+      if (selected.length >= limit) break;
+      const estTokens = Math.ceil((s.entry.content.length + 32) / 4);
+      if (tokenBudget > 0 && selected.length > 0 && usedTokens + estTokens > tokenBudget) {
+        continue;
+      }
+      usedTokens += estTokens;
+      selected.push(s);
+    }
+
+    const results = selected.map(s => {
       const e = s.entry;
       return {
         id: e.id,
@@ -191,6 +318,11 @@ class PersistentAgentMemory {
         importance: e.importance,
         scope: e.scope,
         section: e.section || 'shared',
+        folder: e.folder || 'fact',
+        keywords: e.keywords || [],
+        onlyWhenTriggered: Boolean(e.onlyWhenTriggered),
+        pinned: Boolean(e.pinned),
+        triggerMatched: s.triggerMatched,
         createdAt: e.createdAt,
         score: Math.round(s.score * 100) / 100,
       };
@@ -208,11 +340,12 @@ class PersistentAgentMemory {
     return { success: true, results };
   }
 
-  /** List all entries, optionally filtered by tag. */
-  list({ tag = null, limit = 100, section = null } = {}) {
+  /** List all entries, optionally filtered by tag, section, or folder. */
+  list({ tag = null, limit = 100, section = null, folder = null } = {}) {
     let out = [...this.entries].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     if (tag) out = out.filter(e => e.tags.includes(tag));
     if (section) out = out.filter(e => e.section === section);
+    if (folder) out = out.filter(e => (e.folder || 'fact').toLowerCase() === String(folder).trim().toLowerCase());
     return out.slice(0, limit).map(e => ({
       id: e.id,
       content: e.content,
@@ -220,9 +353,170 @@ class PersistentAgentMemory {
       importance: e.importance,
       scope: e.scope,
       section: e.section || 'shared',
+      folder: e.folder || 'fact',
+      keywords: e.keywords || [],
+      onlyWhenTriggered: Boolean(e.onlyWhenTriggered),
+      pinned: Boolean(e.pinned),
       createdAt: e.createdAt,
       refCount: e.refCount || 0,
     }));
+  }
+
+  _ensureCustomFolder(folderName) {
+    const key = String(folderName || '').toLowerCase();
+    if (!key || BUILTIN_MEMORY_FOLDERS.includes(key)) return;
+    if (!this.folderMeta[key]) {
+      const customCount = Object.keys(this.folderMeta).filter(k => !BUILTIN_MEMORY_FOLDERS.includes(k)).length;
+      if (customCount >= MAX_CUSTOM_FOLDERS) return;
+      this.folderMeta[key] = { name: folderName, allowedAgents: [] };
+    }
+  }
+
+  listFolders() {
+    const counts = new Map();
+    for (const b of BUILTIN_MEMORY_FOLDERS) counts.set(b, { name: b, builtin: true, count: 0, allowedAgents: [] });
+    for (const [k, meta] of Object.entries(this.folderMeta)) {
+      if (!counts.has(k)) {
+        counts.set(k, {
+          name: meta.name || k,
+          builtin: BUILTIN_MEMORY_FOLDERS.includes(k),
+          count: 0,
+          allowedAgents: Array.isArray(meta.allowedAgents) ? meta.allowedAgents : [],
+        });
+      } else if (Array.isArray(meta.allowedAgents)) {
+        counts.get(k).allowedAgents = meta.allowedAgents;
+      }
+    }
+    for (const e of this.entries) {
+      const f = (e.folder || 'fact').toLowerCase();
+      if (!counts.has(f)) counts.set(f, { name: e.folder || f, builtin: false, count: 0, allowedAgents: [] });
+      counts.get(f).count += 1;
+    }
+    return Array.from(counts.values());
+  }
+
+  createFolder(rawName, allowedAgents = []) {
+    const name = normalizeFolderName(rawName, '');
+    if (!name) return { error: 'Folder name is required.' };
+    const key = name.toLowerCase();
+    if (BUILTIN_MEMORY_FOLDERS.includes(key)) return { error: `"${name}" is already a built-in folder.` };
+    const customCount = Object.keys(this.folderMeta).filter(k => !BUILTIN_MEMORY_FOLDERS.includes(k)).length;
+    if (!this.folderMeta[key] && customCount >= MAX_CUSTOM_FOLDERS) {
+      return { error: `Maximum of ${MAX_CUSTOM_FOLDERS} custom folders reached.` };
+    }
+    this.folderMeta[key] = {
+      name,
+      allowedAgents: Array.isArray(allowedAgents) ? allowedAgents.map(a => String(a).trim()).filter(Boolean) : [],
+    };
+    this.saveFile();
+    return { success: true, folder: this.folderMeta[key] };
+  }
+
+  deleteFolder(rawName, { moveTo = 'fact', deleteEntries = false } = {}) {
+    const key = String(rawName || '').trim().toLowerCase();
+    if (!key || BUILTIN_MEMORY_FOLDERS.includes(key)) {
+      return { error: 'Cannot delete a built-in folder.' };
+    }
+    if (deleteEntries) {
+      this.entries = this.entries.filter(e => (e.folder || 'fact').toLowerCase() !== key);
+    } else {
+      const target = normalizeFolderName(moveTo, 'fact');
+      for (const e of this.entries) {
+        if ((e.folder || 'fact').toLowerCase() === key) e.folder = target;
+      }
+    }
+    delete this.folderMeta[key];
+    this.saveFile();
+    return { success: true };
+  }
+
+  moveEntries(ids = [], targetFolder = 'fact') {
+    const idSet = new Set((Array.isArray(ids) ? ids : []).map(Number));
+    const folder = normalizeFolderName(targetFolder, 'fact');
+    this._ensureCustomFolder(folder);
+    let moved = 0;
+    for (const e of this.entries) {
+      if (idSet.has(e.id)) {
+        e.folder = folder;
+        e.updatedAt = new Date().toISOString();
+        moved++;
+      }
+    }
+    if (moved > 0) this.saveFile();
+    return { success: true, moved, folder };
+  }
+
+  deleteEntries(ids = []) {
+    const idSet = new Set((Array.isArray(ids) ? ids : []).map(Number));
+    const before = this.entries.length;
+    this.entries = this.entries.filter(e => !idSet.has(e.id));
+    const removed = before - this.entries.length;
+    if (removed > 0) this.saveFile();
+    return { success: true, removed };
+  }
+
+  /**
+   * Build a Memory Map graph (#139) grouping entries by folder hubs and linking
+   * memories that share trigger words or significant topic words.
+   */
+  buildGraph() {
+    const folders = this.listFolders().filter(f => f.count > 0);
+    const hubs = folders.map((f, idx) => ({ id: f.name.toLowerCase(), name: f.name, count: f.count, index: idx }));
+    const hubByKey = new Map(hubs.map(h => [h.id, h.index]));
+
+    const nodes = this.entries.map((e, i) => ({
+      index: i,
+      id: e.id,
+      content: e.content,
+      folder: e.folder || 'fact',
+      keywords: e.keywords || [],
+      pinned: Boolean(e.pinned),
+      importance: e.importance || 3,
+      hubIndex: hubByKey.get((e.folder || 'fact').toLowerCase()) ?? 0,
+    }));
+
+    if (nodes.length < 2) return { hubs, nodes, links: [] };
+
+    const topicSets = this.entries.map(e => {
+      const words = String(e.content || '')
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(w => w.length >= 4 && !GRAPH_STOPWORDS.has(w) && !/^\d+$/.test(w))
+        .map(w => (w.length > 5 && w.endsWith('s') ? w.slice(0, -1) : w));
+      return new Set(words);
+    });
+    const kwSets = this.entries.map(e => new Set((e.keywords || []).map(k => k.toLowerCase())));
+
+    const links = [];
+    const seenPairs = new Set();
+    for (let i = 0; i < nodes.length; i++) {
+      const scored = [];
+      for (let j = 0; j < nodes.length; j++) {
+        if (i === j) continue;
+        let sharedTopic = 0;
+        for (const w of topicSets[i]) if (topicSets[j].has(w)) sharedTopic++;
+        let sharedKw = 0;
+        for (const k of kwSets[i]) if (kwSets[j].has(k)) sharedKw++;
+        if (sharedTopic === 0 && sharedKw === 0) continue;
+        const union = Math.max(1, topicSets[i].size + topicSets[j].size - sharedTopic);
+        const strength = Math.min(1, sharedTopic / union + (sharedKw > 0 ? 0.45 + 0.1 * (sharedKw - 1) : 0));
+        if (strength >= 0.14) {
+          scored.push({ j, strength, why: sharedKw > 0 ? 'keyword' : 'topic' });
+        }
+      }
+      scored.sort((a, b) => b.strength - a.strength);
+      for (const s of scored.slice(0, 3)) {
+        const a = Math.min(i, s.j);
+        const b = Math.max(i, s.j);
+        const pairKey = `${a}:${b}`;
+        if (!seenPairs.has(pairKey)) {
+          seenPairs.add(pairKey);
+          links.push({ a, b, strength: Math.round(s.strength * 100) / 100, why: s.why });
+        }
+      }
+    }
+
+    return { hubs, nodes, links };
   }
 
   stats() {

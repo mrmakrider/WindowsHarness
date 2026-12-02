@@ -48,11 +48,9 @@ export class KeyedLock {
       });
     };
 
-    next = prev
-      .then(run)
-      .finally(() => {
-        if (this.chains.get(key) === next) this.chains.delete(key);
-      });
+    next = prev.then(run).finally(() => {
+      if (this.chains.get(key) === next) this.chains.delete(key);
+    });
 
     this.chains.set(key, next);
     return next;

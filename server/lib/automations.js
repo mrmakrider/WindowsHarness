@@ -1,18 +1,120 @@
 // server/lib/automations.js
 // Schedule/event-triggered agent runs — a lightweight mirror of Manus "Automations".
-// Supports three schedule kinds:
+// Supports schedule kinds:
 //   - interval: run every `everyMs` milliseconds
+//   - hourly:   run every N hours (or every hour at minute M)
 //   - daily:    run at a local time "HH:MM" each day
+//   - cron:     standard 5-field cron expression ("m h dom mon dow")
 //   - once:     run at a fixed ISO timestamp, then stop
 //
-// The scheduler core is pure and unit-testable; the server injects a `fire`
-// handler that actually starts an agent run. Persistence is a JSON file.
+// Also includes `parseNaturalSchedule` (AI-assisted/deterministic schedule planner)
+// and occurrence-safe overlap protection. Persistence is a JSON file.
 
 import fs from 'fs';
 import path from 'path';
 
-function pad2(n) {
-  return String(n).padStart(2, '0');
+function matchCronField(expr, val) {
+  const s = String(expr || '*').trim();
+  if (s === '*') return true;
+  for (const part of s.split(',')) {
+    const stepSplit = part.split('/');
+    const base = stepSplit[0];
+    const step = stepSplit[1] ? parseInt(stepSplit[1], 10) : 1;
+    if (!Number.isFinite(step) || step <= 0) continue;
+    if (base === '*') {
+      if (val % step === 0) return true;
+    } else if (base.includes('-')) {
+      const [lo, hi] = base.split('-').map(Number);
+      if (val >= lo && val <= hi && (val - lo) % step === 0) return true;
+    } else if (parseInt(base, 10) === val) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function computeNextCronRun(cronExpr, fromMs = Date.now()) {
+  const fields = String(cronExpr || '').trim().split(/\s+/);
+  if (fields.length !== 5) return null;
+  const [minF, hourF, domF, monF, dowF] = fields;
+  const cursor = new Date(fromMs);
+  cursor.setSeconds(0, 0);
+  cursor.setMinutes(cursor.getMinutes() + 1);
+  // Scan up to 31 days ahead (44,640 minutes)
+  for (let i = 0; i < 44640; i++) {
+    if (
+      matchCronField(minF, cursor.getMinutes()) &&
+      matchCronField(hourF, cursor.getHours()) &&
+      matchCronField(domF, cursor.getDate()) &&
+      matchCronField(monF, cursor.getMonth() + 1) &&
+      matchCronField(dowF, cursor.getDay())
+    ) {
+      return cursor.getTime();
+    }
+    cursor.setMinutes(cursor.getMinutes() + 1);
+  }
+  return null;
+}
+
+/**
+ * Deterministic natural-language schedule planner ("every weekday at 9am",
+ * "every 2 hours", "daily at 18:30", "every 15 minutes", "cron 0 9 * * 1-5").
+ */
+export function parseNaturalSchedule(instruction) {
+  const text = String(instruction || '').trim();
+  if (!text) return null;
+
+  const explicitCron = text.match(/\b(?:cron\s+)?([0-9*/,-]+\s+[0-9*/,-]+\s+[0-9*/,-]+\s+[0-9*/,-]+\s+[0-9*/,-]+)\b/i);
+  if (explicitCron) {
+    const next = computeNextCronRun(explicitCron[1]);
+    if (next) return { kind: 'cron', cron: explicitCron[1], summary: `Cron (${explicitCron[1]})` };
+  }
+
+  const minsMatch = text.match(/\bevery\s+(\d+)\s*(?:min|minute|minutes|m)\b/i);
+  if (minsMatch) {
+    const mins = Math.max(1, parseInt(minsMatch[1], 10));
+    return { kind: 'interval', everyMs: mins * 60_000, summary: `Every ${mins} minute${mins === 1 ? '' : 's'}` };
+  }
+
+  const hrsMatch = text.match(/\bevery\s+(\d+)\s*(?:hr|hrs|hour|hours|h)\b/i);
+  if (hrsMatch) {
+    const hrs = Math.max(1, parseInt(hrsMatch[1], 10));
+    return { kind: 'hourly', everyHours: hrs, everyMs: hrs * 3600_000, summary: `Every ${hrs} hour${hrs === 1 ? '' : 's'}` };
+  }
+
+  if (/\bhourly\b|\bevery hour\b/i.test(text)) {
+    return { kind: 'hourly', everyHours: 1, everyMs: 3600_000, summary: 'Every hour' };
+  }
+
+  const timeMatch = text.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  let hour = null;
+  let minute = 0;
+  if (timeMatch && (/at\s+\d|daily|weekday|morning|evening|night|am|pm/i.test(text))) {
+    hour = parseInt(timeMatch[1], 10);
+    minute = timeMatch[2] ? parseInt(timeMatch[2], 10) : 0;
+    const ampm = timeMatch[3]?.toLowerCase();
+    if (ampm === 'pm' && hour < 12) hour += 12;
+    if (ampm === 'am' && hour === 12) hour = 0;
+    if (hour > 23 || minute > 59) hour = null;
+  }
+
+  if (/\bweekday|weekdays|mon-fri|workdays?\b/i.test(text)) {
+    const h = hour ?? 9;
+    const m = minute;
+    const cron = `${m} ${h} * * 1-5`;
+    return { kind: 'cron', cron, summary: `Weekdays at ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` };
+  }
+
+  if (hour !== null && /\bdaily|every day|everyday|morning|evening|night\b/i.test(text)) {
+    const at = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+    return { kind: 'daily', at, summary: `Daily at ${at}` };
+  }
+
+  if (/\bdaily|every day\b/i.test(text)) {
+    return { kind: 'daily', at: '09:00', summary: 'Daily at 09:00' };
+  }
+
+  return null;
 }
 
 // Compute the next run timestamp (ms) for a schedule after `fromMs`.
@@ -25,6 +127,15 @@ export function computeNextRun(schedule, fromMs = Date.now()) {
     const everyMs = Number(schedule.everyMs);
     if (!Number.isFinite(everyMs) || everyMs <= 0) return null;
     return fromMs + everyMs;
+  }
+
+  if (kind === 'hourly') {
+    const everyMs = Number(schedule.everyMs) || (Number(schedule.everyHours) || 1) * 3600_000;
+    return Number.isFinite(everyMs) && everyMs > 0 ? fromMs + everyMs : null;
+  }
+
+  if (kind === 'cron') {
+    return computeNextCronRun(schedule.cron, fromMs);
   }
 
   if (kind === 'daily') {
@@ -119,6 +230,20 @@ export class AutomationsScheduler {
     return this.items.length !== before;
   }
 
+  update(id, patch = {}) {
+    const item = this.items.find(a => a.id === id);
+    if (!item) return null;
+    if (typeof patch.name === 'string') item.name = patch.name.trim() || item.name;
+    if (typeof patch.prompt === 'string') item.prompt = patch.prompt;
+    if (typeof patch.enabled === 'boolean') item.enabled = patch.enabled;
+    if (patch.schedule && typeof patch.schedule === 'object') {
+      item.schedule = patch.schedule;
+      item.nextRunAt = computeNextRun(item.schedule, Date.now());
+    }
+    this.save();
+    return item;
+  }
+
   list() {
     return [...this.items];
   }
@@ -143,6 +268,10 @@ export class AutomationsScheduler {
       } finally {
         item.lastRunAt = started;
         item.durationMs = Date.now() - started;
+        item.history = [
+          ...(Array.isArray(item.history) ? item.history : []),
+          { at: started, durationMs: item.durationMs, status: item.lastStatus, error: item.lastError || null },
+        ].slice(-25);
         item.nextRunAt = computeNextRun(item.schedule, nowMs);
         if (item.schedule.kind === 'once' && !item.nextRunAt) {
           item.enabled = false;

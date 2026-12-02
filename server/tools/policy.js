@@ -82,9 +82,7 @@ export function isAllowedCloneUrl(url) {
 export function assertContainedWithin(root, targetPath, opts = {}) {
   const { resolveLinks = true } = opts;
   const rootResolved = path.resolve(root);
-  const resolved = path.isAbsolute(targetPath)
-    ? path.resolve(targetPath)
-    : path.resolve(rootResolved, targetPath);
+  const resolved = path.isAbsolute(targetPath) ? path.resolve(targetPath) : path.resolve(rootResolved, targetPath);
 
   let effective = resolved;
   if (resolveLinks) {
@@ -96,10 +94,7 @@ export function assertContainedWithin(root, targetPath, opts = {}) {
   }
 
   const rel = path.relative(rootResolved, effective);
-  const outside =
-    rel === '..' ||
-    rel.startsWith('..' + path.sep) ||
-    path.isAbsolute(rel);
+  const outside = rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel);
 
   if (outside) {
     throw new Error(

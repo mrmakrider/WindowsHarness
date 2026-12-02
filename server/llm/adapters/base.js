@@ -26,11 +26,14 @@ export class LlmProvider {
   async handleImageGeneration(params, onEvent) {
     const { config, messages, options, signal } = params;
 
-    let imageGen = {};
+    let storedImageGen = {};
     try {
-      const { configManager } = await import('../config.js');
-      imageGen = configManager.getSettings().imageGen || {};
+      const { configManager } = await import('../../config.js');
+      storedImageGen = configManager.getSettings().imageGen || {};
     } catch {}
+    const overrideImageGen = options?.imageGen && typeof options.imageGen === 'object' ? { ...options.imageGen } : {};
+    if (overrideImageGen.apiKey === '•••set•••') delete overrideImageGen.apiKey;
+    const imageGen = { ...storedImageGen, ...overrideImageGen };
 
     const model = options?.model || imageGen?.model || config?.defaultModel || 'agnes-image-2.5-flash';
 
@@ -221,6 +224,8 @@ export class LlmProvider {
             '--model',
             model,
           ];
+          if (imageGen?.width) genArgs.push('--width', String(imageGen.width));
+          if (imageGen?.height) genArgs.push('--height', String(imageGen.height));
           if (imageGen?.steps) genArgs.push('--steps', String(imageGen.steps));
           if (imageGen?.cfgScale) genArgs.push('--cfgScale', String(imageGen.cfgScale));
           if (imageGen?.sampler) genArgs.push('--sampler', String(imageGen.sampler));

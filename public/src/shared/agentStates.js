@@ -39,7 +39,8 @@ export function createAgentStateReducer() {
       }
       a.state = transition;
       if (transition === 'starting' && !a.startedAt) a.startedAt = meta.ts ?? Date.now();
-      if (transition === 'done' || transition === 'cancelled' || transition === 'error') a.endedAt = meta.ts ?? Date.now();
+      if (transition === 'done' || transition === 'cancelled' || transition === 'error')
+        a.endedAt = meta.ts ?? Date.now();
       return { ok: true, agent: a };
     },
     flag(id, key, value) {

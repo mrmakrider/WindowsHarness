@@ -314,6 +314,27 @@ function argInt(v, dflt) { const n = Number(v); return Number.isFinite(n) && n >
 
 function slug(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "image"; }
 
+// Print a concise "ready/configured" summary so the user can see which
+// providers the wrapper can fall back to on this run.
+function providerStatusEntries() {
+  return [
+    { name: "agnes (openai-compat)", ready: !!(process.env.IMAGE_API_KEY || process.env.IMAGE_API_BASE) },
+    { name: "cloudflare", ready: !!(process.env.CF_API_TOKEN && process.env.CF_ACCOUNT_ID) },
+    { name: "pollinations (keyless)", ready: true },
+    { name: "gemini", ready: !!process.env.GEMINI_API_KEY },
+    { name: "huggingface", ready: !!process.env.HF_TOKEN },
+    { name: "mai (foundry)", ready: !!(process.env.MAI_FOUNDRY_ENDPOINT && process.env.MAI_FOUNDRY_KEY) },
+  ];
+}
+function printProviderStatus() {
+  const ps = providerStatusEntries();
+  console.log("providers: " + ps.map((p) => `${p.name}=${p.ready ? "ready" : "unset"}`).join("   "));
+}
+function printUpscaleStatus() {
+  const localBase = (process.env.UPSCALE_API_BASE || "").replace(/\/+$/, "");
+  console.log(`upscale: ${localBase ? "local super-res (" + localBase + ")" : "provider re-render (set UPSCALE_API_BASE for true 2K/4K)"}`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
 
@@ -358,6 +379,8 @@ async function main() {
   fs.mkdirSync(outDir, { recursive: true });
 
   console.log(`Musely-mode â†’ style=${style?.label || "none"} prompt_tokens=${JSON.stringify(tokens)} variations=${variations} target=${targetRect.label} (${width}x${height})`);
+  printProviderStatus();
+  printUpscaleStatus();
   console.log(`final prompt: ${finalPrompt}`);
   if (negative) console.log(`negative: ${negative}`);
   console.log("");
@@ -433,23 +456,40 @@ async function main() {
   // Best-of selection: largest file size (best entropy/detail heuristic).
   const best = results.reduce((a, b) => (b.size > a.size ? b : a), results[0]);
 
-  // 2K/4K upscale of the best variation (provider re-render by default).
+  // 2K/4K upscale of the best variation.
+  // Preferred: TRUE super-resolution via a local upscaler (Real-ESRGAN /
+  // ComfyUI style HTTP endpoint) at UPSCALE_API_BASE - it genuinely re-renders
+  // the best image at higher resolution. Fall back to a provider re-render
+  // (works, but is not true super-resolution) when none is configured.
   let upscaled = null;
   if (target === "2k" || target === "4k") {
-    process.stdout.write(`  â¬† upscaling best to ${targetRect.label} (${targetRect.width}x${targetRect.height}) via provider... `);
-    try {
-      const up = await upscaleViaProvider(best, targetRect, { provider, model, negative });
-      const f = up.file;
-      const size = fs.statSync(path.join(ROOT, f)).size;
-      upscaled = { seed: best.seed, file: f, abs: path.join(ROOT, f), size };
-      console.log(`ok (${(size / 1024).toFixed(0)} KB)`);
-    } catch (e) {
-      console.log(`SKIPPED: ${e.message}`);
+    const localBase = (process.env.UPSCALE_API_BASE || "").replace(/\/+$/, "");
+    if (localBase) {
+      process.stdout.write(`  ⬆ upscaling best via local super-resolution (${localBase})... `);
+      try {
+        const up = await upscaleViaLocal(best, targetRect);
+        if (up.skipped) throw new Error(up.reason);
+        const size = fs.statSync(up.abs).size;
+        upscaled = { seed: best.seed, file: up.file, abs: up.abs, size };
+        console.log(`ok (${(size / 1024).toFixed(0)} KB)`);
+      } catch (e2) {
+        console.log(`FAILED: ${e2.message}`);
+      }
+    }
+    if (!upscaled) {
+      process.stdout.write(`  ⬆ upscaling best to ${targetRect.label} (${targetRect.width}x${targetRect.height}) via provider... `);
+      try {
+        const up = await upscaleViaProvider(best, targetRect, { provider, model, negative });
+        const f = up.file;
+        const size = fs.statSync(path.join(ROOT, f)).size;
+        upscaled = { seed: best.seed, file: f, abs: path.join(ROOT, f), size };
+        console.log(`ok (${(size / 1024).toFixed(0)} KB)`);
+      } catch (e3) {
+        console.log(`SKIPPED: ${e3.message}`);
+      }
     }
   }
 
-  // â”€â”€ Output report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  console.log("\nâ”€â”€ Musely-mode result â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€");
   console.log(`style: ${style?.label || "none"}`);
   console.log(`extra: ${variations} variations Â· target ${targetRect.label}`);
   console.log("");

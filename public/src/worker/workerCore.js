@@ -39,28 +39,41 @@ export function createWorkerCore({ createSocket = null, post = () => {} } = {}) 
       }),
   });
 
+  function ack(cmd, ok, error) {
+    const res = { type: 'ack', ok };
+    if (cmd && cmd.cmdId !== undefined) res.cmdId = cmd.cmdId;
+    if (error !== undefined) res.error = error;
+    return res;
+  }
+
   function handleCommand(cmd) {
+    if (!cmd || typeof cmd !== 'object') {
+      return ack(cmd, false, 'invalid command');
+    }
     switch (cmd.type) {
       case 'connect':
         transport.open();
-        return { type: 'ack', ok: true };
+        return ack(cmd, true);
       case 'close':
         transport.close();
-        return { type: 'ack', ok: true };
+        return ack(cmd, true);
       case 'send':
-        if (!transport.sendMessage(cmd.msg.type, cmd.msg.payload)) {
-          return { type: 'ack', ok: false, error: 'not connected' };
+        if (!cmd.msg || typeof cmd.msg.type !== 'string') {
+          return ack(cmd, false, 'invalid send payload');
         }
-        return { type: 'ack', ok: true };
+        if (!transport.sendMessage(cmd.msg.type, cmd.msg.payload)) {
+          return ack(cmd, false, 'not connected');
+        }
+        return ack(cmd, true);
       case 'send_binary': {
         const bytes = cmd.data instanceof Uint8Array ? cmd.data : new Uint8Array(cmd.data);
         if (!transport.sendBinary(cmd.channel, cmd.id, bytes)) {
-          return { type: 'ack', ok: false, error: 'not connected' };
+          return ack(cmd, false, 'not connected');
         }
-        return { type: 'ack', ok: true };
+        return ack(cmd, true);
       }
       default:
-        return { type: 'ack', ok: false, error: `unknown command ${cmd.type}` };
+        return ack(cmd, false, `unknown command ${cmd.type}`);
     }
   }
 

@@ -30,13 +30,13 @@ test('all semantic tokens resolve for every theme', () => {
 
 test('lintCssPlainColors flags raw literals but not var()/allowed', () => {
   const css = [
-    '.a { color: var(--text); }',          // ok
-    '.b { background: #fff; }',             // flagged
-    '.c { border-color: rgb(0,0,0); }',     // flagged
-    '.d { color: transparent; }',           // ok
-    '.e { color: currentColor; }',          // ok
+    '.a { color: var(--text); }', // ok
+    '.b { background: #fff; }', // flagged
+    '.c { border-color: rgb(0,0,0); }', // flagged
+    '.d { color: transparent; }', // ok
+    '.e { color: currentColor; }', // ok
     '.f { box-shadow: 0 0 2px rgba(1,2,3,.4); }', // flagged
-    '/* #comment ignored */',               // ok
+    '/* #comment ignored */', // ok
   ].join('\n');
   const hits = lintCssPlainColors(css);
   assert.equal(hits.length, 3);

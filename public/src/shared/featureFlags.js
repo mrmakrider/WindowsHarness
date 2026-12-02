@@ -5,7 +5,7 @@
  * until a migration slice is flipped on. Flags are per-slice, enabling the
  * strangler-fig rollout (worker bus, apiClient, FSM, eventLog) independently.
  */
-export function createFeatureFlags({ get = () => null } = {}) {
+export function createFeatureFlags({ get = () => null, defaults = {} } = {}) {
   const read = (key, fallback = false) => {
     const value = get(key);
     if (value == null) return fallback;
@@ -14,7 +14,7 @@ export function createFeatureFlags({ get = () => null } = {}) {
   };
 
   return {
-    enabled: name => read(`harness.feature.${name}`),
+    enabled: name => read(`harness.feature.${name}`, Boolean(defaults[name])),
     migration: {
       get worker() {
         return read('harness.migration.worker');

@@ -10,20 +10,26 @@
 import { Router } from 'express';
 import path from 'path';
 import fs from 'fs';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import util from 'util';
-import { configManager } from '../config.js';
+import { configManager, configStore } from '../config.js';
+import { isAllowedCloneUrl } from '../tools/policy.js';
 
-const execPromise = util.promisify(exec);
+const execFilePromise = util.promisify(execFile);
 
 export function createGitRouter({ toolRegistry, terminalSession }) {
   const router = Router();
+  const resolveMgr = req =>
+    req.scope?.dataDir ? configStore.getForUser(req.scope.userId, req.scope.dataDir) : configManager;
 
   router.post('/clone', async (req, res) => {
-    const { url, destPath } = req.body;
+    const { url, destPath } = req.body || {};
     if (!url) return res.status(400).json({ error: 'GitHub repository URL is required' });
 
-    const cleanUrl = url.trim();
+    const cleanUrl = String(url).trim();
+    if (!isAllowedCloneUrl(cleanUrl)) {
+      return res.status(400).json({ error: 'Repository URL blocked by clone security policy' });
+    }
     const repoName =
       cleanUrl
         .split('/')
@@ -40,16 +46,18 @@ export function createGitRouter({ toolRegistry, terminalSession }) {
     }
 
     try {
-      const { stdout, stderr } = await execPromise(`git clone "${cleanUrl}" "${targetDir}"`, {
+      const { stdout, stderr } = await execFilePromise('git', ['clone', '--', cleanUrl, targetDir], {
         timeout: 180000,
         maxBuffer: 20 * 1024 * 1024,
+        windowsHide: true,
       });
 
       toolRegistry.setWorkspace(targetDir);
       terminalSession.resizeCwd(targetDir);
 
-      const history = Array.from(new Set([targetDir, ...(configManager.getSettings().workspaceHistory || [])]));
-      configManager.saveSettings({ currentWorkspace: targetDir, workspaceHistory: history.slice(0, 10) });
+      const mgr = resolveMgr(req);
+      const history = Array.from(new Set([targetDir, ...(mgr.getSettings().workspaceHistory || [])]));
+      mgr.saveSettings({ currentWorkspace: targetDir, workspaceHistory: history.slice(0, 10) });
 
       res.json({
         success: true,
@@ -75,17 +83,26 @@ export function createGitRouter({ toolRegistry, terminalSession }) {
       let status = '';
 
       try {
-        const b = await execPromise('git rev-parse --abbrev-ref HEAD', { cwd: toolRegistry.workspaceRoot });
+        const b = await execFilePromise('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+          cwd: toolRegistry.workspaceRoot,
+          windowsHide: true,
+        });
         branch = b.stdout.trim();
       } catch {}
 
       try {
-        const r = await execPromise('git remote get-url origin', { cwd: toolRegistry.workspaceRoot });
+        const r = await execFilePromise('git', ['remote', 'get-url', 'origin'], {
+          cwd: toolRegistry.workspaceRoot,
+          windowsHide: true,
+        });
         remoteUrl = r.stdout.trim();
       } catch {}
 
       try {
-        const s = await execPromise('git status --short', { cwd: toolRegistry.workspaceRoot });
+        const s = await execFilePromise('git', ['status', '--short'], {
+          cwd: toolRegistry.workspaceRoot,
+          windowsHide: true,
+        });
         status = s.stdout.trim();
       } catch {}
 
@@ -102,9 +119,10 @@ export function createGitRouter({ toolRegistry, terminalSession }) {
 
   router.post('/pull', async (req, res) => {
     try {
-      const { stdout, stderr } = await execPromise('git pull', {
+      const { stdout, stderr } = await execFilePromise('git', ['pull'], {
         cwd: toolRegistry.workspaceRoot,
         timeout: 60000,
+        windowsHide: true,
       });
       res.json({ success: true, output: (stdout + '\n' + stderr).trim() });
     } catch (err) {
@@ -114,9 +132,10 @@ export function createGitRouter({ toolRegistry, terminalSession }) {
 
   router.post('/push', async (req, res) => {
     try {
-      const { stdout, stderr } = await execPromise('git push', {
+      const { stdout, stderr } = await execFilePromise('git', ['push'], {
         cwd: toolRegistry.workspaceRoot,
         timeout: 60000,
+        windowsHide: true,
       });
       res.json({ success: true, output: (stdout + '\n' + stderr).trim() });
     } catch (err) {

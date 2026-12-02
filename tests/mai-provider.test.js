@@ -1,10 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  providerMAI,
-  maiAspectRatio,
-  MAI_API_DEFAULT_MODEL,
-} from '../scripts/generate-image.mjs';
+import { providerMAI, maiAspectRatio, MAI_API_DEFAULT_MODEL } from '../scripts/generate-image.mjs';
 
 test('maiAspectRatio maps width/height to a standard ratio', () => {
   assert.equal(maiAspectRatio(1024, 1024), '1:1');
@@ -32,10 +28,7 @@ test('providerMAI refuses to run without Azure AI Foundry credentials', async ()
   delete process.env.MAI_FOUNDRY_ENDPOINT;
   delete process.env.MAI_FOUNDRY_KEY;
   try {
-    await assert.rejects(
-      () => providerMAI('a red fox in snow', { width: 1024, height: 1024 }),
-      /MAI provider needs/,
-    );
+    await assert.rejects(() => providerMAI('a red fox in snow', { width: 1024, height: 1024 }), /MAI provider needs/);
   } finally {
     if (prev.f !== undefined) process.env.FAL_KEY = prev.f;
     if (prev.e !== undefined) process.env.MAI_FOUNDRY_ENDPOINT = prev.e;

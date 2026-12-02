@@ -50,6 +50,14 @@ export class HarnessKeylessProvider extends LlmProvider {
       }));
     }
 
+    let emittedOutput = false;
+    const trackedOnEvent = event => {
+      if (event && (event.type === 'text' || event.type === 'thinking' || event.type === 'tool_call')) {
+        emittedOutput = true;
+      }
+      onEvent(event);
+    };
+
     try {
       const res = await fetch(url, {
         method: 'POST',
@@ -71,10 +79,11 @@ export class HarnessKeylessProvider extends LlmProvider {
         return this.streamPollinations(params, onEvent);
       }
 
-      await parseOpenAiSseStream(res, onEvent, signal);
+      await parseOpenAiSseStream(res, trackedOnEvent);
     } catch (err) {
-      // Cancellation should never trigger the fallback provider.
-      if (signal?.aborted || err?.name === 'AbortError') {
+      // Cancellation or mid-stream partial failure should let AgentEngine handle
+      // continuation-aware retry/failover instead of silently restarting on a second provider.
+      if (signal?.aborted || err?.name === 'AbortError' || emittedOutput) {
         throw err;
       }
       console.warn(`Kilo stream exception: ${err.message}. Trying Pollinations fallback...`);

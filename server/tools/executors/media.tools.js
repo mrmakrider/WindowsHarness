@@ -37,11 +37,26 @@ export function readImageDimensions(filePath) {
     out.format = 'jpeg';
     let i = 2;
     while (i < buf.length - 9) {
-      if (buf[i] !== 0xff) { i += 1; continue; }
+      if (buf[i] !== 0xff) {
+        i += 1;
+        continue;
+      }
       const marker = buf[i + 1];
-      if (marker === 0xd8 || marker === 0xd9) { i += 2; continue; }
+      if (marker === 0xd8 || marker === 0xd9) {
+        i += 2;
+        continue;
+      }
       const len = buf.readUInt16BE(i + 2);
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc && marker !== 0xc6 && marker !== 0xca && marker !== 0xce) {
+      if (
+        marker >= 0xc0 &&
+        marker <= 0xcf &&
+        marker !== 0xc4 &&
+        marker !== 0xc8 &&
+        marker !== 0xcc &&
+        marker !== 0xc6 &&
+        marker !== 0xca &&
+        marker !== 0xce
+      ) {
         out.height = buf.readUInt16BE(i + 5);
         out.width = buf.readUInt16BE(i + 7);
         return out;
@@ -85,4 +100,120 @@ export function readImageDimensions(filePath) {
   }
 
   return out;
+}
+
+const POLLINATIONS_MODEL_IDS = new Set([
+  'flux',
+  'flux-realism',
+  'flux-anime',
+  'flux-3d',
+  'flux-pro',
+  'turbo',
+  'any-dark',
+  'sana',
+]);
+
+const UNCENSORED_MODEL_IDS = new Set([
+  'seedream-v5.5', 'h3-image', 'z-image-uncensored', 'z-image-turbo',
+  'wan-2.7-text-to-image-pro', 'wan-2.7-text-to-image', 'nano-banana-pro-ultra', 'nano-banana-2',
+  'nano-banana-pro', 'gpt-image-2', 'seedream-v5', 'flux-2-pro', 'flux-2', 'realism-2',
+  'wan-2.6', 'seedream-v4.5', 'lustify-v7', 'prefect-pony-xl', 'nano-banana', 'gpt-image',
+  'realism', 'model-1.2', 'model-1.1', 'model-pro', 'model-dev',
+]);
+
+function stripRedacted(cfg, fallbackSecret = '•••set•••') {
+  if (!cfg || typeof cfg !== 'object') return {};
+  const out = { ...cfg };
+  if (out.apiKey === fallbackSecret) delete out.apiKey;
+  if (out.apiToken === fallbackSecret) delete out.apiToken;
+  return out;
+}
+
+function promptExplicitlyMentions(userPrompt, value) {
+  const hay = String(userPrompt || '').toLowerCase();
+  const needle = String(value || '').trim().toLowerCase();
+  if (!hay || !needle || needle === 'auto') return false;
+  if (hay.includes(needle)) return true;
+  const slug = needle.split('/').pop();
+  return Boolean(slug && slug.length >= 4 && hay.includes(slug));
+}
+
+/**
+ * Authoritatively resolve the effective media provider, model, dimensions,
+ * and credentials for image/video generation across Settings, per-chat
+ * overrides (`mediaOptions`), and tool arguments.
+ */
+export function resolveMediaSelection({
+  args = {},
+  settings = {},
+  mediaOptions = null,
+  userPrompt = '',
+  fromAgentRun = false,
+  video = false,
+  redactedPlaceholder = '•••set•••',
+} = {}) {
+  const baseSection = (video ? settings.videoGen : settings.imageGen) || {};
+  const overrideSection = (video ? mediaOptions?.videoGen : mediaOptions?.imageGen) || {};
+  const cfg = {
+    ...baseSection,
+    ...stripRedacted(overrideSection, redactedPlaceholder),
+  };
+
+  const configuredProvider = String(cfg.provider || 'auto').trim() || 'auto';
+  const configuredModel = String(cfg.model || '').trim();
+  const argProvider = typeof args.provider === 'string' ? args.provider.trim() : '';
+  const argModel = typeof args.model === 'string' ? args.model.trim() : '';
+
+  let effProvider;
+  let effModel;
+
+  if (fromAgentRun) {
+    const userAskedProvider = promptExplicitlyMentions(userPrompt, argProvider);
+    const userAskedModel = promptExplicitlyMentions(userPrompt, argModel);
+    const explicitUserOverride = userAskedProvider || userAskedModel;
+
+    if (argModel && (explicitUserOverride || !configuredModel)) {
+      effModel = argModel;
+    } else {
+      effModel = configuredModel || argModel || '';
+    }
+
+    if (
+      argProvider &&
+      argProvider.toLowerCase() !== 'auto' &&
+      (explicitUserOverride || (configuredProvider.toLowerCase() === 'auto' && !configuredModel))
+    ) {
+      effProvider = argProvider;
+    } else {
+      effProvider = configuredProvider;
+    }
+  } else {
+    effProvider = argProvider || configuredProvider || 'auto';
+    effModel = argModel || configuredModel || '';
+  }
+
+  // Infer concrete provider when configured as 'auto' and a provider-specific model is chosen
+  if (!video && String(effProvider).toLowerCase() === 'auto' && effModel) {
+    const low = effModel.toLowerCase();
+    if (/^(?:microsoft\/)?mai-/.test(low)) {
+      effProvider = 'mai';
+    } else if (low.startsWith('ezmaker/')) {
+      effProvider = 'ezmaker';
+    } else if (POLLINATIONS_MODEL_IDS.has(low)) {
+      effProvider = 'pollinations';
+    } else if (UNCENSORED_MODEL_IDS.has(low)) {
+      effProvider = 'uncensored';
+    }
+  }
+
+  const width = args.width || cfg.width || undefined;
+  const height = args.height || cfg.height || undefined;
+
+  return {
+    provider: effProvider,
+    model: effModel,
+    width,
+    height,
+    cfg,
+  };
 }

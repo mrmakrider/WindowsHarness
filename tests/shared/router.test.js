@@ -4,7 +4,16 @@ import assert from 'node:assert/strict';
 import { parseHash, serializeRoute, createRouter, normalizeHash } from '../../public/src/shared/router.js';
 
 function fakeLocation(initial = '') {
-  const loc = { hash: initial, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; }, removeEventListener(t) { delete this.listeners[t]; } };
+  const loc = {
+    hash: initial,
+    listeners: {},
+    addEventListener(t, fn) {
+      this.listeners[t] = fn;
+    },
+    removeEventListener(t) {
+      delete this.listeners[t];
+    },
+  };
   return loc;
 }
 

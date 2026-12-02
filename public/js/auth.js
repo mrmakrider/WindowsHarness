@@ -72,7 +72,10 @@
       return res;
     };
   }
+  let authUserAuthenticated = false;
+
   function setAuthUI(user) {
+    authUserAuthenticated = Boolean(user);
     const btn = document.getElementById('authUserBtn');
     if (!btn) return;
     if (user) {
@@ -82,6 +85,7 @@
       chip.textContent = user.username + '  ⏻';
       btn.appendChild(chip);
       btn.title = `${user.username} — click to sign out`;
+      btn.setAttribute('aria-label', `${user.username} - Sign out`);
       btn.onclick = async () => {
         try {
           const api = getMigrationApi();
@@ -91,11 +95,15 @@
             await fetch('/api/auth/logout', { method: 'POST' });
           }
         } catch (e) {}
+        try {
+          sessionStorage.clear();
+        } catch (_) {}
         window.location.reload();
       };
     } else {
       btn.textContent = 'Sign in';
       btn.title = 'Sign in to access your conversations';
+      btn.setAttribute('aria-label', 'Sign in');
       btn.onclick = () => openAuthModal();
     }
   }
@@ -124,7 +132,9 @@
     if (mode === 'register') {
       if (title) title.textContent = 'Create your account';
       if (subtitle) subtitle.textContent = 'Your existing restored history will be attached to this account.';
-      if (hint) hint.textContent = 'After creating your account you will be signed in automatically.';
+      if (hint)
+        hint.textContent =
+          'Password must be at least 8 characters. After creating your account you will be signed in automatically.';
       if (submit) submit.textContent = 'Create Account';
     } else {
       if (title) title.textContent = 'Welcome back';
@@ -143,6 +153,10 @@
     if (errEl) errEl.textContent = '';
     if (!username || !password) {
       if (errEl) errEl.textContent = 'Enter both username and password.';
+      return;
+    }
+    if (mode === 'register' && password.length < 8) {
+      if (errEl) errEl.textContent = 'Password must be at least 8 characters.';
       return;
     }
     try {
@@ -169,6 +183,9 @@
         if (errEl) errEl.textContent = data.error || 'Authentication failed.';
         return;
       }
+      try {
+        sessionStorage.clear();
+      } catch (_) {}
       window.location.reload();
     } catch (err) {
       if (errEl) errEl.textContent = 'Network error: ' + err.message;
@@ -177,7 +194,9 @@
 
   function setupAuth() {
     if (window.ModalManager) {
-      window.ModalManager.registerModal('authOverlay', closeAuthModal);
+      window.ModalManager.registerModal('authOverlay', () => {
+        if (authUserAuthenticated) closeAuthModal();
+      });
     }
     installAuthInterceptor();
     const form = document.getElementById('authForm');
@@ -186,30 +205,34 @@
 
     const api = getMigrationApi();
     if (api) {
-      api
+      return api
         .get('/api/auth/me')
         .then(d => {
           setAuthUI(d.user);
           if (!d.user) openAuthModal();
+          return { authenticated: Boolean(d.user), user: d.user || null };
         })
         .catch(() => {
           setAuthUI(null);
           openAuthModal();
-        });
-    } else {
-      fetch('/api/auth/me')
-        .then(r => r.json())
-        .then(d => {
-          setAuthUI(d.user);
-          if (!d.user) openAuthModal();
-        })
-        .catch(() => {
-          setAuthUI(null);
-          openAuthModal();
+          return { authenticated: false, user: null };
         });
     }
+    return fetch('/api/auth/me')
+      .then(r => r.json())
+      .then(d => {
+        setAuthUI(d.user);
+        if (!d.user) openAuthModal();
+        return { authenticated: Boolean(d.user), user: d.user || null };
+      })
+      .catch(() => {
+        setAuthUI(null);
+        openAuthModal();
+        return { authenticated: false, user: null };
+      });
   }
 
   window.setupAuth = setupAuth;
   window.openAuthModal = openAuthModal;
+  window.closeAuthModal = closeAuthModal;
 })();

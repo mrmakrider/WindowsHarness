@@ -193,6 +193,27 @@ function setupDedicatedBrowser() {
       }
     });
   }
+  const openExternalBtn = document.getElementById('browserOpenExternalBtn');
+  if (openExternalBtn) {
+    openExternalBtn.addEventListener('click', async () => {
+      const urlVal = urlInput ? urlInput.value.trim() : '';
+      try {
+        const res = await fetch('/api/browser/open-external', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: urlVal && urlVal !== 'about:blank' ? urlVal : undefined }),
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Opened in your real browser. Complete sign-in/verification there, then click 🍪 Cookies.', 'success');
+        } else {
+          showToast(data.error || 'Could not open external browser.', 'warning');
+        }
+      } catch (e) {
+        showToast('Failed to launch external browser.', 'error');
+      }
+    });
+  }
   const readerBtn = document.getElementById('browserReaderBtn');
   if (readerBtn) {
     readerBtn.addEventListener('click', async () => {
@@ -411,9 +432,11 @@ function setupDedicatedBrowser() {
     };
   }
 
+  const homeBtn = document.getElementById('browserHomeBtn');
   if (backBtn) backBtn.onclick = () => triggerBrowserAction('/api/browser/back');
   if (fwdBtn) fwdBtn.onclick = () => triggerBrowserAction('/api/browser/forward');
   if (reloadBtn) reloadBtn.onclick = () => triggerBrowserAction('/api/browser/refresh');
+  if (homeBtn) homeBtn.onclick = () => navigateBrowser('about:blank');
   if (shotBtn) shotBtn.onclick = () => triggerBrowserAction('/api/browser/screenshot');
   if (domBtn) {
     domBtn.onclick = () => {
@@ -768,13 +791,16 @@ function setupDedicatedBrowser() {
   if (wrapper) wrapper.addEventListener('keydown', handleKeyInteraction);
   if (keyCapture) {
     keyCapture.addEventListener('paste', e => {
-      e.preventDefault();
       const text = (e.clipboardData || window.clipboardData)?.getData('text');
       if (text) sendBrowserPaste(text);
+      setTimeout(() => {
+        keyCapture.value = '';
+      }, 0);
     });
     keyCapture.addEventListener('input', e => {
-      // Clear keyCapture without typing duplicate characters into browser
-      e.target.value = '';
+      setTimeout(() => {
+        e.target.value = '';
+      }, 0);
     });
   }
 
@@ -1059,14 +1085,14 @@ function renderBrowserTabs(tabs) {
 
   strip.classList.remove('hidden');
   strip.innerHTML = '';
-  strip.setAttribute('role', 'tablist');
+  strip.setAttribute('role', 'toolbar');
   strip.setAttribute('aria-label', 'Browser tabs');
 
   tabs.forEach((t, i) => {
     const tabEl = document.createElement('div');
     tabEl.className = 'browser-tab' + (t.active ? ' active' : '');
-    tabEl.setAttribute('role', 'tab');
-    tabEl.setAttribute('aria-selected', t.active ? 'true' : 'false');
+    tabEl.setAttribute('role', 'button');
+    tabEl.setAttribute('aria-pressed', t.active ? 'true' : 'false');
     tabEl.setAttribute('tabindex', t.active ? '0' : '-1');
     tabEl.setAttribute('data-tab-index', t.index);
 
@@ -1085,7 +1111,7 @@ function renderBrowserTabs(tabs) {
     tabEl.innerHTML = `
       <span class="browser-tab-favicon">${favIcon}</span>
       <span class="browser-tab-title">${escapeHtml(title)}</span>
-      <button type="button" class="browser-tab-close" data-tab-close="${t.index}" aria-label="Close tab: ${escapeHtml(title)}" title="Close tab (Middle-click)">&times;</button>
+      <span class="browser-tab-close" data-tab-close="${t.index}" aria-hidden="true" title="Close tab (Middle-click)">&times;</span>
     `;
 
     // Click to switch
@@ -1097,6 +1123,14 @@ function renderBrowserTabs(tabs) {
       }
       if (!t.active) {
         switchTab(t.index);
+      }
+    });
+
+    // Keyboard close support (WCAG 2.1)
+    tabEl.addEventListener('keydown', e => {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        closeTab(t.index);
       }
     });
 
@@ -1431,7 +1465,7 @@ function renderBrowserDomElements(elements) {
   container.innerHTML = elements
     .map(
       el => `
-    <div class="dom-element-row" title="Click to dispatch browser_click on [${el.id}]" onclick="dispatchBrowserClick(${el.id})">
+    <div class="dom-element-row" title="Click to dispatch browser_click on [${el.id}]" data-action="dispatch-browser-click" data-id="${el.id}">
       <span class="dom-tag-id">[${el.id}]</span>
       <span class="dom-tag-name">&lt;${escapeHtml(el.tag)}${el.type ? ` type="${el.type}"` : ''}&gt;</span>
       <span class="dom-tag-text">${escapeHtml(el.text || el.placeholder || el.name || el.ariaLabel || el.href || '')}</span>

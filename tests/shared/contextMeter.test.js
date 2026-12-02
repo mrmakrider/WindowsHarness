@@ -37,5 +37,8 @@ test('evictCandidates returns oldest over-budget entries within a segment', () =
     { id: 'c', type: 'tool_output', ts: 3, payload: { tokens: { total: 30 } } },
   ];
   const out = evictCandidates({ events, segment: 'tool_outputs', budget: 50 });
-  assert.deepEqual(out.map(x => x.id), ['b', 'c']);
+  assert.deepEqual(
+    out.map(x => x.id),
+    ['b', 'c'],
+  );
 });

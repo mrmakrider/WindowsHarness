@@ -14,14 +14,14 @@
 // Category weight: how strongly this kind of change signals a feature worth
 // porting to Windows. Higher = more useful for a Windows port.
 export const CATEGORY = Object.freeze({
-  ANDROID_CODE: 'android-code',   // Kotlin/Java implementation — port the behavior, not the file
-  ANDROID_UI: 'android-ui',       // Android XML/resources/layouts — not reusable as-is
+  ANDROID_CODE: 'android-code', // Kotlin/Java implementation — port the behavior, not the file
+  ANDROID_UI: 'android-ui', // Android XML/resources/layouts — not reusable as-is
   ANDROID_BUILD: 'android-build', // Gradle build plumbing — irrelevant to Node stack
-  DOCS: 'docs',                   // Feature documentation — best source for WHAT to port
-  CI: 'ci',                       // CI workflows — adapt concepts
-  SCRIPTS: 'scripts',             // helper scripts — review for platform-neutral logic
-  SCHEMA: 'schema',               // JSON schemas / config — often directly reusable
-  OTHER: 'other',                 // uncategorized
+  DOCS: 'docs', // Feature documentation — best source for WHAT to port
+  CI: 'ci', // CI workflows — adapt concepts
+  SCRIPTS: 'scripts', // helper scripts — review for platform-neutral logic
+  SCHEMA: 'schema', // JSON schemas / config — often directly reusable
+  OTHER: 'other', // uncategorized
 });
 
 export const CATEGORY_META = Object.freeze({
@@ -45,7 +45,9 @@ const MD_EXT = /\.md$/i;
  * @returns {{category: string, portWorthy: boolean, note: string}}
  */
 export function classifyPath(relPath) {
-  const p = String(relPath || '').replace(/\\/g, '/').trim();
+  const p = String(relPath || '')
+    .replace(/\\/g, '/')
+    .trim();
   if (!p) return { category: CATEGORY.OTHER, portWorthy: false, note: 'Empty path' };
 
   const base = p.split('/').pop() || p;
@@ -59,12 +61,20 @@ export function classifyPath(relPath) {
     p === 'CHANGELOG.md' ||
     p === 'README.md'
   ) {
-    return { category: CATEGORY.DOCS, portWorthy: true, note: 'Feature documentation — source of truth for what to port.' };
+    return {
+      category: CATEGORY.DOCS,
+      portWorthy: true,
+      note: 'Feature documentation — source of truth for what to port.',
+    };
   }
 
   // JSON schemas / machine-readable config — often directly reusable.
   if (/\.json$/i.test(p) || /\.schema\./i.test(p) || p.startsWith('docs/')) {
-    return { category: CATEGORY.SCHEMA, portWorthy: true, note: 'Machine-readable config/schema — often reusable as-is.' };
+    return {
+      category: CATEGORY.SCHEMA,
+      portWorthy: true,
+      note: 'Machine-readable config/schema — often reusable as-is.',
+    };
   }
 
   // Gradle build plumbing — irrelevant to the Windows Node stack.
@@ -76,7 +86,11 @@ export function classifyPath(relPath) {
     p.startsWith('gradlew') ||
     p.endsWith('.gradle.kts')
   ) {
-    return { category: CATEGORY.ANDROID_BUILD, portWorthy: false, note: 'Gradle build config — not relevant to Node.js/Windows stack.' };
+    return {
+      category: CATEGORY.ANDROID_BUILD,
+      portWorthy: false,
+      note: 'Gradle build config — not relevant to Node.js/Windows stack.',
+    };
   }
 
   // CI workflows — adapt concepts (e.g. build/test matrix) to Windows.
@@ -99,14 +113,22 @@ export function classifyPath(relPath) {
       };
     }
     if (XML_EXT.test(p) || p.startsWith('app/src/main/res/')) {
-      return { category: CATEGORY.ANDROID_UI, portWorthy: false, note: 'Android resource/UI layout — not reusable as-is.' };
+      return {
+        category: CATEGORY.ANDROID_UI,
+        portWorthy: false,
+        note: 'Android resource/UI layout — not reusable as-is.',
+      };
     }
     return { category: CATEGORY.ANDROID_CODE, portWorthy: true, note: 'Android module file — extract feature intent.' };
   }
 
   // Any Kotlin/Java anywhere is Android implementation.
   if (ANDROID_EXT.test(p)) {
-    return { category: CATEGORY.ANDROID_CODE, portWorthy: true, note: 'Kotlin/Java source — port the behavior, not the file.' };
+    return {
+      category: CATEGORY.ANDROID_CODE,
+      portWorthy: true,
+      note: 'Kotlin/Java source — port the behavior, not the file.',
+    };
   }
 
   return { category: CATEGORY.OTHER, portWorthy: false, note: 'Uncategorized file.' };
@@ -120,15 +142,15 @@ export function classifyPath(relPath) {
  * @returns {object} classified commit record
  */
 export function classifyCommit({ sha, title, files = [] }) {
-  const classified = files.map((f) => ({ path: f, ...classifyPath(f) }));
+  const classified = files.map(f => ({ path: f, ...classifyPath(f) }));
 
   const categoryCounts = {};
   for (const c of classified) {
     categoryCounts[c.category] = (categoryCounts[c.category] || 0) + 1;
   }
 
-  const portWorthyFiles = classified.filter((c) => c.portWorthy);
-  const docsFiles = classified.filter((c) => c.category === CATEGORY.DOCS);
+  const portWorthyFiles = classified.filter(c => c.portWorthy);
+  const docsFiles = classified.filter(c => c.category === CATEGORY.DOCS);
 
   // Aggregate port-worthy-ness: any port-worthy file makes the commit a port candidate.
   let score = 0;
@@ -145,9 +167,9 @@ export function classifyCommit({ sha, title, files = [] }) {
     categories: categoryCounts,
     portWorthy: portWorthyFiles.length > 0,
     portWorthyCount: portWorthyFiles.length,
-    portWorthyFiles: portWorthyFiles.slice(0, 20).map((c) => c.path),
+    portWorthyFiles: portWorthyFiles.slice(0, 20).map(c => c.path),
     docsCount: docsFiles.length,
-    docsFiles: docsFiles.slice(0, 10).map((c) => c.path),
+    docsFiles: docsFiles.slice(0, 10).map(c => c.path),
     relevance, // 0-100 heuristic
   };
 }
@@ -158,8 +180,8 @@ export function classifyCommit({ sha, title, files = [] }) {
  * @returns {object} summary
  */
 export function summarizePorts(commits = []) {
-  const portWorthy = commits.filter((c) => c.portWorthy);
-  const androidOnly = commits.filter((c) => !c.portWorthy);
+  const portWorthy = commits.filter(c => c.portWorthy);
+  const androidOnly = commits.filter(c => !c.portWorthy);
   const categoryTotals = {};
   for (const c of commits) {
     for (const [cat, n] of Object.entries(c.categories || {})) {

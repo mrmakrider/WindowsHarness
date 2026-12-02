@@ -27,9 +27,11 @@ import {
   EZMAKER_IMAGE_MODELS,
   OPENAI_IMAGE_MODELS,
   AUTO_IMAGE_MODELS,
+  UNCENSORED_IMAGE_MODELS,
 } from '../lib/image-models.js';
 import { VIDEO_MODELS, AUDIO_TTS_MODELS, AUDIO_STT_MODELS } from '../lib/audio-video-models.js';
 import { resolveMediaSelection } from '../tools/executors/media.tools.js';
+import { createStudioJobQueue } from '../lib/studioJobQueue.js';
 import {
   getPromptLibraryMeta,
   getPromptLibraryItemById,
@@ -66,8 +68,53 @@ function dotEnvValue(name) {
   return '';
 }
 
+// A provider is treated as a custom OpenAI-compatible endpoint if it is the
+// generic "custom"/"openai-compat" slot, an id that clearly marks a custom
+// entry (custom_… / custom-…), or a named provider flagged isCustom/OPENAI_COMPAT.
+function isCustomProviderId(provider, allSettings) {
+  if (!provider) return false;
+  if (provider === 'custom' || provider === 'openai-compat') return true;
+  if (String(provider).startsWith('custom_') || String(provider).startsWith('custom-')) return true;
+  const cfg = allSettings?.providers?.[provider];
+  return Boolean(cfg && (cfg.isCustom || cfg.type === 'OPENAI_COMPAT'));
+}
+
 export function createMediaRouter({ toolRegistry } = {}) {
   const router = Router();
+  const workspaceRoot = (toolRegistry && toolRegistry.workspaceRoot) || process.cwd();
+  // Real, persistent, self-executing job queue (image/video).
+  const studioQueue = createStudioJobQueue({
+    dataDir: path.join(workspaceRoot, '.harness-data'),
+    workspaceRoot,
+  });
+  studioQueue.start();
+
+  // ── Persistent Studio job queue (image/video) ──
+  router.get('/studio/jobs', (req, res) => res.json({ ok: true, jobs: studioQueue.list() }));
+  router.get('/studio/jobs/:id', (req, res) => {
+    const job = studioQueue.get(String(req.params.id));
+    if (!job) return res.status(404).json({ ok: false, error: 'Job not found' });
+    res.json({ ok: true, job });
+  });
+  router.post('/studio/jobs', (req, res) => {
+    const input = req.body?.job || req.body || {};
+    try {
+      const job = studioQueue.add(input);
+      res.status(201).json({ ok: true, job });
+    } catch (e) {
+      res.status(400).json({ ok: false, error: String(e.message || e) });
+    }
+  });
+  router.post('/studio/jobs/:id/cancel', (req, res) => {
+    const out = studioQueue.cancel(String(req.params.id));
+    if (!out.ok) return res.status(out.error === 'Job not found' ? 404 : 409).json(out);
+    res.json(out);
+  });
+  router.delete('/studio/jobs/:id', (req, res) => {
+    const out = studioQueue.remove(String(req.params.id));
+    if (!out.ok) return res.status(out.error === 'Job not found' ? 404 : 409).json(out);
+    res.json(out);
+  });
 
   // 1. GET /api/img-models — Multi-provider live image models discovery
   router.get('/img-models', async (req, res) => {
@@ -268,9 +315,23 @@ export function createMediaRouter({ toolRegistry } = {}) {
         return res.json(data);
       }
 
-      if (provider === 'openai-compat' || provider === 'custom') {
-        const baseUrl = req.query.baseUrl || imageGen.apiBase || allSettings.providers?.custom?.baseUrl || '';
-        const apiKey = req.query.apiKey || imageGen.apiKey || allSettings.providers?.custom?.apiKey || '';
+      if (provider === 'uncensored') {
+        const data = {
+          provider: 'uncensored',
+          updatedAt: new Date().toISOString(),
+          source: 'uncensored-curated',
+          imageModels: UNCENSORED_IMAGE_MODELS,
+        };
+        imgModelsCacheMap.set(provider, { at: now, data });
+        return res.json(data);
+      }
+
+      if (provider === 'openai-compat' || provider === 'custom' || isCustomProviderId(provider, allSettings)) {
+        const provCfg = allSettings.providers?.[provider] || {};
+        const baseUrl =
+          req.query.baseUrl || imageGen.apiBase || provCfg.baseUrl || allSettings.providers?.custom?.baseUrl || '';
+        const apiKey =
+          req.query.apiKey || imageGen.apiKey || provCfg.apiKey || allSettings.providers?.custom?.apiKey || '';
         let liveList = [];
 
         if (baseUrl) {
@@ -283,7 +344,7 @@ export function createMediaRouter({ toolRegistry } = {}) {
           if (apiKey && apiKey !== REDACTED_SECRET) {
             headers.Authorization = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
           }
-          const rawHeaders = req.query.customHeaders || imageGen.customHeaders;
+          const rawHeaders = req.query.customHeaders || imageGen.customHeaders || provCfg.customHeaders;
           if (rawHeaders) {
             let extra = rawHeaders;
             if (typeof extra === 'string') {
@@ -315,15 +376,14 @@ export function createMediaRouter({ toolRegistry } = {}) {
           }
         }
 
-        const map = new Map();
-        OPENAI_IMAGE_MODELS.forEach(m => map.set(m.id, m));
-        liveList.forEach(m => map.set(m.id, m));
-
+        // Custom endpoints must surface ONLY their own discovered models — never the
+        // built-in OpenAI catalog. Otherwise refreshing a custom provider populates
+        // every known model instead of just that endpoint's own.
         const data = {
           provider,
           updatedAt: new Date().toISOString(),
-          source: liveList.length > 0 ? 'custom-endpoint-live' : 'openai-compat-curated',
-          imageModels: Array.from(map.values()),
+          source: liveList.length > 0 ? 'custom-endpoint-live' : 'custom-endpoint-empty',
+          imageModels: liveList,
         };
         imgModelsCacheMap.set(provider, { at: now, data });
         return res.json(data);
@@ -564,6 +624,37 @@ export function createMediaRouter({ toolRegistry } = {}) {
           file: String(r.file || '').replace(/^(\.\.[/\\])+/, ''),
           abs: r.abs,
           provider: 'mai',
+          model: r.model,
+          kind: 'image',
+          width: effWidth,
+          height: effHeight,
+          seed: effSeed,
+          note: r.note,
+        });
+      }
+
+      // Uncensored AI Image (Web): drive the signed-in harness browser.
+      // The web app generates via internal.chatuncensored.ai, which is reachable
+      // even when the api.uncensored.com host is filtered on this network.
+      if (!video && String(effProvider).toLowerCase() === 'uncensored') {
+        const uncModuleUrl = new URL('../lib/generateUncensoredWeb.js', import.meta.url).href;
+        const { generateUncensoredViaBrowser } = await import(uncModuleUrl);
+        const r = await generateUncensoredViaBrowser(
+          getBrowserController(req?.scope?.dataDir, toolRegistry?.workspaceRoot),
+          {
+            prompt: String(prompt),
+            width: effWidth,
+            height: effHeight,
+            seed: Number.isFinite(effSeed) && effSeed !== -1 ? effSeed : undefined,
+            model: String(effModel || ''),
+            outDir: path.join(cwd, 'generated-images'),
+          },
+        );
+        return res.json({
+          ok: true,
+          file: String(r.file || '').replace(/^(\.\.[/\\\\])+/, ''),
+          abs: r.abs,
+          provider: 'uncensored',
           model: r.model,
           kind: 'image',
           width: effWidth,
@@ -1006,14 +1097,26 @@ export function createMediaRouter({ toolRegistry } = {}) {
     const provider = (req.query.provider || req.body?.provider || 'auto').toLowerCase().trim();
     const allSettings = resolveUserCfg(req).getSettings();
     const videoGen = allSettings.videoGen || {};
+    const provCfg = allSettings.providers?.[provider] || {};
     const baseUrl =
-      req.query.baseUrl || req.body?.baseUrl || videoGen.apiBase || allSettings.providers?.custom?.baseUrl || '';
+      req.query.baseUrl ||
+      req.body?.baseUrl ||
+      videoGen.apiBase ||
+      provCfg.baseUrl ||
+      allSettings.providers?.custom?.baseUrl ||
+      '';
     const apiKey =
-      req.query.apiKey || req.body?.apiKey || videoGen.apiKey || allSettings.providers?.custom?.apiKey || '';
-    const customHeaders = req.query.customHeaders || req.body?.customHeaders || videoGen.customHeaders || '';
+      req.query.apiKey ||
+      req.body?.apiKey ||
+      videoGen.apiKey ||
+      provCfg.apiKey ||
+      allSettings.providers?.custom?.apiKey ||
+      '';
+    const customHeaders =
+      req.query.customHeaders || req.body?.customHeaders || videoGen.customHeaders || provCfg.customHeaders || '';
 
     let liveModels = [];
-    if (provider === 'custom' && baseUrl) {
+    if (isCustomProviderId(provider, allSettings) && baseUrl) {
       const cleanBase = baseUrl.replace(/\/+$/, '');
       const endpoints = cleanBase.endsWith('/v1')
         ? [`${cleanBase}/models`, `${cleanBase.slice(0, -3)}/models`]
@@ -1047,15 +1150,38 @@ export function createMediaRouter({ toolRegistry } = {}) {
       }
     }
 
-    const map = new Map();
-    (VIDEO_MODELS[provider] || VIDEO_MODELS.auto).forEach(m => map.set(m.id, m));
-    liveModels.forEach(m => map.set(m.id, m));
+    if (provider === 'uncensored') {
+      // Uncensored is an OpenAI-compatible gateway, but its video catalog is a
+      // curated static list (VIDEO_MODELS.uncensored), not discovered at runtime.
+      // Serve it directly so the discovery endpoint doesn't attempt a live
+      // fetch against an empty baseUrl and return nothing.
+      return res.json({
+        provider: 'uncensored',
+        updatedAt: new Date().toISOString(),
+        source: 'uncensored-curated',
+        videoModels: VIDEO_MODELS.uncensored || [],
+      });
+    }
+
+    let videoModels;
+    let source = `${provider}-catalog`;
+    if (isCustomProviderId(provider, allSettings)) {
+      // Custom endpoints show only their own discovered models — never the full
+      // built-in video catalog (VIDEO_MODELS.auto).
+      videoModels = liveModels;
+      source = liveModels.length > 0 ? 'custom-video-live' : 'custom-video-empty';
+    } else {
+      const map = new Map();
+      (VIDEO_MODELS[provider] || VIDEO_MODELS.auto).forEach(m => map.set(m.id, m));
+      liveModels.forEach(m => map.set(m.id, m));
+      videoModels = Array.from(map.values());
+    }
 
     return res.json({
       provider,
       updatedAt: new Date().toISOString(),
-      source: liveModels.length > 0 ? 'custom-video-live' : `${provider}-catalog`,
-      videoModels: Array.from(map.values()),
+      source,
+      videoModels,
     });
   });
 
@@ -1066,11 +1192,13 @@ export function createMediaRouter({ toolRegistry } = {}) {
       .trim();
     const allSettings = resolveUserCfg(req).getSettings();
     const audGen = allSettings.audioGen || {};
+    const provCfg = allSettings.providers?.[provider] || {};
     const baseUrl =
       req.query.baseUrl ||
       req.body?.baseUrl ||
       (type === 'stt' ? audGen.sttApiBase : audGen.apiBase) ||
       audGen.apiBase ||
+      provCfg.baseUrl ||
       allSettings.providers?.custom?.baseUrl ||
       '';
     const apiKey =
@@ -1078,12 +1206,14 @@ export function createMediaRouter({ toolRegistry } = {}) {
       req.body?.apiKey ||
       (type === 'stt' ? audGen.sttApiKey : audGen.apiKey) ||
       audGen.apiKey ||
+      provCfg.apiKey ||
       allSettings.providers?.custom?.apiKey ||
       '';
-    const customHeaders = req.query.customHeaders || req.body?.customHeaders || audGen.customHeaders || '';
+    const customHeaders =
+      req.query.customHeaders || req.body?.customHeaders || audGen.customHeaders || provCfg.customHeaders || '';
 
     let liveModels = [];
-    if (provider === 'custom' && baseUrl) {
+    if (isCustomProviderId(provider, allSettings) && baseUrl) {
       const cleanBase = baseUrl.replace(/\/+$/, '');
       const endpoints = cleanBase.endsWith('/v1')
         ? [`${cleanBase}/models`, `${cleanBase.slice(0, -3)}/models`]
@@ -1131,19 +1261,28 @@ export function createMediaRouter({ toolRegistry } = {}) {
       if (dynMod.AUDIO_STT_MODELS) sttCatalog = dynMod.AUDIO_STT_MODELS;
     } catch {}
 
-    const baseList =
-      type === 'stt' ? sttCatalog[provider] || sttCatalog.browser : ttsCatalog[provider] || ttsCatalog.browser;
-
-    const map = new Map();
-    baseList.forEach(m => map.set(m.id, m));
-    liveModels.forEach(m => map.set(m.id, m));
+    let audioModels;
+    let source = `${provider}-catalog`;
+    if (isCustomProviderId(provider, allSettings)) {
+      // Custom endpoints show only their own discovered models — never the full
+      // built-in browser/TTS catalog.
+      audioModels = liveModels;
+      source = liveModels.length > 0 ? `custom-${type}-live` : `custom-${type}-empty`;
+    } else {
+      const baseList =
+        type === 'stt' ? sttCatalog[provider] || sttCatalog.browser : ttsCatalog[provider] || ttsCatalog.browser;
+      const map = new Map();
+      baseList.forEach(m => map.set(m.id, m));
+      liveModels.forEach(m => map.set(m.id, m));
+      audioModels = Array.from(map.values());
+    }
 
     return res.json({
       type,
       provider,
       updatedAt: new Date().toISOString(),
-      source: liveModels.length > 0 ? `custom-${type}-live` : `${provider}-catalog`,
-      audioModels: Array.from(map.values()),
+      source,
+      audioModels,
     });
   });
   router.post('/generate-audio', async (req, res) => {

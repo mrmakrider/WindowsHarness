@@ -69,6 +69,22 @@ export async function executeToolCalls(ctx, currentToolCalls) {
       continue;
     }
 
+    // Reject tool calls whose arguments were truncated mid-JSON so the model
+    // can retry or split them instead of executing garbage `{ raw: ... }` args.
+    if (call._malformedArguments) {
+      const parseErrResult = {
+        error: `Tool call '${call.name}' had truncated/invalid JSON arguments (likely cut off by output token limit). Re-issue the call with valid JSON or break large writes into smaller pieces.`,
+      };
+      ctx.emit('tool_finished', { sessionId, callId: call.id, result: parseErrResult });
+      workingMessages.push({
+        role: 'tool',
+        toolCallId: call.id,
+        toolName: call.name,
+        content: JSON.stringify(parseErrResult),
+      });
+      continue;
+    }
+
     // Check PluginHooks tool.before
     try {
       const beforeHook = await PluginHooks.invoke(activePlugins, 'tool.before', {
@@ -103,6 +119,11 @@ export async function executeToolCalls(ctx, currentToolCalls) {
           sessionId,
           toolCallId: call.id,
           signal: runState.abortController?.signal,
+          userDataDir: runState.userDataDir,
+          userId: runState.userId,
+          mediaOptions: ctx.mediaOptions || null,
+          userPrompt: ctx.userPrompt || '',
+          fromAgentRun: true,
         });
       }
     } catch (toolErr) {
@@ -143,12 +164,8 @@ export async function executeToolCalls(ctx, currentToolCalls) {
     // Truncate for model if exceeding budget (upstream ContextHygiene.kt)
     const adaptiveSettings = configManager?.getSettings()?.adaptiveMediaRouting || {};
     const autoTrunc = adaptiveSettings.autoTruncateLargeOutput !== false;
-    const maxCtx = pConfig?.contextWindow ||
-      configManager?.getSettings()?.globalModelDefaults?.contextWindow ||
-      128000;
-    const truncateLimit = autoTrunc
-      ? Math.max(3000, Math.min(16000, Math.floor(maxCtx * 0.2)))
-      : 32000;
+    const maxCtx = pConfig?.contextWindow || configManager?.getSettings()?.globalModelDefaults?.contextWindow || 128000;
+    const truncateLimit = autoTrunc ? Math.max(3000, Math.min(16000, Math.floor(maxCtx * 0.2))) : 32000;
     const modelToolContent = toolOutputStore.truncateForModel(toolContent, truncateLimit, call.id);
 
     workingMessages.push({

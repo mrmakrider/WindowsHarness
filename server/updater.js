@@ -84,6 +84,10 @@ export class RepoUpdater extends EventEmitter {
         htmlUrl: c.html_url || '',
       }));
     } catch (err) {
+      if (err.message && (err.message.includes('fetch failed') || err.message.includes('ENOTFOUND'))) {
+        // Offline or isolated network environment - silent graceful fallback
+        return null;
+      }
       console.warn('GitHub commits fetch failed:', err.message);
       return null;
     }
@@ -349,11 +353,13 @@ export class RepoUpdater extends EventEmitter {
   // List the files changed by a single commit.
   async fetchCommitFiles(sha) {
     try {
-      const { stdout } = await execPromise(
-        `git diff-tree --no-commit-id --name-only -r ${sha}`,
-        { cwd: this.localRepoPath },
-      );
-      return stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+      const { stdout } = await execPromise(`git diff-tree --no-commit-id --name-only -r ${sha}`, {
+        cwd: this.localRepoPath,
+      });
+      return stdout
+        .split('\n')
+        .map(l => l.trim())
+        .filter(Boolean);
     } catch {
       return [];
     }
@@ -362,10 +368,9 @@ export class RepoUpdater extends EventEmitter {
   // Fetch detailed incoming commits (sha, title, files) since the local mirror HEAD.
   async fetchDetailedIncomingCommits(remoteRef) {
     try {
-      const { stdout } = await execPromise(
-        `git log --pretty=format:%H%x09%s HEAD.."${remoteRef}"`,
-        { cwd: this.localRepoPath },
-      );
+      const { stdout } = await execPromise(`git log --pretty=format:%H%x09%s HEAD.."${remoteRef}"`, {
+        cwd: this.localRepoPath,
+      });
       const lines = stdout.split('\n').filter(Boolean);
       const out = [];
       for (const line of lines) {
@@ -392,7 +397,7 @@ export class RepoUpdater extends EventEmitter {
     const remoteRef = options.remoteRef || (await this.resolveRemoteRef());
 
     const incomingCommits = await this.fetchDetailedIncomingCommits(remoteRef);
-    const classified = incomingCommits.map((c) => classifyCommit(c));
+    const classified = incomingCommits.map(c => classifyCommit(c));
     const summary = summarizePorts(classified);
 
     return {

@@ -3,11 +3,7 @@ import assert from 'node:assert/strict';
 
 import { createWorkerCore } from '../public/src/worker/workerCore.js';
 import { createWorkerBridge } from '../public/src/worker/bridge.js';
-import {
-  parseBinaryFrame,
-  buildBinaryFrame,
-  CHANNEL_BROWSER_FRAME,
-} from '../protocol/index.js';
+import { parseBinaryFrame, buildBinaryFrame, CHANNEL_BROWSER_FRAME } from '../protocol/index.js';
 
 class FakeSocket {
   constructor() {
@@ -123,7 +119,10 @@ test('core: unknown command returns a failed ack; heartbeat ping not forwarded',
   core.handleCommand({ type: 'connect' });
   sockets[0].emit('open');
   sockets[0].emit('message', JSON.stringify({ type: 'ping', payload: {} }));
-  assert.equal(posted.some(m => m.kind === 'event' && m.type === 'ping'), false);
+  assert.equal(
+    posted.some(m => m.kind === 'event' && m.type === 'ping'),
+    false,
+  );
   assert.deepEqual(core.handleCommand({ type: 'bogus' }), { type: 'ack', ok: false, error: 'unknown command bogus' });
 });
 
@@ -187,4 +186,78 @@ test('bridge: buffers commands until worker_ready then flushes', async () => {
 
 test('bridge: requires a worker factory', () => {
   assert.throws(() => createWorkerBridge(), TypeError);
+});
+
+test('core: echoes cmdId on acks when present', () => {
+  const { core, sockets } = coreHarness();
+  assert.deepEqual(core.handleCommand({ cmdId: 42, type: 'connect' }), {
+    type: 'ack',
+    ok: true,
+    cmdId: 42,
+  });
+  assert.deepEqual(core.handleCommand({ cmdId: 43, type: 'send', msg: { type: 'x', payload: {} } }), {
+    type: 'ack',
+    ok: false,
+    cmdId: 43,
+    error: 'not connected',
+  });
+  sockets[0].emit('open');
+  assert.deepEqual(core.handleCommand({ cmdId: 44, type: 'send', msg: { type: 'x', payload: {} } }), {
+    type: 'ack',
+    ok: true,
+    cmdId: 44,
+  });
+  assert.deepEqual(core.handleCommand({ cmdId: 45, type: 'close' }), {
+    type: 'ack',
+    ok: true,
+    cmdId: 45,
+  });
+});
+
+test('bridge + core end-to-end: acks carry cmdId so commands resolve without timeout', async () => {
+  const sockets = [];
+  let workerRef;
+  const bridge = createWorkerBridge({
+    timeoutMs: 100,
+    workerFactory: () => {
+      const core = createWorkerCore({
+        createSocket: () => {
+          const s = new FakeSocket();
+          sockets.push(s);
+          return s;
+        },
+        post: msg => {
+          if (workerRef.onmessage) workerRef.onmessage({ data: msg });
+        },
+      });
+      workerRef = {
+        onmessage: null,
+        postMessage(msg) {
+          const reply = core.handleCommand(msg);
+          if (reply && workerRef.onmessage) workerRef.onmessage({ data: reply });
+        },
+        terminate() {
+          core.dispose();
+        },
+      };
+      queueMicrotask(() => {
+        if (workerRef.onmessage) workerRef.onmessage({ data: { type: 'worker_ready' } });
+      });
+      return workerRef;
+    },
+  });
+
+  await bridge.connect();
+  assert.equal(sockets.length, 1);
+  sockets[0].emit('open');
+
+  await bridge.send('browser_start_screencast', { format: 'jpeg' });
+  assert.equal(sockets[0].sent.length, 1);
+  assert.equal(JSON.parse(sockets[0].sent[0]).type, 'browser_start_screencast');
+
+  await bridge.sendBinary(CHANNEL_BROWSER_FRAME, 7, new Uint8Array([1, 2, 3]));
+  assert.equal(sockets[0].sent.length, 2);
+
+  await bridge.close();
+  bridge.dispose();
 });

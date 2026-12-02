@@ -11,25 +11,30 @@
  * Behavior is identical to the inline handlers.
  */
 import { Router } from 'express';
-import { configManager, REDACTED_SECRET } from '../config.js';
+import { configManager, configStore, REDACTED_SECRET } from '../config.js';
+import { parseReasoningCatalogEntry } from '../llm/catalog.js';
 import { HarnessKeylessProvider } from '../llm/adapters/index.js';
 import { getProviderInstance } from '../llm/router.js';
+import { isBlockedProxyHost } from '../lib/security.js';
+import { isPrivateHost } from '../tools/policy.js';
+import { providerAuthHeaders, resolveProviderApiKey } from '../llm/auth.js';
 
 const router = Router();
+const resolveUserCfg = req =>
+  req.scope?.dataDir ? configStore.getForUser(req.scope.userId, req.scope.dataDir) : configManager;
 
 // Test LLM / Image / Video / Audio endpoint connectivity and latency
 router.post('/providers/test', async (req, res) => {
   try {
     const { provider: provId, baseUrl, apiKey, customHeaders, accountId, apiToken } = req.body || {};
-    const allSettings = configManager.getSettings();
+    const allSettings = resolveUserCfg(req).getSettings();
     const provider = (allSettings.providers && allSettings.providers[provId]) || {};
     const imageGen = allSettings.imageGen || {};
     const videoGen = allSettings.videoGen || {};
     const audioGen = allSettings.audioGen || {};
 
     let effectiveBaseUrl = (baseUrl || '').trim();
-    let effectiveApiKey = (apiKey || '').trim();
-    if (effectiveApiKey === REDACTED_SECRET) effectiveApiKey = '';
+    let effectiveApiKey = resolveProviderApiKey(apiKey, provider.apiKey);
 
     if (!effectiveBaseUrl) {
       if (provId === 'custom' || String(provId).startsWith('custom')) {
@@ -50,25 +55,34 @@ router.post('/providers/test', async (req, res) => {
     }
 
     if (!effectiveApiKey) {
-      if (provId === 'openai') effectiveApiKey = provider.apiKey || process.env.OPENAI_API_KEY || '';
-      else if (provId === 'groq') effectiveApiKey = provider.apiKey || process.env.GROQ_API_KEY || '';
-      else if (provId === 'deepseek') effectiveApiKey = provider.apiKey || process.env.DEEPSEEK_API_KEY || '';
-      else if (provId === 'anthropic') effectiveApiKey = provider.apiKey || process.env.ANTHROPIC_API_KEY || '';
-      else if (provider.apiKey && provider.apiKey !== REDACTED_SECRET) effectiveApiKey = provider.apiKey;
-      else if (imageGen.apiKey && imageGen.apiKey !== REDACTED_SECRET) effectiveApiKey = imageGen.apiKey;
-      else if (videoGen.apiKey && videoGen.apiKey !== REDACTED_SECRET) effectiveApiKey = videoGen.apiKey;
-      else if (audioGen.apiKey && audioGen.apiKey !== REDACTED_SECRET) effectiveApiKey = audioGen.apiKey;
+      const envKey = {
+        openai: process.env.OPENAI_API_KEY,
+        groq: process.env.GROQ_API_KEY,
+        deepseek: process.env.DEEPSEEK_API_KEY,
+        anthropic: process.env.ANTHROPIC_API_KEY,
+        gemini: process.env.GEMINI_API_KEY,
+      }[provId];
+      effectiveApiKey = resolveProviderApiKey(envKey, '');
+    }
+    if (!effectiveApiKey && imageGen.apiBase && effectiveBaseUrl && imageGen.apiBase === effectiveBaseUrl) {
+      effectiveApiKey = resolveProviderApiKey(undefined, imageGen.apiKey);
+    }
+    if (!effectiveApiKey && videoGen.apiBase && effectiveBaseUrl && videoGen.apiBase === effectiveBaseUrl) {
+      effectiveApiKey = resolveProviderApiKey(undefined, videoGen.apiKey);
+    }
+    if (!effectiveApiKey && audioGen.apiBase && effectiveBaseUrl && audioGen.apiBase === effectiveBaseUrl) {
+      effectiveApiKey = resolveProviderApiKey(undefined, audioGen.apiKey);
     }
 
     if (provId === 'browser') {
       return res.json({ ok: true, latencyMs: 0, message: 'Browser Speech Synthesis API ready' });
     }
-    if (provId === 'harness') {
-      return res.json({ ok: true, latencyMs: 25, message: 'Windows Harness default provider active' });
+    if (provId === 'harness' || provId === 'pollinations' || provId === 'mai') {
+      return res.json({ ok: true, latencyMs: 25, message: `Keyless provider "${provId}" ready (no API key required)` });
     }
     if (provId === 'cloudflare') {
       const acc = accountId || provider.accountId || process.env.CLOUDFLARE_ACCOUNT_ID;
-      const tok = apiToken || provider.apiToken || process.env.CLOUDFLARE_API_TOKEN;
+      const tok = resolveProviderApiKey(apiToken, provider.apiToken || process.env.CLOUDFLARE_API_TOKEN);
       if (!acc || !tok) {
         return res.json({ ok: false, error: 'Missing Cloudflare Account ID or API Token' });
       }
@@ -96,18 +110,16 @@ router.post('/providers/test', async (req, res) => {
     const headers = {
       'User-Agent': 'WindowsHarness/1.0',
       Accept: 'application/json',
+      ...providerAuthHeaders(provId, effectiveApiKey),
     };
-    if (effectiveApiKey) {
-      headers['Authorization'] = effectiveApiKey.startsWith('Bearer ')
-        ? effectiveApiKey
-        : `Bearer ${effectiveApiKey}`;
-    }
 
     const rawHeaders = customHeaders !== undefined ? customHeaders : provider.customHeaders;
     if (rawHeaders) {
       let extra = rawHeaders;
       if (typeof extra === 'string') {
-        try { extra = JSON.parse(extra); } catch {}
+        try {
+          extra = JSON.parse(extra);
+        } catch {}
       }
       if (typeof extra === 'object' && extra !== null) {
         Object.assign(headers, extra);
@@ -135,7 +147,9 @@ router.post('/providers/test', async (req, res) => {
         const latencyMs = Date.now() - start;
         if (resp.ok) {
           let pathname = '';
-          try { pathname = new URL(url).pathname; } catch {}
+          try {
+            pathname = new URL(url).pathname;
+          } catch {}
           return res.json({
             ok: true,
             latencyMs,
@@ -145,10 +159,14 @@ router.post('/providers/test', async (req, res) => {
           });
         }
         if (resp.status === 401 || resp.status === 403) {
+          const reason = resp.status === 401 ? 'The provider rejected the credentials.' : 'The credentials were accepted but lack permission for this endpoint.';
+          const errBody = await resp.text().catch(() => '');
+          const detail = errBody.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+          const detailSuffix = detail ? ` Provider says: ${detail}` : '';
           return res.json({
             ok: false,
             latencyMs,
-            error: `Authentication failed (HTTP ${resp.status}): Invalid API Key or Unauthorized`,
+            error: `${provId} authentication failed (HTTP ${resp.status}). ${reason} Check the provider auth format, key scope, and endpoint URL.${detailSuffix}`,
           });
         }
         lastError = `HTTP ${resp.status}: ${resp.statusText}`;
@@ -182,7 +200,8 @@ router.post('/models/fast-route', async (req, res) => {
     const provId = allSettings.activeProvider || 'harness';
     const pConfig = allSettings.providers?.[provId] || allSettings.providers?.harness || {};
 
-    const providerInstance = pConfig.id === 'harness' ? new HarnessKeylessProvider() : getProviderInstance(pConfig.type);
+    const providerInstance =
+      pConfig.id === 'harness' ? new HarnessKeylessProvider() : getProviderInstance(pConfig.type);
     let fullText = '';
     await providerInstance.streamChat(
       {
@@ -220,7 +239,8 @@ router.post('/embeddings', async (req, res) => {
     const provId = allSettings.activeProvider || 'custom';
     const pConfig = allSettings.providers?.[provId] || allSettings.providers?.custom || {};
     const baseUrl = pConfig.baseUrl || 'https://api.openai.com/v1';
-    const apiKey = pConfig.apiKey && pConfig.apiKey !== REDACTED_SECRET ? pConfig.apiKey : process.env.OPENAI_API_KEY || '';
+    const apiKey =
+      pConfig.apiKey && pConfig.apiKey !== REDACTED_SECRET ? pConfig.apiKey : process.env.OPENAI_API_KEY || '';
 
     const cleanBase = baseUrl.replace(/\/+$/, '');
     const embedUrl = cleanBase.endsWith('/v1') ? `${cleanBase}/embeddings` : `${cleanBase}/v1/embeddings`;
@@ -243,7 +263,9 @@ router.post('/embeddings', async (req, res) => {
 
     if (!resp.ok) {
       const errText = await resp.text().catch(() => '');
-      return res.status(resp.status).json({ ok: false, error: `Embedding Error (${resp.status}): ${errText.slice(0, 200)}` });
+      return res
+        .status(resp.status)
+        .json({ ok: false, error: `Embedding Error (${resp.status}): ${errText.slice(0, 200)}` });
     }
 
     const data = await resp.json();
@@ -253,12 +275,11 @@ router.post('/embeddings', async (req, res) => {
   }
 });
 
-
 // Live model catalog fetcher (providers/catalog) — extracted from server/index.js
 // 10. Live Model Catalog Fetcher (Upstream Port of HarnessProvider.parseKiloCatalog)
 router.all('/providers/catalog', async (req, res) => {
   const providerId = req.query.provider || req.body?.provider || 'harness';
-  const settings = configManager.getSettings();
+  const settings = resolveUserCfg(req).getSettings();
   const provider = settings.providers[providerId] || settings.providers.harness;
 
   // Extract any real-time form inputs passed from client
@@ -266,7 +287,7 @@ router.all('/providers/catalog', async (req, res) => {
   const inputBaseUrl = req.body?.baseUrl !== undefined ? req.body.baseUrl : req.query.baseUrl;
   const inputHeaders = req.body?.customHeaders !== undefined ? req.body.customHeaders : req.query.customHeaders;
 
-  const effectiveApiKey = (inputApiKey !== undefined ? String(inputApiKey) : provider?.apiKey || '').trim();
+  const effectiveApiKey = resolveProviderApiKey(inputApiKey, provider?.apiKey);
   let effectiveBaseUrl =
     inputBaseUrl !== undefined && String(inputBaseUrl).trim()
       ? String(inputBaseUrl).trim()
@@ -321,10 +342,14 @@ router.all('/providers/catalog', async (req, res) => {
           .filter(m => m.id.endsWith(':free') || (m.pricing && Number(m.pricing.prompt) === 0))
           .map(m => {
             const isGated = GATED_FREE_MODEL_PREFIXES.some(g => m.id.startsWith(g));
+            const rInfo = parseReasoningCatalogEntry(m);
             return {
               id: m.id,
               name: m.name || m.id,
               contextLength: m.context_length,
+              reasoning: rInfo.reasoning || undefined,
+              supportedEfforts: rInfo.supportedEfforts.length ? rInfo.supportedEfforts : undefined,
+              defaultEffort: rInfo.defaultEffort || undefined,
               gated: isGated || undefined,
               note: isGated
                 ? 'OpenRouter Free Model · ⚠️ restricted to approved agentic apps (will 403)'
@@ -353,7 +378,7 @@ router.all('/providers/catalog', async (req, res) => {
     // Cloudflare Workers AI — OpenAI-compatible, but requires an Account ID + API Token.
     if (providerId === 'cloudflare') {
       const tokenInput = req.body?.apiToken !== undefined ? req.body.apiToken : req.query.apiToken;
-      const token = String(tokenInput !== undefined ? tokenInput : provider?.apiToken || provider?.apiKey || '').trim();
+      const token = resolveProviderApiKey(tokenInput, provider?.apiToken || provider?.apiKey);
       const accountInput = req.body?.accountId !== undefined ? req.body.accountId : req.query.accountId;
       const account = String(
         accountInput !== undefined && String(accountInput).trim() ? accountInput : provider?.accountId || '',
@@ -377,7 +402,8 @@ router.all('/providers/catalog', async (req, res) => {
         if (resp.ok) {
           const j = await resp.json();
           const rawList = (j.result && (j.result.models || j.result)) || [];
-          const IMG_EXCLUDE_RE = /flux|sdxl|diffusion|dreamshaper|leonardo|kolors|playground|stable|dall|image|whisper|aura|tts|asr|embedding|bge|reranker|smart-turn/i;
+          const IMG_EXCLUDE_RE =
+            /flux|sdxl|diffusion|dreamshaper|leonardo|kolors|playground|stable|dall|image|whisper|aura|tts|asr|embedding|bge|reranker|smart-turn/i;
           const models = rawList
             .filter(m => {
               const taskName = m.task?.name || m.task_type || '';
@@ -393,7 +419,14 @@ router.all('/providers/catalog', async (req, res) => {
                 category = 'Reasoning';
               } else if (low.includes('coder') || low.includes('code') || low.includes('glm-5')) {
                 category = 'Coding';
-              } else if (low.includes('flash') || low.includes('micro') || low.includes('mini') || low.includes('8b') || low.includes('1b') || low.includes('3b')) {
+              } else if (
+                low.includes('flash') ||
+                low.includes('micro') ||
+                low.includes('mini') ||
+                low.includes('8b') ||
+                low.includes('1b') ||
+                low.includes('3b')
+              ) {
                 category = 'Fast';
               }
               const cleanName = m.name ? m.name.replace(/^@cf\/[^/]+\//, '') : id;
@@ -401,7 +434,7 @@ router.all('/providers/catalog', async (req, res) => {
                 id,
                 name: cleanName,
                 category,
-                note: `Cloudflare · ${category}`
+                note: `Cloudflare · ${category}`,
               };
             });
           if (models.length > 0) {
@@ -416,7 +449,12 @@ router.all('/providers/catalog', async (req, res) => {
 
     if (providerId === 'pollinations') {
       const list = [
-        { id: 'openai-fast', name: 'Pollinations Fast (OpenAI-compatible)', category: 'Fast', note: 'Pollinations · 100% Free & Keyless' },
+        {
+          id: 'openai-fast',
+          name: 'Pollinations Fast (OpenAI-compatible)',
+          category: 'Fast',
+          note: 'Pollinations · 100% Free & Keyless',
+        },
         { id: 'openai', name: 'OpenAI GPT-4o-Mini (Keyless)', category: 'General', note: 'Pollinations · Free' },
         { id: 'mistral', name: 'Mistral Nemo (Keyless)', category: 'General', note: 'Pollinations · Free' },
         { id: 'deepseek', name: 'DeepSeek V3 (Keyless)', category: 'General', note: 'Pollinations · Free' },
@@ -430,9 +468,12 @@ router.all('/providers/catalog', async (req, res) => {
       let discovered = [];
       if (apiKey && apiKey !== REDACTED_SECRET) {
         try {
-          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
-            signal: AbortSignal.timeout(8000),
-          });
+          const resp = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+            {
+              signal: AbortSignal.timeout(8000),
+            },
+          );
           if (resp.ok) {
             const data = await resp.json();
             discovered = (data.models || [])
@@ -454,10 +495,20 @@ router.all('/providers/catalog', async (req, res) => {
       }
 
       const defaultGemini = [
-        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', category: 'Fast', note: 'Google · 1M Context (Recommended)' },
+        {
+          id: 'gemini-2.5-flash',
+          name: 'Gemini 2.5 Flash',
+          category: 'Fast',
+          note: 'Google · 1M Context (Recommended)',
+        },
         { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', category: 'Reasoning', note: 'Google · Advanced Reasoning' },
         { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', category: 'Fast', note: 'Google · Multimodal Live' },
-        { id: 'gemini-2.0-flash-lite', name: 'Gemini 2.0 Flash Lite', category: 'Fast', note: 'Google · Ultra-Lightweight' },
+        {
+          id: 'gemini-2.0-flash-lite',
+          name: 'Gemini 2.0 Flash Lite',
+          category: 'Fast',
+          note: 'Google · Ultra-Lightweight',
+        },
         { id: 'gemini-1.5-pro', name: 'Gemini 1.5 Pro', category: 'General', note: 'Google · 2M Context' },
       ];
 
@@ -471,7 +522,7 @@ router.all('/providers/catalog', async (req, res) => {
       if (apiKey && apiKey !== REDACTED_SECRET) {
         try {
           const resp = await fetch('https://api.groq.com/openai/v1/models', {
-            headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': 'WindowsHarness/1.0' },
+            headers: { ...providerAuthHeaders('groq', apiKey), 'User-Agent': 'WindowsHarness/1.0' },
             signal: AbortSignal.timeout(8000),
           });
           if (resp.ok) {
@@ -489,9 +540,19 @@ router.all('/providers/catalog', async (req, res) => {
       }
 
       const defaultGroq = [
-        { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B Versatile', category: 'General', note: 'Groq · Fast 70B' },
+        {
+          id: 'llama-3.3-70b-versatile',
+          name: 'Llama 3.3 70B Versatile',
+          category: 'General',
+          note: 'Groq · Fast 70B',
+        },
         { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B Instant', category: 'Fast', note: 'Groq · Ultra-Fast' },
-        { id: 'deepseek-r1-distill-llama-70b', name: 'DeepSeek R1 Distill Llama 70B', category: 'Reasoning', note: 'Groq · Distilled R1' },
+        {
+          id: 'deepseek-r1-distill-llama-70b',
+          name: 'DeepSeek R1 Distill Llama 70B',
+          category: 'Reasoning',
+          note: 'Groq · Distilled R1',
+        },
         { id: 'mixtral-8x7b-32768', name: 'Mixtral 8x7B 32k', category: 'General', note: 'Groq · High Throughput' },
       ];
 
@@ -505,7 +566,7 @@ router.all('/providers/catalog', async (req, res) => {
       if (apiKey && apiKey !== REDACTED_SECRET) {
         try {
           const resp = await fetch('https://api.openai.com/v1/models', {
-            headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': 'WindowsHarness/1.0' },
+            headers: { ...providerAuthHeaders('openai', apiKey), 'User-Agent': 'WindowsHarness/1.0' },
             signal: AbortSignal.timeout(8000),
           });
           if (resp.ok) {
@@ -562,7 +623,12 @@ router.all('/providers/catalog', async (req, res) => {
 
       const defaultDeepSeek = [
         { id: 'deepseek-chat', name: 'DeepSeek-V3 (Chat)', category: 'General', note: 'DeepSeek · General & Code' },
-        { id: 'deepseek-reasoner', name: 'DeepSeek-R1 (Reasoner)', category: 'Reasoning', note: 'DeepSeek · Chain of Thought' },
+        {
+          id: 'deepseek-reasoner',
+          name: 'DeepSeek-R1 (Reasoner)',
+          category: 'Reasoning',
+          note: 'DeepSeek · Chain of Thought',
+        },
       ];
 
       const models = discovered.length > 0 ? discovered : defaultDeepSeek;
@@ -571,8 +637,18 @@ router.all('/providers/catalog', async (req, res) => {
 
     if (providerId === 'anthropic') {
       const defaultAnthropic = [
-        { id: 'claude-3-7-sonnet-20250219', name: 'Claude 3.7 Sonnet', category: 'Reasoning', note: 'Anthropic · Hybrid Reasoning & Coding' },
-        { id: 'claude-3-5-sonnet-20241022', name: 'Claude 3.5 Sonnet', category: 'Coding', note: 'Anthropic · Coding Standard' },
+        {
+          id: 'claude-3-7-sonnet-20250219',
+          name: 'Claude 3.7 Sonnet',
+          category: 'Reasoning',
+          note: 'Anthropic · Hybrid Reasoning & Coding',
+        },
+        {
+          id: 'claude-3-5-sonnet-20241022',
+          name: 'Claude 3.5 Sonnet',
+          category: 'Coding',
+          note: 'Anthropic · Coding Standard',
+        },
         { id: 'claude-3-5-haiku-20241022', name: 'Claude 3.5 Haiku', category: 'Fast', note: 'Anthropic · Ultra-Fast' },
         { id: 'claude-3-opus-20240229', name: 'Claude 3 Opus', category: 'General', note: 'Anthropic · Deep Analysis' },
       ];
@@ -590,6 +666,34 @@ router.all('/providers/catalog', async (req, res) => {
         }));
         if (models.length > 0) return res.json({ provider: 'lmstudio', models });
       }
+    }
+
+    // Uncensored AI — public, keyless catalog. Type filters guarantee the chat
+    // list never mixes in image/video rows (see https://api.uncensored.com/api/v1/models).
+    if (providerId === 'uncensored') {
+      const cleanBase = (effectiveBaseUrl || 'https://api.uncensored.com/api/v1').replace(/\/+$/, '');
+      try {
+        const resp = await fetch(`${cleanBase}/models?type=text`, {
+          headers: { 'User-Agent': 'WindowsHarness/1.0', Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          const rawList = Array.isArray(data) ? data : data.data || [];
+          const models = rawList
+            .filter(m => typeof m === 'string' || !m.type || m.type === 'text')
+            .map(m => {
+              const id = typeof m === 'string' ? m : m.id || m.name || '';
+              const name = typeof m === 'string' ? m : m.model_spec?.name || m.name || id;
+              return { id, name, note: 'Uncensored AI' };
+            })
+            .filter(m => m.id);
+          if (models.length > 0) return res.json({ provider: 'uncensored', models, count: models.length });
+        }
+      } catch {
+        /* fall through to seed list */
+      }
+      return res.json({ provider: 'uncensored', models: provider?.models || [] });
     }
 
     const isCustomProvider =
@@ -656,10 +760,13 @@ router.all('/providers/catalog', async (req, res) => {
           if (!resp.ok) {
             const errText = await resp.text().catch(() => '');
             if (resp.status === 401 || resp.status === 403) {
+              const reason = resp.status === 401 ? 'The provider rejected the credentials.' : 'The credentials were accepted but lack permission for this endpoint.';
+              const detail = errText.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+              const detailSuffix = detail ? ` Provider says: ${detail}` : '';
               return res.json({
                 provider: providerId,
                 models: [],
-                error: `Authentication failed (HTTP ${resp.status}): Invalid API Key or Unauthorized`,
+                error: `${providerId} authentication failed (HTTP ${resp.status}). ${reason} Check the provider auth format, key scope, and endpoint URL.${detailSuffix}`,
               });
             }
             lastError = `HTTP ${resp.status}: ${errText.slice(0, 100)}`;
@@ -697,6 +804,81 @@ router.all('/providers/catalog', async (req, res) => {
   } catch (err) {
     console.warn(`Catalog refresh fallback for ${providerId}:`, err.message);
     res.json({ provider: providerId, models: provider?.models || [], note: 'Using cached models' });
+  }
+});
+
+function extractHtmlMeta(html, fallbackUrl) {
+  const getMeta = attrPattern => {
+    const m = html.match(
+      new RegExp(
+        `<meta[^>]+(?:property|name)=["']${attrPattern}["'][^>]+content=["']([^"']*)["']|<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${attrPattern}["']`,
+        'i',
+      ),
+    );
+    return (m && (m[1] || m[2] || '').trim()) || null;
+  };
+  const titleTag = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = getMeta('og:title|twitter:title') || (titleTag ? titleTag[1].trim() : null);
+  const description = getMeta('og:description|twitter:description|description');
+  const image = getMeta('og:image|twitter:image');
+  const siteName = getMeta('og:site_name');
+  return {
+    url: fallbackUrl,
+    title: title ? title.slice(0, 200) : null,
+    description: description ? description.slice(0, 400) : null,
+    image: image || null,
+    siteName: siteName ? siteName.slice(0, 100) : null,
+  };
+}
+
+router.post('/link-preview', async (req, res) => {
+  const rawUrl = String(req.body?.url || '').trim();
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return res.status(400).json({ error: 'Invalid URL' });
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return res.status(400).json({ error: 'Only http and https URLs are supported' });
+  }
+  const rawHostMatch = rawUrl.match(/^https?:\/\/([^/:?#]+)/i);
+  const rawHost = rawHostMatch ? rawHostMatch[1].replace(/^\[|\]$/g, '') : parsed.hostname;
+  if (isBlockedProxyHost(rawHost) || isBlockedProxyHost(parsed.hostname) || isPrivateHost(parsed.hostname)) {
+    return res.status(403).json({ error: 'Target host is blocked by proxy policy' });
+  }
+
+  try {
+    const resp = await fetch(parsed.href, {
+      headers: {
+        'User-Agent': 'WindowsHarness-LinkPreview/1.0',
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (resp.url) {
+      try {
+        const finalHost = new URL(resp.url).hostname;
+        if (isBlockedProxyHost(finalHost)) {
+          return res.status(403).json({ error: 'Redirect target host is blocked by proxy policy' });
+        }
+      } catch {}
+    }
+    const contentType = String(resp.headers?.get?.('content-type') || '');
+    if (!resp.ok || !contentType.includes('text/html')) {
+      return res.json({
+        url: rawUrl,
+        title: parsed.hostname,
+        description: null,
+        image: null,
+        siteName: parsed.hostname,
+      });
+    }
+    const rawHtml = (await resp.text()).slice(0, 262144);
+    res.json(extractHtmlMeta(rawHtml, rawUrl));
+  } catch {
+    res.json({ url: rawUrl, title: parsed.hostname, description: null, image: null, siteName: parsed.hostname });
   }
 });
 

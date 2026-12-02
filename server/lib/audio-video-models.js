@@ -69,6 +69,33 @@ export const VIDEO_MODELS = {
     { id: 'mochi-1-preview', name: 'Mochi 1 Preview', author: 'Genmo', note: 'High Motion Quality' },
     { id: 'ltx-video', name: 'LTX Video', author: 'Lightricks', note: 'Custom Endpoint' },
   ],
+  // Uncensored AI video models (api.uncensored.com). Curated from the public
+  // catalog (`GET /v1/models?type=video`) — kept strictly separate from chat/image.
+  uncensored: [
+    { id: 'seedance-2.5-spicy', name: 'Seedance 2.5 Spicy I2V', author: 'Uncensored AI', note: 'I2V · audio capable' },
+    { id: 'seedance-2.0', name: 'Seedance 2.0 I2V', author: 'Uncensored AI', note: 'I2V' },
+    { id: 'seedance-2.0-t2v', name: 'Seedance 2.0 T2V', author: 'Uncensored AI', note: 'T2V' },
+    { id: 'seedance-v1.5-pro-spicy', name: 'Seedance v1.5 Pro Spicy I2V', author: 'Uncensored AI', note: 'I2V · generate_audio' },
+    { id: 'wan-2.6-ultra', name: 'Wan 2.6 Ultra I2V', author: 'Uncensored AI', note: 'I2V' },
+    { id: 'wan-2.6-flash', name: 'Wan 2.6 Flash I2V', author: 'Uncensored AI', note: 'I2V' },
+    { id: 'wan-2.6', name: 'Wan 2.6 I2V', author: 'Uncensored AI', note: 'I2V' },
+    { id: 'wan-2.6-v2v', name: 'Wan 2.6 V2V', author: 'Uncensored AI', note: 'V2V' },
+    { id: 'vidu-q3-spicy', name: 'Vidu Q3 Spicy I2V', author: 'Uncensored AI', note: 'I2V' },
+    { id: 'cosmos-predict-i2v', name: 'Cosmos Predict I2V', author: 'Uncensored AI', note: 'I2V · flat' },
+    { id: 'cosmos-predict', name: 'Cosmos Predict T2V', author: 'Uncensored AI', note: 'T2V · flat' },
+    { id: 'wan-ultra-v2', name: 'Wan Ultra v2 I2V', author: 'Uncensored AI', note: 'I2V' },
+    { id: 'wan-2.2-ultra-fast', name: 'Wan 2.2 Ultra-Fast I2V', author: 'Uncensored AI', note: 'I2V · fast' },
+    { id: 'wan-2.2-ultra-fast-t2v', name: 'Wan 2.2 Ultra-Fast T2V', author: 'Uncensored AI', note: 'T2V · fast' },
+    { id: 'wan-2.2-spicy', name: 'Wan 2.2 Spicy I2V', author: 'Uncensored AI', note: 'I2V' },
+    { id: 'wan-2.2-spicy-extend', name: 'Wan 2.2 Spicy Extend', author: 'Uncensored AI', note: 'Video extend' },
+    { id: 'av-gen', name: 'AV Gen I2V', author: 'Uncensored AI', note: 'I2V · audio included' },
+    { id: 'ltx-distilled', name: 'LTX Distilled T2V', author: 'Uncensored AI', note: 'T2V · flat' },
+    { id: 'i2v-pro', name: 'Image-to-Video Pro', author: 'Uncensored AI', note: 'I2V' },
+    { id: 'i2v-standard', name: 'Image-to-Video Standard', author: 'Uncensored AI', note: 'I2V · flat' },
+    { id: 'i2v-turbo', name: 'Image-to-Video Turbo', author: 'Uncensored AI', note: 'I2V · fast' },
+    { id: 't2v-standard', name: 'Text-to-Video Standard', author: 'Uncensored AI', note: 'T2V' },
+    { id: 't2v-turbo', name: 'Text-to-Video Turbo', author: 'Uncensored AI', note: 'T2V · default' },
+  ],
   auto: [
     { id: 'veo-3.0-generate-001', name: 'Veo 3.0 (Google DeepMind)', author: 'Google', note: '✨ Cinematic HD' },
     {

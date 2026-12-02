@@ -40,12 +40,16 @@ export function createWsCompat({ bridge, url = '' } = {}) {
     if (typeof socket._handlers[name] === 'function') {
       try {
         socket._handlers[name](arg);
-      } catch { /* handler errors must not break the loop */ }
+      } catch {
+        /* handler errors must not break the loop */
+      }
     }
     for (const fn of socket._listeners.get(name) || []) {
       try {
         fn(arg);
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
     }
   }
 
@@ -88,6 +92,15 @@ export function createWsCompat({ bridge, url = '' } = {}) {
     }),
   );
 
+  function guardPromise(promise) {
+    if (promise && typeof promise.catch === 'function') {
+      promise.catch(err => {
+        if (err && (err.message === 'not connected' || err.message === 'bridge disposed')) return;
+        fire('error', err instanceof Error ? err : new Error(String(err)));
+      });
+    }
+  }
+
   socket.send = data => {
     if (socket.readyState !== READY_STATE.OPEN) return false;
     let msg;
@@ -97,18 +110,18 @@ export function createWsCompat({ bridge, url = '' } = {}) {
       return false;
     }
     if (!msg || typeof msg.type !== 'string') return false;
-    bridge.send(msg.type, msg.payload);
+    guardPromise(bridge.send(msg.type, msg.payload));
     return true;
   };
 
   socket.close = () => {
-    if (socket.readyState === READY_STATE.OPEN) bridge.close();
+    if (socket.readyState === READY_STATE.OPEN) guardPromise(bridge.close());
     socket.readyState = READY_STATE.CLOSING;
   };
   socket.terminate = socket.close;
 
   // Open the transport channel.
-  bridge.connect();
+  guardPromise(bridge.connect());
 
   return socket;
 }

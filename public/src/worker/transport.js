@@ -157,7 +157,9 @@ export function createTransport({
     if (socket) {
       try {
         socket.close();
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
       socket = null;
     }
     manuallyClosed = false;
@@ -179,7 +181,9 @@ export function createTransport({
     if (socket) {
       try {
         socket.close();
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
       socket = null;
     }
     connected = false;

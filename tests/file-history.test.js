@@ -37,7 +37,7 @@ test('FileHistory: restore to a prior snapshot rewrites content', async () => {
   await fh.record(file, Buffer.from('three'));
 
   const first = await fh.list(file);
-  const oneEntry = first.find((e) => e.size === 3 && e.ts === first[2].ts);
+  const oneEntry = first.find(e => e.size === 3 && e.ts === first[2].ts);
   const restore = await fh.restore(file, { ts: oneEntry.ts });
   assert.equal(restore.success, true);
   assert.equal(fs.readFileSync(file, 'utf8'), 'one');

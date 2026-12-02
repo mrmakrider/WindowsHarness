@@ -119,7 +119,13 @@ export function runOpencodeBounded(exe, args, { cwd, timeoutMs, signal }) {
   return new Promise(resolve => {
     let child;
     try {
-      child = spawn(exe, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], signal, env: sanitizeChildEnv() });
+      child = spawn(exe, args, {
+        cwd,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        signal,
+        env: sanitizeChildEnv(),
+      });
     } catch (e) {
       return resolve({ success: false, error: e.message });
     }
@@ -175,8 +181,8 @@ export function runOpencodeBounded(exe, args, { cwd, timeoutMs, signal }) {
         note: signal?.aborted
           ? 'Subagent process terminated by user (stop requested)'
           : timedOut
-          ? `Terminated after ${Math.round(timeoutMs / 1000)}s (process tree killed, pid ${killedPid})`
-          : undefined,
+            ? `Terminated after ${Math.round(timeoutMs / 1000)}s (process tree killed, pid ${killedPid})`
+            : undefined,
       });
     });
     child.on('error', err => {

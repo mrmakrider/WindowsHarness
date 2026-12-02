@@ -10,6 +10,8 @@ import { LlmProvider } from './base.js';
 import { parseOpenAiSseStream } from './parseSse.js';
 import { isImageModel, isVideoModel } from '../catalog.js';
 import { formatOpenAiMessages } from '../format.js';
+import { formatProviderHttpError } from '../providerErrors.js';
+import { isFreeRateLimitFailure, parseRetryAfterSeconds } from '../../lib/streamRetry.js';
 
 export class OpenAiCompatProvider extends LlmProvider {
   async streamChat(params, onEvent) {
@@ -23,7 +25,11 @@ export class OpenAiCompatProvider extends LlmProvider {
       }
     }
     // Microsoft MAI (Foundry / Azure AI Inference) — OpenAI-compatible /mai/v1.
-    const isMai = config.isMicrosoftMai || config.id === 'microsoftMai' || baseUrl.includes('services.ai.azure.com') || baseUrl.includes('/mai/v1');
+    const isMai =
+      config.isMicrosoftMai ||
+      config.id === 'microsoftMai' ||
+      baseUrl.includes('services.ai.azure.com') ||
+      baseUrl.includes('/mai/v1');
     if (isMai) {
       const envEndpoint = (process.env.MAI_FOUNDRY_ENDPOINT || '').trim();
       if ((!config.baseUrl || !config.baseUrl.trim()) && envEndpoint) baseUrl = envEndpoint;
@@ -69,7 +75,12 @@ export class OpenAiCompatProvider extends LlmProvider {
     }
 
     const thinkingLevel = options?.thinkingLevel || config?.thinkingLevel;
-    if (thinkingLevel && thinkingLevel !== 'off' && /^o1|^o3/i.test(model)) {
+    const modelMeta = Array.isArray(config?.models) ? config.models.find(m => m && m.id === model) : null;
+    const supportsEffort =
+      /^o1|^o3|^o4|gpt-5/i.test(model) ||
+      Boolean(modelMeta?.reasoning) ||
+      (Array.isArray(modelMeta?.supportedEfforts) && modelMeta.supportedEfforts.length > 0);
+    if (thinkingLevel && thinkingLevel !== 'off' && supportsEffort) {
       body.reasoning_effort = thinkingLevel;
     }
 
@@ -213,7 +224,28 @@ export class OpenAiCompatProvider extends LlmProvider {
         return await this.handleVideoGeneration(params, onEvent, { detectedFromError: true });
       }
 
-      throw new Error(`Provider HTTP ${res.status}: ${errMessage}`);
+      const formattedError = formatProviderHttpError({
+        status: res.status,
+        statusText: res.statusText,
+        body: errBody,
+        model,
+        namesModel: true,
+      });
+      const prefixedError = formattedError
+        ? (formattedError.startsWith('HTTP ') ? `Provider ${formattedError}` : formattedError)
+        : `Provider HTTP ${res.status}: ${errMessage}`;
+      const err = new Error(prefixedError);
+      err.status = res.status;
+      const retryAfterHdr = res.headers?.get?.('retry-after');
+      const retryAfterSec = retryAfterHdr ? parseInt(retryAfterHdr, 10) : parseRetryAfterSeconds(errBody);
+      if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) err.retryAfterSeconds = retryAfterSec;
+      err.isFreeRateLimit = isFreeRateLimitFailure({
+        status: res.status,
+        message: err.message,
+        providerId: config?.id,
+        model,
+      });
+      throw err;
     }
 
     await parseOpenAiSseStream(res, onEvent);

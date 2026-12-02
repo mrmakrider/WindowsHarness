@@ -56,7 +56,10 @@ test('apiClient injects Bearer token when getToken provided', async () => {
 });
 
 test('apiClient retries once on 401 with a refreshed token and notifies onUnauthorized', async () => {
-  const responses = [{ status: 401, body: { error: 'login_required' } }, { status: 200, body: { ok: true } }];
+  const responses = [
+    { status: 401, body: { error: 'login_required' } },
+    { status: 200, body: { ok: true } },
+  ];
   const calls = [];
   const ff = async (url, init) => {
     calls.push(init);

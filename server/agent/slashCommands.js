@@ -55,7 +55,10 @@ export function applySlashCommand(prompt) {
       out = `Use the 'generate_video' tool to generate a video for: "${rest || 'cinematic motion clip'}". Return the generated video file path and preview.`;
       break;
     case '/help':
-      out = `Provide a concise, helpful summary of Windows Harness capabilities, slash commands (/test, /review, /plan, /doctor, /skill, /research, /image, /video), personas, and the Skills Library.`;
+      out = `Provide a concise, helpful summary of Windows Harness capabilities, slash commands (/test, /review, /plan, /goal, /doctor, /skill, /research, /image, /video, /caveman, /autocompact, /btw), personas, and the Skills Library.`;
+      break;
+    case '/caveman':
+      out = `Acknowledge caveman reply mode update${rest ? `: ${rest}` : ''}. Reply concisely in the requested style.`;
       break;
     default:
       return null;

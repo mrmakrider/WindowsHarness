@@ -23,18 +23,34 @@ export function recallProjectMemory({
   workingMessages,
   emit,
   sessionId,
+  tokenBudget = 3000,
+  agentId = null,
 }) {
   try {
-    const recallQuery = query || (history?.length ? String(history[0]?.content || '') : '');
+    const recallQuery =
+      query ||
+      (history?.length
+        ? history
+            .slice(-4)
+            .map(m => String(m?.content || ''))
+            .join(' ')
+        : '');
     const recalled = agentMemory.recall(recallQuery, {
-      limit: 8,
+      limit: 12,
       scope: path.basename(workspaceRoot) || workspaceRoot,
       minImportance: 1,
+      tokenBudget,
+      agentId,
+      respectWorldBook: true,
     });
     if (recalled.success && recalled.results.length > 0) {
-      const lines = recalled.results.map(
-        r => `- ${r.content}${r.tags?.length ? ` [tags: ${r.tags.join(', ')}]` : ''}`,
-      );
+      const lines = recalled.results.map(r => {
+        const meta = [];
+        if (r.folder && r.folder !== 'fact') meta.push(`folder: ${r.folder}`);
+        if (r.tags?.length) meta.push(`tags: ${r.tags.join(', ')}`);
+        if (r.triggerMatched) meta.push('triggered');
+        return `- ${r.content}${meta.length ? ` [${meta.join(' · ')}]` : ''}`;
+      });
       workingMessages.unshift({ role: 'system', content: '[Recalled project memory]\n' + lines.join('\n') });
       emit('memory_recalled', { sessionId, count: recalled.results.length });
     }
@@ -52,23 +68,27 @@ export async function createTieredMemory({
   getTieredMemory,
   sessionId,
   workspaceRoot,
+  userDataDir = null,
   pConfig,
   configManager,
   workingMessages,
   emit,
 }) {
   try {
+    const settings = configManager?.getSettings?.() || {};
     const maxContext =
-      pConfig?.contextWindow ||
-      configManager?.getSettings?.()?.globalModelDefaults?.contextWindow ||
-      configManager?.getSettings?.()?.contextLimit ||
-      128000;
-    const thresholdPct = (configManager?.getSettings?.()?.globalModelDefaults?.autoCompactThreshold || 80) / 100;
-    const softLimit = Math.floor(maxContext * thresholdPct);
+      pConfig?.contextWindow || settings.globalModelDefaults?.contextWindow || settings.contextLimit || 128000;
+    const configuredTokens = Number(settings.autoCompactTokens) || 0;
+    const thresholdPct = (settings.globalModelDefaults?.autoCompactThreshold || 80) / 100;
+    const softLimit =
+      configuredTokens > 0
+        ? Math.max(1000, Math.min(maxContext - 1000, configuredTokens))
+        : Math.floor(maxContext * thresholdPct);
 
+    const baseDataDir = userDataDir || getUserDataDir(workspaceRoot || process.cwd());
     const tieredMemory = getTieredMemory({
       sessionId,
-      dataDir: path.join(getUserDataDir(workspaceRoot || process.cwd()), 'tiered'),
+      dataDir: path.join(baseDataDir, 'tiered'),
       softLimit,
       contextLimit: maxContext,
     });

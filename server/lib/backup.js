@@ -34,12 +34,7 @@ export function saveSessions(dataDir, sessions) {
 }
 
 function validateSession(s) {
-  return (
-    s &&
-    typeof s === 'object' &&
-    typeof s.id === 'string' &&
-    Array.isArray(s.messages)
-  );
+  return s && typeof s === 'object' && typeof s.id === 'string' && Array.isArray(s.messages);
 }
 
 /**
@@ -77,23 +72,57 @@ export function validateChatBackup(payload) {
  * Import a chat backup.
  * @param {string} dataDir
  * @param {object} payload validated payload
- * @param {object} opts { mode: 'replace'|'merge' }
- * @returns {{ok:boolean, imported?:number, error?:string}}
+ * @param {object} opts { mode: 'replace'|'merge'|'skip'|'keep_both', selectedIds?: string[] }
+ * @returns {{ok:boolean, imported?:number, skipped?:number, error?:string}}
  */
-export function importChats(dataDir, payload, { mode = 'replace' } = {}) {
+export function importChats(dataDir, payload, { mode = 'replace', selectedIds = null } = {}) {
   const v = validateChatBackup(payload);
   if (!v.ok) return v;
 
-  const incoming = payload.sessions;
+  const filterSet = Array.isArray(selectedIds) && selectedIds.length > 0 ? new Set(selectedIds) : null;
+  const incoming = filterSet ? payload.sessions.filter(s => filterSet.has(s.id)) : payload.sessions;
+  let imported = 0;
+  let skipped = 0;
+
   if (mode === 'merge') {
     const existing = loadSessions(dataDir);
-    const byId = new Map(existing.filter((s) => s && s.id).map((s) => [s.id, s]));
-    for (const s of incoming) byId.set(s.id, s);
+    const byId = new Map(existing.filter(s => s && s.id).map(s => [s.id, s]));
+    for (const s of incoming) {
+      byId.set(s.id, s);
+      imported++;
+    }
     saveSessions(dataDir, Array.from(byId.values()));
+  } else if (mode === 'skip') {
+    const existing = loadSessions(dataDir);
+    const byId = new Map(existing.filter(s => s && s.id).map(s => [s.id, s]));
+    for (const s of incoming) {
+      if (byId.has(s.id)) {
+        skipped++;
+      } else {
+        byId.set(s.id, s);
+        imported++;
+      }
+    }
+    saveSessions(dataDir, Array.from(byId.values()));
+  } else if (mode === 'keep_both') {
+    const existing = loadSessions(dataDir);
+    const existingIds = new Set(existing.filter(s => s && s.id).map(s => s.id));
+    const merged = [...existing];
+    for (const s of incoming) {
+      if (existingIds.has(s.id)) {
+        const copyId = `${s.id}_copy_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+        merged.push({ ...s, id: copyId, title: `${s.title || 'Conversation'} (copy)` });
+      } else {
+        merged.push(s);
+      }
+      imported++;
+    }
+    saveSessions(dataDir, merged);
   } else {
+    imported = incoming.length;
     saveSessions(dataDir, incoming);
   }
-  return { ok: true, imported: incoming.length, mode };
+  return { ok: true, imported, skipped, mode };
 }
 
 /**

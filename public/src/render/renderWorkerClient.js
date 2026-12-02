@@ -73,5 +73,11 @@ export function createRenderWorkerClient({ WorkerCtor = null, workerUrl = null, 
     pending.clear();
   }
 
-  return { render, dispose, get ready() { return ready; } };
+  return {
+    render,
+    dispose,
+    get ready() {
+      return ready;
+    },
+  };
 }

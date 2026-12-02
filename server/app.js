@@ -16,7 +16,8 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import cors from 'cors';
-import { getCookie, getUserByToken, AUTH_COOKIE } from './lib/auth.js';
+import { getCookie, getUserByToken, setCsrfCookie, AUTH_COOKIE } from './lib/auth.js';
+import { csrfProtection } from './middleware/csrf.js';
 import { cspMiddleware } from './security/csp.js';
 import { chatbridgeRouter } from '../chatbridge/src/harness-router.js';
 import backupRouter from './routes/backup.routes.js';
@@ -75,9 +76,24 @@ function saveAllSessions(dataDir, sessions) {
  * @param {object} deps.agentEngine AgentEngine instance
  * @returns {import('express').Express}
  */
+export function resolveUiDir(rootDir, uiMode) {
+  const classicDir = path.join(rootDir, 'public');
+  const distDir = path.join(rootDir, 'dist', 'ui');
+  const distReady =
+    fs.existsSync(path.join(distDir, 'index.html')) && fs.existsSync(path.join(distDir, 'js', 'cockpit.js'));
+
+  const requested =
+    uiMode ||
+    (process.env.HARNESS_UI_CLASSIC === '1' ? 'classic' : process.env.HARNESS_UI_DIST === '1' ? 'dist' : 'auto');
+  if (requested === 'classic') return classicDir;
+  if (requested === 'dist') return distDir;
+  return distReady ? distDir : classicDir;
+}
+
 export function createApp(deps) {
   const {
     rootDir,
+    uiMode,
     userDataDir,
     activeWorkspace,
     toolRegistry,
@@ -87,7 +103,17 @@ export function createApp(deps) {
   } = deps;
 
   const app = express();
-  app.use(cors());
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin || origin === 'null' || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
+      credentials: true,
+    }),
+  );
   app.use(express.json({ limit: '50mb' }));
 
   // Auth: resolve the logged-in account from the HTTP-only session cookie.
@@ -101,28 +127,37 @@ export function createApp(deps) {
     next();
   });
 
-  // Chat storage is scoped to the authenticated account.
+  // Chat & user configuration storage is scoped to the authenticated account.
   app.use((req, res, next) => {
     if (req.auth && req.auth.user) {
       req.scope = { dataDir: req.auth.user.dataDir, userId: req.auth.user.username, isOwner: true };
+      if (!getCookie(req, 'XSRF-TOKEN') && res.cookie) {
+        setCsrfCookie(res);
+      }
     } else {
       req.scope = null;
     }
     next();
   });
 
-  // Gate all chat/history endpoints behind login.
+  // Gate all /api routes behind login (except /api/auth/*), then enforce CSRF
+  // double-submit validation on state-changing API requests.
   const requireAuth = (req, res, next) => {
     if (!req.scope) return res.status(401).json({ error: 'login_required' });
     next();
   };
-  app.use('/api/sessions', requireAuth);
-  app.use('/api/history', requireAuth);
+  app.use('/api', (req, res, next) => {
+    const u = req.originalUrl || req.url || '';
+    if (u === '/api/auth' || u.startsWith('/api/auth/') || u.startsWith('/api/auth?')) {
+      return next();
+    }
+    return requireAuth(req, res, next);
+  });
+  app.use('/api', csrfProtection());
 
-  // Content-Security-Policy (Phase 4 · T4.1). Permissive by default to keep
-  // the legacy inline-script/onclick app working; set HARNESS_CSP_MODE=strict
-  // to also emit the strict policy as Report-Only (see server/security/csp.js).
-  app.use(cspMiddleware({ mode: process.env.HARNESS_CSP_MODE || 'permissive' }));
+  // Content-Security-Policy (Phase 4 · P4.1). Enforced strict mode by default;
+  // inline handlers migrated to data-action delegation; unsafe-eval kept for CodeMirror/Mermaid.
+  app.use(cspMiddleware({ mode: process.env.HARNESS_CSP_MODE || 'enforce' }));
 
   // Health / liveness endpoint (excluded from rate limiting).
   app.get('/healthz', (req, res) => {
@@ -130,10 +165,17 @@ export function createApp(deps) {
   });
 
   // Simple per-IP REST rate limiter (token bucket).
+  // Deliberately scoped to API/chatbridge routes: static asset serving
+  // (CSS/JS partials, vendor bundles) is cheap and must never be throttled —
+  // applying the limiter there causes 429s on page loads under heavy local use
+  // (e.g. the browser-automation panel or E2E test suites). Rate limiting is
+  // meant to protect programmatic endpoints, not read-only file serving.
   const RATE_LIMIT_WINDOW_MS = 60000;
   const RATE_LIMIT_MAX_HITS = 600; // 600 req/min per IP cap
   const rateBuckets = new Map();
+  const isRateLimitedPath = pathname => pathname.startsWith('/api') || pathname.startsWith('/chatbridge');
   app.use((req, res, next) => {
+    if (!isRateLimitedPath(req.path)) return next();
     const ip = req.ip || req.connection?.remoteAddress || 'unknown';
     const now = Date.now();
     let b = rateBuckets.get(ip);
@@ -164,9 +206,7 @@ export function createApp(deps) {
   app.use('/api', createDiagnosticsRouter({ toolRegistry, loadAllSessions }));
   app.use('/api/automations', createAutomationsRouter({ automationsScheduler }));
   app.use('/api/backup', backupRouter);
-  app.use(
-    createSessionsRouter({ toolRegistry, agentEngine, loadAllSessions, saveAllSessions, historyFile }),
-  );
+  app.use(createSessionsRouter({ toolRegistry, agentEngine, loadAllSessions, saveAllSessions, historyFile }));
   app.use('/api', createAgentsRouter({ toolRegistry }));
   app.use('/api/mcp', mcpRouter);
 
@@ -175,8 +215,14 @@ export function createApp(deps) {
   app.use('/api/skills', skillsRouter);
   app.use('/api/tools', toolsRouter);
 
+  // Serve frontend static files (dist/ui/ when built unless HARNESS_UI_CLASSIC=1).
+  const uiDir = resolveUiDir(rootDir, uiMode);
+  app.locals.uiDir = uiDir;
+
   app.get('/favicon.ico', (req, res) => {
-    const icoPath = path.join(rootDir, 'public', 'favicon.ico');
+    const distIco = path.join(uiDir, 'favicon.ico');
+    const fallbackIco = path.join(rootDir, 'public', 'favicon.ico');
+    const icoPath = fs.existsSync(distIco) ? distIco : fallbackIco;
     if (fs.existsSync(icoPath)) res.sendFile(icoPath);
     else res.status(204).end();
   });
@@ -197,9 +243,8 @@ export function createApp(deps) {
     express.static(path.join(toolRegistry.workspaceRoot, '.harness', 'screenshots'))(req, res, next);
   });
 
-  // Serve frontend static files.
   app.use(
-    express.static(path.join(rootDir, 'public'), {
+    express.static(uiDir, {
       etag: false,
       maxAge: 0,
       setHeaders: res => {

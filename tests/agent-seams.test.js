@@ -26,7 +26,7 @@ test('applySlashCommand returns null for non-commands and unknown commands', () 
 
 test('steerConversation routes auto image/video prompts', () => {
   const img = steerConversation('auto', 'generate an image of a red fox');
-  assert.ok(img.includes("generate_image"));
+  assert.ok(img.includes('generate_image'));
   const vid = steerConversation('auto', 'create a clip of waves');
   assert.ok(vid.includes('generate_video'));
   assert.equal(steerConversation('auto', 'refactor the config loader'), 'refactor the config loader');

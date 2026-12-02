@@ -3,9 +3,9 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const MAI_URL = 'https://microsoft.ai/models/mai-image-2-7/';
-const SLEEP = (ms) => new Promise((r) => setTimeout(r, ms));
+const SLEEP = ms => new Promise(r => setTimeout(r, ms));
 
 function slug(prompt) {
   return (
@@ -100,15 +100,20 @@ export async function generateMaiViaBrowser(browserController, opts = {}) {
   let maiTabIndex = -1;
   let opened = false;
   try {
-    await browserController.openNewTab(MAI_URL);
-    opened = true;
-    await SLEEP(3000);
+    const existingIndex = tabsBefore.findIndex(t => t.url && t.url.includes('microsoft.ai'));
+    if (existingIndex >= 0) {
+      maiTabIndex = existingIndex;
+      await browserController.switchToTab(maiTabIndex).catch(() => {});
+    } else {
+      await browserController.openNewTab(MAI_URL);
+      opened = true;
+      await SLEEP(3000);
 
-    const tabsAfter = await browserController.listTabs();
-    maiTabIndex = tabsAfter.findIndex((t) => t.url && t.url.includes('microsoft.ai'));
-    if (maiTabIndex < 0) maiTabIndex = tabsAfter.length - 1;
-    // Ensure the MAI tab is the active one before driving it.
-    await browserController.switchToTab(maiTabIndex).catch(() => {});
+      const tabsAfter = await browserController.listTabs();
+      maiTabIndex = tabsAfter.findIndex(t => t.url && t.url.includes('microsoft.ai'));
+      if (maiTabIndex < 0) maiTabIndex = tabsAfter.length - 1;
+      await browserController.switchToTab(maiTabIndex).catch(() => {});
+    }
 
     // Wait for the editor to exist.
     try {
@@ -119,12 +124,16 @@ export async function generateMaiViaBrowser(browserController, opts = {}) {
       });
     } catch {}
 
-    // Signed-in gate.
+    // Signed-in gate: check page text or profile avatar button.
     const body = await evalJson(browserController, `String(document.body.innerText || '')`);
-    if (!/Signed in as/i.test(body)) {
+    const hasProfileBtn = await evalJson(
+      browserController,
+      `Boolean(document.querySelector('button[aria-label*="profile menu" i], button[aria-label*="Sign out" i], button[aria-label*="Account" i]'))`,
+    );
+    if (!/Signed in as|Sign out|Open profile menu/i.test(body) && !hasProfileBtn) {
       throw new Error(
         'You are not signed into Microsoft in the Harness browser. ' +
-          'Open the browser tab, click "Log in" on microsoft.ai and sign in once — then MAI (Web) will generate.'
+          'Open the browser tab, click "Log in" on microsoft.ai and sign in once — then MAI (Web) will generate.',
       );
     }
 
@@ -142,17 +151,28 @@ export async function generateMaiViaBrowser(browserController, opts = {}) {
           sel.dispatchEvent(new Event('change', { bubbles:true }));
         }
         return { ok:true };
-      })()`
+      })()`,
     );
     await SLEEP(500);
 
     // Type the prompt using real keyboard input.
     await browserController.type({ selector: 'textarea[name=prompt]', text: prompt, clear_first: true });
+    await SLEEP(300);
 
-    // Submit — press Enter in the focused textarea (real key).
+    // Submit — trigger input event, press Enter, AND click the Generate button if present.
     await evalJson(
       browserController,
-      `(() => { const ta = document.querySelector('textarea[name=prompt]'); if (ta) ta.focus(); return { ok:true }; })()`
+      `(() => {
+        const ta = document.querySelector('textarea[name=prompt]');
+        if (ta) {
+          ta.focus();
+          ta.dispatchEvent(new Event('input', { bubbles:true }));
+          ta.dispatchEvent(new Event('change', { bubbles:true }));
+        }
+        const btn = document.querySelector('button[aria-label*="Generate image" i], button[type=submit]');
+        if (btn) btn.click();
+        return { ok:true, clicked: Boolean(btn) };
+      })()`,
     );
     await browserController.pressKey({ key: 'Enter' });
 
@@ -169,7 +189,7 @@ export async function generateMaiViaBrowser(browserController, opts = {}) {
               .concat(imgEls.flatMap(i => (i.srcset || '').split(',').map(s => s.trim().split(' ')[0] || '')));
             const b = urls.find(s => s.startsWith('blob:'));
             return { blob: b || null };
-          })()`
+          })()`,
         );
         if (check.blob) {
           blob = check.blob;
@@ -201,17 +221,20 @@ export async function generateMaiViaBrowser(browserController, opts = {}) {
             .find(s => s.startsWith('blob:'));
           if (!src) return null;
           const res = await fetch(src);
-          const buf = await res.arrayBuffer();
-          const bytes = new Uint8Array(buf);
-          let bin = ''; const chunk = 0x8000;
-          for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-          return 'data:image/png;base64,' + btoa(bin);
-        })()`
+          const blob = await res.blob();
+          return await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.readAsDataURL(blob);
+          });
+        })()`,
       );
     } catch {}
 
+    const isB64Valid = typeof b64 === 'string' && b64.startsWith('data:image/');
+
     let dl = null;
-    if (!b64) {
+    if (!isB64Valid) {
       // Fallback: native download -> temp file.
       await evalJson(
         browserController,
@@ -219,7 +242,7 @@ export async function generateMaiViaBrowser(browserController, opts = {}) {
           const b = [...document.querySelectorAll('img')].map(i => i.src || i.currentSrc || '').find(s => s.startsWith('blob:'));
           const a = document.createElement('a'); a.href = b; a.download = 'mai-web-' + Date.now() + '.png';
           document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 1200); return { ok:true };
-        })()`
+        })()`,
       );
       for (let i = 0; i < 6 && !dl; i++) {
         await SLEEP(2500);
@@ -232,13 +255,16 @@ export async function generateMaiViaBrowser(browserController, opts = {}) {
     const ext = '.png';
     const name = `${slug(prompt)}-${seed}${ext}`;
     const abs = path.join(outDir, name);
-    if (b64) {
+    if (isB64Valid) {
       const base64 = String(b64).split(',')[1] || '';
       fs.writeFileSync(abs, Buffer.from(base64, 'base64'));
     } else {
       fs.copyFileSync(dl.full, abs);
     }
-    const rel = path.relative(ROOT, abs).replace(/\\/g, '/');
+    const rel = path
+      .relative(ROOT, abs)
+      .replace(/\\/g, '/')
+      .replace(/^(\.\.\/)+/, '');
 
     return {
       file: rel,
@@ -256,7 +282,7 @@ export async function generateMaiViaBrowser(browserController, opts = {}) {
       } catch {}
     }
     try {
-      if (tabsBefore.length) await browserController.switchToTab(0);
+      if (opened && tabsBefore.length) await browserController.switchToTab(0);
     } catch {}
   }
 }

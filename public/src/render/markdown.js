@@ -16,13 +16,22 @@
  *   - renderChartBlock(lang, code) -> html (default: escaped <pre>)
  *   - onLinkPreview(token, url)  -> called when a standalone URL is found
  */
-import { escapeHtml, escapeJs } from './escape.js';
+import { escapeHtml } from './escape.js';
 
 function defaultMermaid(code) {
   return `<pre><code class="language-mermaid">${escapeHtml(code)}</code></pre>`;
 }
 function defaultChart(lang, code) {
   return `<pre><code class="language-${escapeHtml(lang)}">${escapeHtml(code)}</code></pre>`;
+}
+function sanitizeLinkHref(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '#';
+  if (/^(https?:|mailto:|tel:)/i.test(s)) return s;
+  if (s.startsWith('/') || s.startsWith('#') || s.startsWith('./') || s.startsWith('../')) return s;
+  // Relative path without a dangerous scheme prefix (rejects javascript:, data:, vbscript:)
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return s;
+  return '#blocked-link';
 }
 
 /** Enhanced markdown table parser → .table-card with header, metadata & CSV button. */
@@ -81,11 +90,11 @@ export function parseMarkdownTable(text) {
           <span class="table-card-badge">${rowCount} rows × ${colCount} cols</span>
         </div>
         <div class="table-card-actions">
-          <button class="table-action-btn" onclick="copyTableMarkdown(this)" title="Copy raw markdown table">
+          <button class="table-action-btn" data-action="copy-table-markdown" title="Copy raw markdown table">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             <span>Copy</span>
           </button>
-          <button class="table-action-btn" onclick="exportTableToCsv(this)" title="Export as CSV file">
+          <button class="table-action-btn" data-action="export-table-csv" title="Export as CSV file">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>CSV</span>
           </button>
@@ -155,14 +164,21 @@ export function createMarkdownRenderer({
         return token;
       }
       const langDisplay = rawLang ? rawLang.toUpperCase() : 'CODE';
+      const isPreviewable = /^(html?|svg)$/i.test(rawLang || '');
+      const previewBtn = isPreviewable
+        ? `    <button type="button" class="btn-copy-code btn-sandbox-preview" data-action="preview-sandbox-code" title="Render safely inside sandboxed iframe">▶ Preview</button>\n`
+        : '';
       codeBlocks.push(
         `<div class="code-block-wrapper">\n` +
           `  <div class="code-block-header">\n` +
           `    <span class="code-lang-badge">${escapeHtml(langDisplay)}</span>\n` +
-          `    <button class="btn-copy-code" onclick="copyCodeSnippet(this)">\n` +
-          `      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>\n` +
-          `      <span>Copy</span>\n` +
-          `    </button>\n` +
+          `    <div class="code-header-actions">\n` +
+          previewBtn +
+          `      <button class="btn-copy-code" data-action="copy-code-snippet">\n` +
+          `        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>\n` +
+          `        <span>Copy</span>\n` +
+          `      </button>\n` +
+          `    </div>\n` +
           `  </div>\n` +
           `  <pre><code class="language-${escapeHtml(rawLang)}">${escapeHtml(code)}</code></pre>\n` +
           `</div>`,
@@ -240,11 +256,11 @@ export function createMarkdownRenderer({
         `<div class="chat-image-card">` +
         `<div class="chat-image-header"><div class="chat-image-title"><span>🖼️</span><span>${escapeHtml(alt || fileName || 'Image Preview')}</span></div>` +
         `<div class="chat-image-actions">` +
-        `<button class="table-action-btn" onclick="openImageLightbox('${escapeJs(resolvedUrl)}', '${escapeJs(alt || fileName)}')">Zoom</button>` +
+        `<button class="table-action-btn" data-action="open-image-lightbox" data-src="${escapeHtml(resolvedUrl)}" data-alt="${escapeHtml(alt || fileName)}">Zoom</button>` +
         `<a class="table-action-btn" href="${escapeHtml(resolvedUrl)}" download="${escapeHtml(fileName || 'image')}" target="_blank">Download</a>` +
         `</div></div>` +
         `<div class="chat-image-preview-wrapper">` +
-        `<img src="${escapeHtml(resolvedUrl)}" alt="${escapeHtml(alt)}" data-original-src="${escapeHtml(cleanUrl)}" class="chat-image-element" onclick="openImageLightbox(this.src, '${escapeJs(alt || fileName)}')" onerror="handleChatImageError(this, '${escapeJs(alt || fileName)}')" />` +
+        `<img src="${escapeHtml(resolvedUrl)}" alt="${escapeHtml(alt)}" data-original-src="${escapeHtml(cleanUrl)}" class="chat-image-element" data-action="open-image-lightbox" data-alt="${escapeHtml(alt || fileName)}" />` +
         `</div></div>`
       );
     });
@@ -257,8 +273,11 @@ export function createMarkdownRenderer({
     html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
     html = html.replace(/~~([^~]+)~~/g, '<del>$1</del>');
 
-    // 12. Links.
-    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    // 12. Links (reject dangerous schemes such as javascript:/vbscript:/data:).
+    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (match, label, href) => {
+      const safe = sanitizeLinkHref(href);
+      return `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener">${label}</a>`;
+    });
 
     // 13. Standalone URL -> link preview token (deferred to caller).
     html = html.replace(/\n(https?:\/\/[^\s<]+)\n/gm, (match, url) => {
@@ -268,7 +287,10 @@ export function createMarkdownRenderer({
     });
 
     // 14. Horizontal rule.
-    html = html.replace(/^---$/gm, '<hr style="border:none;border-top:1px solid rgba(255,255,255,0.08);margin:16px 0;">');
+    html = html.replace(
+      /^---$/gm,
+      '<hr style="border:none;border-top:1px solid rgba(255,255,255,0.08);margin:16px 0;">',
+    );
 
     // 15. Restore protected blocks.
     tableBlocks.forEach((tb, i) => {

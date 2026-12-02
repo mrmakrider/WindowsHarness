@@ -45,7 +45,10 @@ export class EventLogDb {
 
   async all(collection, { limit = this.defaultLimit } = {}) {
     const rows = await this.backend.values(collection);
-    return rows.sort((a, b) => b.id - a.id).slice(0, limit).map(row => row.data);
+    return rows
+      .sort((a, b) => b.id - a.id)
+      .slice(0, limit)
+      .map(row => row.data);
   }
 
   async where(collection, test, { limit = this.defaultLimit } = {}) {

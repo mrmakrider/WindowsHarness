@@ -59,10 +59,12 @@ for (const file of targets) {
       details.push(`${rel}:${raw.slice(0, m.index).split('\n').length} [inline script]`);
     }
   } else {
-    const clean = raw.replace(BLOCK_COMMENT_RE, '');
+    const clean = raw.replace(BLOCK_COMMENT_RE, m => ' '.repeat(m.length));
     for (const m of clean.matchAll(EVENT_RE)) {
       jsHandlerCount += 1;
-      details.push(`${rel} [js]`);
+      const lineNum = raw.slice(0, m.index).split('\n').length;
+      const snippet = raw.slice(m.index, m.index + 80).split('\n')[0];
+      details.push(`${rel}:${lineNum} [js] ${snippet}`);
     }
   }
 }

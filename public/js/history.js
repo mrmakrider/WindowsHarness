@@ -378,6 +378,40 @@ function setupHistoryTab() {
   const exportAllBtn = document.getElementById('btnHistoryTabExportAll');
   if (exportAllBtn) exportAllBtn.addEventListener('click', exportAllSessions);
 
+  const importBackupBtn = document.getElementById('btnHistoryImportBackup');
+  const importFileInput = document.getElementById('historyImportFileInput');
+  if (importBackupBtn && importFileInput) {
+    importBackupBtn.addEventListener('click', () => importFileInput.click());
+    importFileInput.addEventListener('change', async () => {
+      const file = importFileInput.files?.[0];
+      importFileInput.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const sessions = Array.isArray(parsed) ? parsed : parsed.sessions;
+        const payload = {
+          schema: 'windows-harness/backup',
+          version: 1,
+          kind: 'chat',
+          sessions,
+          mode: 'keep_both',
+        };
+        const res = await fetch('/api/backup/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || 'Import failed');
+        showToast(`Restored ${data.imported} conversation(s) (duplicates kept as copies)`, 'success');
+        loadHistoryTab();
+      } catch (err) {
+        showToast(`Backup restore failed: ${err.message}`, 'error');
+      }
+    });
+  }
+
   const clearAllBtn = document.getElementById('btnHistoryTabClearAll');
   if (clearAllBtn) clearAllBtn.addEventListener('click', clearAllHistorySessions);
 
@@ -553,13 +587,38 @@ function renderMessageItem(m, container) {
 // Chat Persistence
 async function loadHistory() {
   try {
-    const res = await fetch('/api/history');
-    if (await isLoginRequiredResponse(res)) {
-      const container = document.getElementById('chatMessages');
-      if (container) renderSignInRequired(container);
-      return;
+    // Prefer restoring the active conversation from its own archived session so
+    // each conversation restores its own content (including fresh mid-stream
+    // autosaves) instead of whatever last wrote the shared global history file.
+    // Only fall back to the legacy global /api/history when no per-session
+    // archive exists yet (e.g. a brand-new, freshly-minted conversation).
+    let data = null;
+    const sessId =
+      typeof currentSessionId === 'string' && currentSessionId ? currentSessionId : null;
+    const isFreshSession =
+      sessId &&
+      typeof freshlyMintedSessionIds !== 'undefined' &&
+      freshlyMintedSessionIds.has(sessId);
+    if (sessId && !isFreshSession) {
+      try {
+        const sres = await fetch(`/api/sessions/${encodeURIComponent(sessId)}`);
+        if (sres.ok) {
+          const sess = await sres.json();
+          if (sess && Array.isArray(sess.messages) && sess.messages.length > 0) {
+            data = { messages: sess.messages };
+          }
+        }
+      } catch (e) {}
     }
-    const data = await res.json();
+    if (!data) {
+      const res = await fetch('/api/history');
+      if (await isLoginRequiredResponse(res)) {
+        const container = document.getElementById('chatMessages');
+        if (container) renderSignInRequired(container);
+        return;
+      }
+      data = await res.json();
+    }
     // Guard against cross-tab clobbering: the legacy /api/history is a single
     // global history. If the active tab already carries its own (restored or
     // in-memory) messages, do NOT overwrite them — otherwise distinct tab
@@ -569,7 +628,7 @@ async function loadHistory() {
         ? window.convTabs.getTabMessages(currentSessionId)
         : null;
     const activeHasOwn = Array.isArray(tabMsgs) && tabMsgs.length > 0;
-    if (data.messages && data.messages.length > 0 && !activeHasOwn) {
+    if (data.messages && data.messages.length > 0 && !activeHasOwn && !isFreshSession) {
       chatHistory = data.messages;
       const container = document.getElementById('chatMessages');
       container.innerHTML = '<div class="chat-virtual-content" id="virtualContent"></div>';
@@ -967,6 +1026,10 @@ function resolveMediaUrl(rawUrl) {
   }
 
   // Direct static routes when available
+  if (cleanPath.includes('generated-images/')) {
+    cleanPath = cleanPath.substring(cleanPath.indexOf('generated-images/'));
+    return '/' + cleanPath;
+  }
   if (cleanPath.startsWith('generated-images/')) {
     return '/' + cleanPath;
   }
@@ -1241,11 +1304,11 @@ function renderChartBlock(langTag, rawCode) {
           <span class="chart-type-badge">${escapeHtml(type.toUpperCase())}</span>
         </div>
         <div class="chart-card-actions">
-          <button class="table-action-btn" onclick="exportChartSvg(this)">
+          <button class="table-action-btn" data-action="export-chart-svg">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Export SVG</span>
           </button>
-          <button class="table-action-btn" onclick="copyChartData(this)">
+          <button class="table-action-btn" data-action="copy-chart-data">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             <span>Copy Data</span>
           </button>
@@ -1268,7 +1331,7 @@ function renderMermaidBlock(code) {
           <span class="chart-card-title">Mermaid Diagram</span>
         </div>
         <div class="mermaid-card-actions">
-          <button class="table-action-btn" onclick="copyCodeSnippet(this)">
+          <button class="table-action-btn" data-action="copy-code-snippet">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             <span>Copy Source</span>
           </button>
@@ -1381,11 +1444,11 @@ function parseMarkdownTable(tableBlock) {
           <span class="table-card-badge">${rowCount} rows × ${colCount} cols</span>
         </div>
         <div class="table-card-actions">
-          <button class="table-action-btn" onclick="copyTableMarkdown(this)" title="Copy raw markdown table">
+          <button class="table-action-btn" data-action="copy-table-markdown" title="Copy raw markdown table">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             <span>Copy</span>
           </button>
-          <button class="table-action-btn" onclick="exportTableToCsv(this)" title="Export as CSV file">
+          <button class="table-action-btn" data-action="export-table-csv" title="Export as CSV file">
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>CSV</span>
           </button>
@@ -1404,3 +1467,200 @@ function parseMarkdownTable(tableBlock) {
     </div>
   `;
 }
+
+// ── Universal Memory Manager & Memory Map (#141, #139) ───────────────────────
+(function setupMemoryManagerModal() {
+  let memoryMapVisible = false;
+
+  async function refreshMemoryManager() {
+    const folderFilter = document.getElementById('memoryFolderFilter');
+    const listEl = document.getElementById('memoryListContainer');
+    const mapEl = document.getElementById('memoryMapContainer');
+    if (!listEl) return;
+
+    const selectedFolder = folderFilter ? folderFilter.value : '';
+    const q = selectedFolder ? `?folder=${encodeURIComponent(selectedFolder)}` : '';
+    try {
+      const res = await fetch(`/api/memory${q}`);
+      const data = await res.json();
+      const folders = Array.isArray(data.folders) ? data.folders : [];
+      const items = Array.isArray(data.items) ? data.items : [];
+
+      if (folderFilter) {
+        folderFilter.innerHTML =
+          '<option value="">All folders</option>' +
+          folders
+            .map(
+              f =>
+                `<option value="${escapeHtml(f.name)}"${
+                  f.name === selectedFolder ? ' selected' : ''
+                }>${escapeHtml(f.name)} (${f.count})</option>`,
+            )
+            .join('');
+      }
+
+      if (items.length === 0) {
+        listEl.innerHTML = '<p style="color:var(--text-muted); font-size:13px;">No memories in this folder yet.</p>';
+      } else {
+        listEl.innerHTML = items
+          .map(m => {
+            const kwHtml = (m.keywords || []).map(k => `<span class="memory-trigger-pill">${escapeHtml(k)}</span>`).join('');
+            const loreBadge = m.onlyWhenTriggered ? '<span class="mcp-type-badge">World-book</span>' : '';
+            const pinBadge = m.pinned ? '<span class="mcp-type-badge">Pinned</span>' : '';
+            return `
+              <div class="memory-entry-row">
+                <input type="checkbox" class="memory-select-cb" value="${m.id}" />
+                <div style="flex:1; min-width:0;">
+                  <div style="font-size:13px; margin-bottom:4px;">${escapeHtml(m.content)}</div>
+                  <div style="font-size:11px; color:var(--text-muted);">
+                    <span class="mcp-type-badge">${escapeHtml(m.folder || 'fact')}</span>
+                    ${pinBadge} ${loreBadge} ${kwHtml}
+                  </div>
+                </div>
+                <button type="button" class="btn-text-action danger memory-del-btn" data-mem-id="${m.id}">Delete</button>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      if (memoryMapVisible && mapEl) {
+        const gRes = await fetch('/api/memory/graph');
+        const graph = await gRes.json();
+        renderMemoryMapSvg(mapEl, graph);
+      }
+      updateMemoryBulkButtons();
+    } catch (err) {
+      listEl.innerHTML = `<p style="color:var(--danger);">Failed to load memories: ${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  function renderMemoryMapSvg(container, graph) {
+    const nodes = graph?.nodes || [];
+    const hubs = graph?.hubs || [];
+    const links = graph?.links || [];
+    if (nodes.length === 0) {
+      container.innerHTML = '<div style="font-size:12px; color:var(--text-muted);">Add memories to view the Memory Map graph.</div>';
+      return;
+    }
+    const width = 620;
+    const height = 240;
+    const cx = width / 2;
+    const cy = height / 2;
+    const coords = nodes.map((n, i) => {
+      const hubAngle = hubs.length ? (n.hubIndex / Math.max(1, hubs.length)) * Math.PI * 2 : 0;
+      const nodeAngle = hubAngle + ((i % 7) - 3) * 0.28;
+      const radius = 50 + (i % 4) * 24;
+      return {
+        x: Math.max(24, Math.min(width - 24, cx + Math.cos(nodeAngle) * radius * 1.4)),
+        y: Math.max(24, Math.min(height - 24, cy + Math.sin(nodeAngle) * radius * 0.75)),
+      };
+    });
+    const lines = links
+      .map(l => {
+        const p1 = coords[l.a];
+        const p2 = coords[l.b];
+        if (!p1 || !p2) return '';
+        const stroke = l.why === 'keyword' ? 'var(--accent)' : 'var(--border-strong)';
+        return `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="${stroke}" stroke-opacity="0.6" stroke-width="${l.why === 'keyword' ? 2 : 1}" />`;
+      })
+      .join('');
+    const dots = nodes
+      .map((n, i) => {
+        const p = coords[i];
+        return `<g><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${n.pinned ? 7 : 5}" fill="var(--accent)"><title>${escapeHtml(
+          `[${n.folder}] ${n.content}`,
+        )}</title></circle><text x="${(p.x + 8).toFixed(1)}" y="${(p.y + 3).toFixed(1)}" font-size="10" fill="var(--text-muted)">${escapeHtml(
+          String(n.content || '').slice(0, 18),
+        )}</text></g>`;
+      })
+      .join('');
+    container.innerHTML = `<svg viewBox="0 0 ${width} ${height}" style="width:100%; height:220px; display:block;">${lines}${dots}</svg>`;
+  }
+
+  function updateMemoryBulkButtons() {
+    const selected = document.querySelectorAll('.memory-select-cb:checked').length;
+    const moveBtn = document.getElementById('memoryBulkMoveBtn');
+    const delBtn = document.getElementById('memoryBulkDeleteBtn');
+    if (moveBtn) moveBtn.disabled = selected === 0;
+    if (delBtn) delBtn.disabled = selected === 0;
+  }
+
+  document.getElementById('btnOpenMemoryManager')?.addEventListener('click', () => {
+    document.getElementById('memoryManagerModal')?.classList.remove('hidden');
+    refreshMemoryManager();
+  });
+  document.getElementById('memoryModalClose')?.addEventListener('click', () => {
+    document.getElementById('memoryManagerModal')?.classList.add('hidden');
+  });
+  document.getElementById('memoryFolderFilter')?.addEventListener('change', refreshMemoryManager);
+  document.getElementById('memoryCreateFolderBtn')?.addEventListener('click', async () => {
+    const inp = document.getElementById('memoryNewFolderInput');
+    const name = inp?.value.trim();
+    if (!name) return;
+    await fetch('/api/memory/folders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    inp.value = '';
+    refreshMemoryManager();
+  });
+  document.getElementById('memoryAddEntryBtn')?.addEventListener('click', async () => {
+    const contentEl = document.getElementById('memoryAddContentInput');
+    const kwEl = document.getElementById('memoryAddKeywordsInput');
+    const wbEl = document.getElementById('memoryAddWorldBookCheck');
+    const folderEl = document.getElementById('memoryFolderFilter');
+    const content = contentEl?.value.trim();
+    if (!content) return;
+    await fetch('/api/memory', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content,
+        folder: folderEl?.value || 'fact',
+        keywords: kwEl?.value || '',
+        onlyWhenTriggered: wbEl?.checked === true,
+      }),
+    });
+    contentEl.value = '';
+    if (kwEl) kwEl.value = '';
+    if (wbEl) wbEl.checked = false;
+    refreshMemoryManager();
+  });
+  document.getElementById('memoryToggleMapBtn')?.addEventListener('click', () => {
+    memoryMapVisible = !memoryMapVisible;
+    document.getElementById('memoryMapContainer')?.classList.toggle('hidden', !memoryMapVisible);
+    if (memoryMapVisible) refreshMemoryManager();
+  });
+  document.getElementById('memoryListContainer')?.addEventListener('click', async e => {
+    const delBtn = e.target.closest('.memory-del-btn');
+    if (delBtn) {
+      await fetch(`/api/memory/${encodeURIComponent(delBtn.dataset.memId)}`, { method: 'DELETE' });
+      refreshMemoryManager();
+      return;
+    }
+    if (e.target.classList.contains('memory-select-cb')) updateMemoryBulkButtons();
+  });
+  document.getElementById('memoryBulkMoveBtn')?.addEventListener('click', async () => {
+    const ids = Array.from(document.querySelectorAll('.memory-select-cb:checked')).map(c => Number(c.value));
+    const target = document.getElementById('memoryNewFolderInput')?.value.trim() || 'fact';
+    if (!ids.length) return;
+    await fetch('/api/memory/bulk-move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, folder: target }),
+    });
+    refreshMemoryManager();
+  });
+  document.getElementById('memoryBulkDeleteBtn')?.addEventListener('click', async () => {
+    const ids = Array.from(document.querySelectorAll('.memory-select-cb:checked')).map(c => Number(c.value));
+    if (!ids.length) return;
+    await fetch('/api/memory/bulk-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    refreshMemoryManager();
+  });
+})();

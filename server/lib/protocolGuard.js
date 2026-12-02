@@ -27,7 +27,10 @@ export function isProtocolValidationEnabled(env = process.env) {
  * @param {(msg: string) => void} [opts.log]
  * @returns {{ ok: boolean, skipped?: boolean, reason?: string, error?: string }}
  */
-export function guardClientToServerMessage(message, { enabled = isProtocolValidationEnabled(), log = console.warn } = {}) {
+export function guardClientToServerMessage(
+  message,
+  { enabled = isProtocolValidationEnabled(), log = console.warn } = {},
+) {
   if (!enabled) return { ok: true, skipped: true, reason: 'disabled' };
 
   const type = message && message.type;
@@ -38,8 +41,8 @@ export function guardClientToServerMessage(message, { enabled = isProtocolValida
 
   // A discriminator failure means the union does not (yet) know this type —
   // not a violation of a contracted shape, so stay silent.
-  const hasDiscriminatorIssue = parsed.error.issues.some(issue =>
-    Array.isArray(issue.path) && issue.path.includes('type'),
+  const hasDiscriminatorIssue = parsed.error.issues.some(
+    issue => Array.isArray(issue.path) && issue.path.includes('type'),
   );
   if (hasDiscriminatorIssue) {
     return { ok: true, skipped: true, reason: 'type-not-yet-contracted' };

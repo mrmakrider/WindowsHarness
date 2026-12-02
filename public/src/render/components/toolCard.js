@@ -32,17 +32,14 @@ export function createToolCardClass(doc) {
       const error = this.getAttribute('error') || '';
 
       const safeOutput = error ? `<div class="tool-output-error">${sanitize(error)}</div>` : sanitize(html);
-      const statusIcon =
-        status === 'running' ? '⏳' : status === 'failed' ? '❌' : '✅';
+      const statusIcon = status === 'running' ? '⏳' : status === 'failed' ? '❌' : '✅';
 
       this.innerHTML =
         `<div class="chatgpt-tool-card status-${escapeHtml(status)}">` +
         `<div class="chatgpt-tool-header">` +
         `<span class="chatgpt-tool-name">⚡ ${escapeHtml(name)}</span>` +
         `<span class="chatgpt-tool-status">${statusIcon} ${escapeHtml(status)}</span>` +
-        (html || error
-          ? `<button class="tool-copy-output" type="button">Copy</button>`
-          : '') +
+        (html || error ? `<button class="tool-copy-output" type="button">Copy</button>` : '') +
         `</div>` +
         `<div class="chatgpt-tool-output">${safeOutput}</div>` +
         `</div>`;

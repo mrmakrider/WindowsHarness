@@ -50,12 +50,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       // at the DOM write point. Falls back to main-thread rendering if the
       // worker cannot start.
       try {
-        const [{ createRenderWorkerClient }, { createMarkdownRenderer }, { escapeHtml }, { installComponents }] = await Promise.all([
-          import('../src/render/renderWorkerClient.js'),
-          import('../src/render/markdown.js'),
-          import('../src/render/escape.js'),
-          import('../src/render/components/index.js'),
-        ]);
+        const [{ createRenderWorkerClient }, { createMarkdownRenderer }, { escapeHtml }, { installComponents }] =
+          await Promise.all([
+            import('../src/render/renderWorkerClient.js'),
+            import('../src/render/markdown.js'),
+            import('../src/render/escape.js'),
+            import('../src/render/components/index.js'),
+          ]);
         installComponents(window);
         const renderClient = createRenderWorkerClient({
           WorkerCtor: Worker,
@@ -65,7 +66,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         substrate.renderTask = renderClient.render.bind(renderClient);
         substrate.renderWorkerReady = () => renderClient.ready;
         substrate.disposeRenderWorker = () => renderClient.dispose();
-        window.__harnessMarkdownRenderer__ = createMarkdownRenderer();
+        const hooks = {};
+        if (typeof resolveMediaUrl === 'function') hooks.resolveMediaUrl = resolveMediaUrl;
+        if (typeof renderMermaidBlock === 'function') hooks.renderMermaidBlock = renderMermaidBlock;
+        if (typeof renderChartBlock === 'function') hooks.renderChartBlock = renderChartBlock;
+        hooks.onLinkPreview = (token, url) => {
+          window.__pendingLinkPreviews = window.__pendingLinkPreviews || [];
+          window.__pendingLinkPreviews.push({ token, url });
+        };
+        window.__harnessMarkdownRenderer__ = createMarkdownRenderer(hooks);
         window.__harnessEscapeHtml = escapeHtml;
       } catch (err) {
         console.warn('[migration] render worker unavailable:', err);
@@ -78,7 +87,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   await loadIdentity();
-  if (typeof setupAuth === 'function') setupAuth();
+  const authPromise = typeof setupAuth === 'function' ? setupAuth() : Promise.resolve({ authenticated: true });
   setupThemeToggle();
   setupNavigation();
 
@@ -138,20 +147,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // Connect WebSocket early so real-time engine events and send actions are available immediately
+  // Connect WebSocket early so real-time engine status and send actions work immediately
   connectWebSocket();
 
-  // Load state and background data concurrently
-  await Promise.allSettled([
-    loadSettings(),
-    loadHistory(),
-    updateHistoryCountBadge(),
-    checkUpstreamStatus(),
-    checkGitRepoInfo(),
-    refreshWorkspaceFilesList(),
-    updateContextStats(),
-    loadSkillsHub(),
-  ]);
+  // Wait for auth check before firing protected HTTP fetches so unauthenticated
+  // first loads do not trigger spurious 401 toast errors.
+  const authState = await authPromise.catch(() => ({ authenticated: false }));
+  if (authState && authState.authenticated) {
+    await Promise.allSettled([
+      loadSettings(),
+      loadHistory(),
+      updateHistoryCountBadge(),
+      checkUpstreamStatus(),
+      checkGitRepoInfo(),
+      refreshWorkspaceFilesList(),
+      updateContextStats(),
+      loadSkillsHub(),
+    ]);
+  }
 });
 
 // WebSocket Connection

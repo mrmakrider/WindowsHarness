@@ -231,3 +231,36 @@ export const AUTO_IMAGE_MODELS = [
     note: '✨ Ultra-Fast · Keyless Web',
   },
 ];
+
+/**
+ * Uncensored AI text-to-image models (api.uncensored.com).
+ * Curated from the public catalog (`GET /v1/models?type=image`). These are
+ * generation models only — kept separate from chat/video so nothing overlaps.
+ */
+export const UNCENSORED_IMAGE_MODELS = [
+  { id: 'seedream-v5.5', name: 'Seedream v5.5', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'h3-image', name: 'H3 Image', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · 1K/2K/4K' },
+  { id: 'z-image-uncensored', name: 'Z Image Uncensored', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · prompt_extend' },
+  { id: 'z-image-turbo', name: 'Z Image Turbo', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · negative_prompt' },
+  { id: 'wan-2.7-text-to-image-pro', name: 'Wan 2.7 Text-to-Image Pro', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'wan-2.7-text-to-image', name: 'Wan 2.7 Text-to-Image', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'nano-banana-pro-ultra', name: 'Nano Banana Pro Ultra', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · 4K/8K' },
+  { id: 'nano-banana-2', name: 'Nano Banana 2', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · web/image search' },
+  { id: 'nano-banana-pro', name: 'Nano Banana Pro', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'gpt-image-2', name: 'GPT Image 2 Text-to-Image', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'seedream-v5', name: 'Seedream v5', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'flux-2-pro', name: 'Flux 2 Pro', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'flux-2', name: 'Flux 2', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'realism-2', name: 'Realism 2.0', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · negative_prompt' },
+  { id: 'wan-2.6', name: 'Wan 2.6', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'seedream-v4.5', name: 'Seedream v4.5', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'lustify-v7', name: 'Lustify v7', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · negative_prompt' },
+  { id: 'prefect-pony-xl', name: 'Prefect Pony XL', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'nano-banana', name: 'Nano Banana', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · web/image search' },
+  { id: 'gpt-image', name: 'GPT Image', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'realism', name: 'Realism', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · negative_prompt' },
+  { id: 'model-1.2', name: 'Wan v2.2', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'model-1.1', name: 'Flux Pro v1.1', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'model-pro', name: 'Flux Pro', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I' },
+  { id: 'model-dev', name: 'Flux Dev', author: 'Uncensored AI', provider: 'uncensored', note: 'T2I · default' },
+];

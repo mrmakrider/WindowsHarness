@@ -2334,6 +2334,7 @@
                             <option value="anthropic">Anthropic Claude (3.7 Sonnet)</option>
                             <option value="gemini">Google Gemini (2.5 Flash)</option>
                             <option value="cloudflare">Cloudflare Workers AI (OpenAI-Compatible)</option>
+                            <option value="uncensored">Uncensored AI (OpenAI-Compatible · Chat)</option>
                           </optgroup>
                         </select>
                       </div>
@@ -2360,6 +2361,21 @@
                             </button>
                           </div>
                         </div>
+                        <search class="settings-model-search-wrap">
+                          <label for="settingModelSearchInput" class="settings-model-search-label">Search available models</label>
+                          <input
+                            type="search"
+                            id="settingModelSearchInput"
+                            class="settings-model-search"
+                            name="modelSearch"
+                            placeholder="Search by model name, ID, or category…"
+                            autocorrect="off"
+                            autocapitalize="none"
+                            spellcheck="false"
+                            aria-controls="settingModelPresetSelect"
+                          />
+                          <span id="settingModelSearchStatus" class="field-hint settings-model-search-status" aria-live="polite"></span>
+                        </search>
                         <select id="settingModelPresetSelect" class="model-preset-select" aria-label="Model Preset"></select>
                         <input
                           type="text"
@@ -2373,12 +2389,15 @@
 
                       <div class="form-group" id="settingApiKeyGroup">
                         <label for="settingApiKeyInput">API Key</label>
-                        <input
-                          type="password"
-                          id="settingApiKeyInput"
-                          autocomplete="new-password"
-                          placeholder="Enter API Key (Optional for Keyless / Local Providers)"
-                        />
+                        <div class="api-key-input-row">
+                          <input
+                            type="password"
+                            id="settingApiKeyInput"
+                            autocomplete="new-password"
+                            placeholder="Enter API Key (Optional for Keyless / Local Providers)"
+                          />
+                          <span class="api-key-saved-badge hidden" id="settingApiKeySavedBadge" aria-live="polite">✓ Key saved — leave blank to keep it</span>
+                        </div>
                         <span class="field-hint"
                           >Keyless and local providers work without an API key. Leave blank to keep a previously saved key.</span
                         >
@@ -2560,6 +2579,7 @@
                           <option value="mai">Microsoft MAI Image (Web · sign-in)</option>
                           <option value="ezmaker">EzMaker AI Image (Web · free, no sign-up)</option>
                           <option value="huggingface">Hugging Face Inference (Free Tier)</option>
+                          <option value="uncensored">Uncensored AI — Image (Text-to-Image)</option>
                         </select>
                         <span class="field-hint">Provider used to generate images, photos, and artwork from prompts.</span>
                       </div>
@@ -2723,6 +2743,7 @@
                           <option value="gemini">Google DeepMind — Veo 3 Video</option>
                           <option value="agnes">Agnes AI — Video (OpenAI-Compatible Gateway)</option>
                           <option value="replicate">Replicate Video (Wan2.1, Kling, SVD)</option>
+                          <option value="uncensored">Uncensored AI — Video (Seedance, Wan, Sora)</option>
                         </select>
                         <span class="field-hint">Provider used to generate cinematic video scenes and animations.</span>
                       </div>
@@ -4128,7 +4149,7 @@ tags: [test, automation]
     <script src="js/files.js?v=6.0"></script>
     <script src="js/diff.js?v=6.0"></script>
     <script src="js/sysinfo.js?v=6.0"></script>
-    <script src="js/settings.js?v=6.6"></script>
+    <script src="js/settings.js?v=6.8"></script>
     <script src="js/workspace.js?v=6.2"></script>
     <script src="js/tabs.js?v=6.0"></script>
     <script src="js/history.js?v=6.0"></script>

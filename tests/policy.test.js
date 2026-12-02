@@ -3,11 +3,7 @@ import assert from 'node:assert';
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import {
-  isPrivateHost,
-  isAllowedCloneUrl,
-  assertContainedWithin,
-} from '../server/tools/policy.js';
+import { isPrivateHost, isAllowedCloneUrl, assertContainedWithin } from '../server/tools/policy.js';
 
 test('isPrivateHost classifies private/reserved ranges', () => {
   assert.equal(isPrivateHost('127.0.0.1'), true);

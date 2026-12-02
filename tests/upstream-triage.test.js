@@ -4,12 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  classifyPath,
-  classifyCommit,
-  summarizePorts,
-  CATEGORY,
-} from '../server/lib/upstreamTriage.js';
+import { classifyPath, classifyCommit, summarizePorts, CATEGORY } from '../server/lib/upstreamTriage.js';
 import { loadState, saveState, renderManifest, writeManifest } from '../server/lib/upstreamPortStore.js';
 
 test('classifyPath: Android Kotlin source is port-worthy code (behavior, not file)', () => {
@@ -25,7 +20,13 @@ test('classifyPath: Android XML UI layout is not reusable as-is', () => {
 });
 
 test('classifyPath: Gradle build plumbing is irrelevant to the Node stack', () => {
-  for (const p of ['build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradlew', 'local_gpu/build.gradle.kts']) {
+  for (const p of [
+    'build.gradle.kts',
+    'settings.gradle.kts',
+    'gradle.properties',
+    'gradlew',
+    'local_gpu/build.gradle.kts',
+  ]) {
     const r = classifyPath(p);
     assert.equal(r.category, CATEGORY.ANDROID_BUILD, p);
     assert.equal(r.portWorthy, false, p);
@@ -49,11 +50,7 @@ test('classifyCommit: aggregates categories and flags port-worthiness', () => {
   const c = classifyCommit({
     sha: 'abc123',
     title: 'Add MCP auth handling',
-    files: [
-      'app/src/main/java/com/harness/McpAuth.kt',
-      'docs/configuration/mcp.md',
-      'build.gradle.kts',
-    ],
+    files: ['app/src/main/java/com/harness/McpAuth.kt', 'docs/configuration/mcp.md', 'build.gradle.kts'],
   });
   assert.equal(c.fileCount, 3);
   assert.equal(c.portWorthy, true);

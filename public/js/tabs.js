@@ -5,7 +5,12 @@
 (function () {
   const openTabs = new Map(); // sessionId -> { title: string, messages: Array|null, createdAt: number }
   let tabBar = null;
-  const STORAGE_KEY = 'harness_open_tabs';
+  function getStorageKey() {
+    return typeof hsScopeKey === 'function' ? hsScopeKey('open_tabs') : 'harness_open_tabs';
+  }
+  function getTabSessionKey() {
+    return typeof hsScopeKey === 'function' ? hsScopeKey('tab_session_id') : 'harness_tab_session_id';
+  }
 
   // Cap persisted per-tab messages so we never blow the sessionStorage quota.
   // We keep the tail (most recent) messages; it is enough to restore a tab's
@@ -18,15 +23,15 @@
       const list = [];
       for (const [id, t] of openTabs.entries()) {
         const entry = { id, title: t.title || 'Conversation' };
-        if (Array.isArray(t.messages) && t.messages.length) {
+        if (Array.isArray(t.messages)) {
           const slim = t.messages.slice(-MAX_PERSISTED_MSGS);
           entry.messages = slim;
         }
         list.push(entry);
       }
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+      sessionStorage.setItem(getStorageKey(), JSON.stringify(list));
       if (currentSessionId) {
-        sessionStorage.setItem('harness_tab_session_id', currentSessionId);
+        sessionStorage.setItem(getTabSessionKey(), currentSessionId);
       }
     } catch (e) {}
   }
@@ -44,18 +49,23 @@
   function renderTabBar() {
     if (!tabBar) return;
     tabBar.innerHTML = '';
-    tabBar.setAttribute('role', 'tablist');
-    tabBar.setAttribute('aria-label', 'Open conversations');
 
     const tabEntries = Array.from(openTabs.entries());
+    if (tabEntries.length > 0) {
+      tabBar.setAttribute('role', 'toolbar');
+      tabBar.setAttribute('aria-label', 'Open conversations');
+    } else {
+      tabBar.removeAttribute('role');
+      tabBar.removeAttribute('aria-label');
+    }
 
     tabEntries.forEach(([sid, t], index) => {
       const running = runningSessionIds.has(sid);
       const active = sid === currentSessionId;
       const tabEl = document.createElement('div');
       tabEl.className = 'conv-tab' + (active ? ' active' : '') + (running ? ' is-running' : '');
-      tabEl.setAttribute('role', 'tab');
-      tabEl.setAttribute('aria-selected', active ? 'true' : 'false');
+      tabEl.setAttribute('role', 'button');
+      tabEl.setAttribute('aria-pressed', active ? 'true' : 'false');
       tabEl.setAttribute('tabindex', active ? '0' : '-1');
       tabEl.setAttribute('data-session-id', sid);
       tabEl.title = `${t.title || 'Conversation'} (${sid.slice(0, 8)})\n• Click to switch\n• Double-click to rename\n• Middle-click or × to close`;
@@ -65,7 +75,7 @@
       tabEl.innerHTML =
         dot +
         `<span class="conv-tab-label" title="${escapeHtml(t.title || 'Conversation')}">${escapeHtml(t.title || 'Conversation')}</span>` +
-        `<button type="button" class="conv-tab-close" data-close="${escapeHtml(sid)}" aria-label="Close tab: ${escapeHtml(t.title || 'Conversation')}" title="Close tab (Middle-click)">&times;</button>`;
+        `<span class="conv-tab-close" data-close="${escapeHtml(sid)}" aria-hidden="true" title="Close tab (Middle-click)">&times;</span>`;
 
       // Tab selection click
       tabEl.addEventListener('click', e => {
@@ -76,6 +86,14 @@
         }
         if (!active) {
           activateTab(sid);
+        }
+      });
+
+      // Keyboard close support (WCAG 2.1)
+      tabEl.addEventListener('keydown', e => {
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          e.preventDefault();
+          removeTab(sid);
         }
       });
 
@@ -243,7 +261,7 @@
     }
 
     currentSessionId = sessionId;
-    sessionStorage.setItem('harness_tab_session_id', sessionId);
+    sessionStorage.setItem(getTabSessionKey(), sessionId);
     localStorage.setItem(hsScopeKey('active_session_id'), sessionId);
 
     // Immediately render tab bar to show active highlight with 0ms latency
@@ -251,13 +269,28 @@
 
     let messages = getTabMessages(sessionId);
     if (!Array.isArray(messages)) {
-      try {
-        const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`);
-        if (r.ok) {
-          const s = await r.json();
-          messages = (s && s.messages) || [];
-        }
-      } catch (e) {}
+      const isFresh = typeof freshlyMintedSessionIds !== 'undefined' && freshlyMintedSessionIds.has(sessionId);
+      if (!isFresh) {
+        try {
+          const cached =
+            typeof allCachedSessions !== 'undefined' && Array.isArray(allCachedSessions)
+              ? allCachedSessions.find(s => s && s.id === sessionId)
+              : null;
+          if (cached) {
+            messages = cached.messages || [];
+          } else {
+            const r = await fetch('/api/sessions');
+            if (r.ok) {
+              const list = await r.json();
+              if (Array.isArray(list)) {
+                if (typeof allCachedSessions !== 'undefined') allCachedSessions = list;
+                const found = list.find(s => s && s.id === sessionId);
+                messages = (found && found.messages) || [];
+              }
+            }
+          }
+        } catch (e) {}
+      }
     }
     if (!Array.isArray(messages)) messages = [];
 
@@ -364,7 +397,7 @@
     });
 
     currentSessionId = newSid;
-    sessionStorage.setItem('harness_tab_session_id', currentSessionId);
+    sessionStorage.setItem(getTabSessionKey(), currentSessionId);
     localStorage.setItem(hsScopeKey('active_session_id'), currentSessionId);
 
     // Reset composer & execution states for the fresh chat
@@ -523,7 +556,7 @@
     // Restore saved tabs from sessionStorage (including per-tab messages so a
     // reload does not collapse distinct conversations into one).
     try {
-      const raw = sessionStorage.getItem(STORAGE_KEY);
+      const raw = sessionStorage.getItem(getStorageKey());
       if (raw) {
         const list = JSON.parse(raw);
         if (Array.isArray(list) && list.length > 0) {
@@ -540,7 +573,7 @@
       }
     } catch (e) {}
 
-    const savedActiveId = sessionStorage.getItem('harness_tab_session_id') || currentSessionId;
+    const savedActiveId = sessionStorage.getItem(getTabSessionKey()) || currentSessionId;
     const activeToSet =
       savedActiveId && openTabs.has(savedActiveId)
         ? savedActiveId
@@ -548,8 +581,7 @@
 
     ensureTab(activeToSet);
     const hash = window.location.hash;
-    const isOtherTabDeepLink =
-      hash && !hash.startsWith('#/chat') && hash !== '#/' && hash !== '#';
+    const isOtherTabDeepLink = hash && !hash.startsWith('#/chat') && hash !== '#/' && hash !== '#';
     activateTab(activeToSet, !isOtherTabDeepLink);
   }
 

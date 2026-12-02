@@ -8,27 +8,53 @@ let isAgentRunning = false;
 // Per-OS-user identity (filled by loadIdentity()). All localStorage keys are
 // scoped with this so two users on one machine never share a session.
 let identityUserId = 'default';
-let currentSessionId = sessionStorage.getItem('harness_tab_session_id') || null;
+let currentSessionId = null;
 try {
   Object.defineProperty(window, 'currentSessionId', {
     get: () => currentSessionId,
-    set: val => { currentSessionId = val; },
+    set: val => {
+      currentSessionId = val;
+    },
     configurable: true,
   });
 } catch (_) {}
+
+/** Announce message to assistive technology via live region */
+function announceA11y(message, priority = 'polite') {
+  if (!message) return;
+  let announcer = document.getElementById('a11y-announcer');
+  if (!announcer) {
+    announcer = document.createElement('div');
+    announcer.id = 'a11y-announcer';
+    announcer.className = 'sr-only';
+    announcer.setAttribute('aria-live', priority);
+    announcer.setAttribute('aria-atomic', 'true');
+    document.body.appendChild(announcer);
+  }
+  announcer.setAttribute('aria-live', priority);
+  announcer.textContent = '';
+  setTimeout(() => {
+    announcer.textContent = message;
+  }, 40);
+}
+window.announceA11y = announceA11y;
 
 /** Build a user-scoped storage key to prevent cross-user collisions. */
 function hsScopeKey(base) {
   return `harness_${identityUserId}_${base}`;
 }
 
+const freshlyMintedSessionIds = new Set();
+
 function mintSessionId() {
-  return `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const id = `session_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  freshlyMintedSessionIds.add(id);
+  return id;
 }
 
 /**
  * Resolve the current user and (re)scope the active session.
- * - Prefers the per-tab sessionStorage id (unique per window).
+ * - Prefers the user-scoped per-tab sessionStorage id.
  * - Falls back to the user-scoped localStorage "last active" id.
  * - Never reads an unscoped legacy id, so a second user can't inherit the
  *   previous user's conversation.
@@ -41,13 +67,23 @@ async function loadIdentity() {
   } catch (e) {
     /* default identity */
   }
+
+  // Clear legacy unscoped keys if present so they never cross-contaminate accounts
+  try {
+    sessionStorage.removeItem('harness_tab_session_id');
+    sessionStorage.removeItem('harness_open_tabs');
+  } catch (_) {}
+
+  const scopedTab = sessionStorage.getItem(hsScopeKey('tab_session_id'));
   const scopedActive = localStorage.getItem(hsScopeKey('active_session_id'));
-  if (scopedActive) {
+  if (scopedTab) {
+    currentSessionId = scopedTab;
+  } else if (scopedActive) {
     currentSessionId = scopedActive;
-  } else if (!currentSessionId) {
+  } else {
     currentSessionId = mintSessionId();
   }
-  sessionStorage.setItem('harness_tab_session_id', currentSessionId);
+  sessionStorage.setItem(hsScopeKey('tab_session_id'), currentSessionId);
   localStorage.setItem(hsScopeKey('active_session_id'), currentSessionId);
 }
 
@@ -267,5 +303,167 @@ function setupThemeToggle() {
     showToast(`Theme set to ${THEME_LABEL[next]}`, 'info', 2000);
   });
 }
+
+// ══════════════ DELEGATED GLOBAL EVENT DISPATCH (CSP P4.1) ══════════════
+(function setupGlobalActionDelegation() {
+  if (window.__harnessActionDelegationInstalled) return;
+  window.__harnessActionDelegationInstalled = true;
+
+  if (!window.copyCodeSnippet) {
+    window.copyCodeSnippet = function (btn) {
+      const wrapper = btn.closest('.code-block-wrapper') || btn.closest('.mermaid-card');
+      const code = wrapper
+        ? wrapper.querySelector('code, .mermaid')?.innerText || wrapper.querySelector('code, .mermaid')?.textContent
+        : '';
+      if (code) {
+        navigator.clipboard.writeText(code).then(() => {
+          const span = btn.querySelector('span');
+          const prev = span ? span.textContent : '';
+          if (span) span.textContent = 'Copied!';
+          btn.classList.add('copied');
+          setTimeout(() => {
+            if (span) span.textContent = prev || 'Copy';
+            btn.classList.remove('copied');
+          }, 2000);
+        });
+      }
+    };
+  }
+
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const action = el.dataset.action;
+    if (!action) return;
+
+    switch (action) {
+      case 'copy-table-markdown':
+        if (typeof window.copyTableMarkdown === 'function') window.copyTableMarkdown(el);
+        else if (typeof copyTableMarkdown === 'function') copyTableMarkdown(el);
+        break;
+      case 'export-table-csv':
+        if (typeof window.exportTableToCsv === 'function') window.exportTableToCsv(el);
+        else if (typeof exportTableToCsv === 'function') exportTableToCsv(el);
+        break;
+      case 'copy-code-snippet':
+        if (typeof window.copyCodeSnippet === 'function') window.copyCodeSnippet(el);
+        break;
+      case 'export-chart-svg':
+        if (typeof window.exportChartSvg === 'function') window.exportChartSvg(el);
+        else if (typeof exportChartSvg === 'function') exportChartSvg(el);
+        break;
+      case 'copy-chart-data':
+        if (typeof window.copyChartData === 'function') window.copyChartData(el);
+        else if (typeof copyChartData === 'function') copyChartData(el);
+        break;
+      case 'open-image-lightbox': {
+        const src = el.dataset.src || (el.tagName === 'IMG' ? el.currentSrc || el.src : '');
+        const title = el.dataset.title || el.dataset.alt || el.getAttribute('alt') || '';
+        if (typeof window.openImageLightbox === 'function') window.openImageLightbox(src, title);
+        else if (typeof openImageLightbox === 'function') openImageLightbox(src, title);
+        break;
+      }
+      case 'move-queued-message': {
+        const id = el.dataset.id;
+        const delta = parseInt(el.dataset.delta || '0', 10);
+        if (typeof window.moveQueuedMessage === 'function') window.moveQueuedMessage(id, delta);
+        else if (typeof moveQueuedMessage === 'function') moveQueuedMessage(id, delta);
+        break;
+      }
+      case 'send-queued-directly': {
+        const id = el.dataset.id;
+        if (typeof window.sendQueuedDirectly === 'function') window.sendQueuedDirectly(id);
+        else if (typeof sendQueuedDirectly === 'function') sendQueuedDirectly(id);
+        break;
+      }
+      case 'start-edit-queued-message': {
+        const id = el.dataset.id;
+        if (typeof window.startEditQueuedMessage === 'function') window.startEditQueuedMessage(id);
+        else if (typeof startEditQueuedMessage === 'function') startEditQueuedMessage(id);
+        break;
+      }
+      case 'remove-queued-message': {
+        const id = el.dataset.id;
+        if (typeof window.removeQueuedMessage === 'function') window.removeQueuedMessage(id);
+        else if (typeof removeQueuedMessage === 'function') removeQueuedMessage(id);
+        break;
+      }
+      case 'save-edit-queued-message': {
+        const id = el.dataset.id;
+        if (typeof window.saveEditQueuedMessage === 'function') window.saveEditQueuedMessage(id);
+        else if (typeof saveEditQueuedMessage === 'function') saveEditQueuedMessage(id);
+        break;
+      }
+      case 'cancel-edit-queued-message': {
+        const id = el.dataset.id;
+        if (typeof window.cancelEditQueuedMessage === 'function') window.cancelEditQueuedMessage(id);
+        else if (typeof cancelEditQueuedMessage === 'function') cancelEditQueuedMessage(id);
+        break;
+      }
+      case 'copy-bubble-text':
+        if (typeof window.copyBubbleText === 'function') window.copyBubbleText(el);
+        else if (typeof copyBubbleText === 'function') copyBubbleText(el);
+        break;
+      case 'open-skill-editor': {
+        const id = el.dataset.id;
+        if (typeof window.openSkillEditorModal === 'function') window.openSkillEditorModal(id);
+        else if (typeof openSkillEditorModal === 'function') openSkillEditorModal(id);
+        break;
+      }
+      case 'delete-skill': {
+        const id = el.dataset.id;
+        if (typeof window.handleDeleteSkill === 'function') window.handleDeleteSkill(id);
+        else if (typeof handleDeleteSkill === 'function') handleDeleteSkill(id);
+        break;
+      }
+      case 'run-skill': {
+        const id = el.dataset.id;
+        if (typeof window.runSkillInAgent === 'function') window.runSkillInAgent(id);
+        else if (typeof runSkillInAgent === 'function') runSkillInAgent(id);
+        break;
+      }
+      case 'dispatch-browser-click': {
+        const id = parseInt(el.dataset.id, 10);
+        if (typeof window.dispatchBrowserClick === 'function') window.dispatchBrowserClick(id);
+        else if (typeof dispatchBrowserClick === 'function') dispatchBrowserClick(id);
+        break;
+      }
+      case 'delete-automation': {
+        const id = el.dataset.id;
+        if (typeof window.deleteAutomation === 'function') window.deleteAutomation(id);
+        else if (typeof deleteAutomation === 'function') deleteAutomation(id);
+        break;
+      }
+    }
+  });
+
+  document.addEventListener('change', e => {
+    const el = e.target.closest('[data-action="toggle-skill"]');
+    if (el) {
+      const id = el.dataset.id;
+      if (typeof window.handleToggleSkillEnabled === 'function') window.handleToggleSkillEnabled(id);
+      else if (typeof handleToggleSkillEnabled === 'function') handleToggleSkillEnabled(id);
+    }
+  });
+
+  window.addEventListener(
+    'error',
+    e => {
+      const target = e.target;
+      if (
+        target &&
+        target.tagName === 'IMG' &&
+        (target.classList.contains('chat-image-element') || target.dataset.actionError === 'chat-image-error')
+      ) {
+        if (typeof window.handleChatImageError === 'function') {
+          window.handleChatImageError(target, target.alt || target.dataset.alt || '');
+        } else if (typeof handleChatImageError === 'function') {
+          handleChatImageError(target, target.alt || target.dataset.alt || '');
+        }
+      }
+    },
+    true,
+  );
+})();
 
 // ══════════════ IMAGE GENERATION (Generative) ══════════════

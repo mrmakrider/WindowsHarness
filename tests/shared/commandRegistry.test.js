@@ -5,9 +5,27 @@ import { createCommandRegistry, createSubsequenceScore } from '../../public/src/
 
 function sampleRegistry() {
   const reg = createCommandRegistry();
-  reg.register({ id: 'chat.new', title: 'New Chat', keywords: ['new', 'conversation'], category: 'chat', handler: () => ({ goto: 'chat' }) });
-  reg.register({ id: 'nav.files', title: 'Open Files', keywords: ['files', 'editor'], category: 'nav', handler: () => ({ goto: 'files' }) });
-  reg.register({ id: 'settings.provider', title: 'Provider Settings', keywords: ['settings', 'llm'], category: 'settings', handler: () => ({ goto: 'settings/provider' }) });
+  reg.register({
+    id: 'chat.new',
+    title: 'New Chat',
+    keywords: ['new', 'conversation'],
+    category: 'chat',
+    handler: () => ({ goto: 'chat' }),
+  });
+  reg.register({
+    id: 'nav.files',
+    title: 'Open Files',
+    keywords: ['files', 'editor'],
+    category: 'nav',
+    handler: () => ({ goto: 'files' }),
+  });
+  reg.register({
+    id: 'settings.provider',
+    title: 'Provider Settings',
+    keywords: ['settings', 'llm'],
+    category: 'settings',
+    handler: () => ({ goto: 'settings/provider' }),
+  });
   reg.register({ id: 'sys.clear', title: 'Clear History', category: 'system', handler: () => ({ cleared: true }) });
   return reg;
 }
@@ -37,7 +55,9 @@ test('search matches by title/id/keywords and ranks by fuzzy score', () => {
 });
 
 test('search with no query returns all sorted by title', () => {
-  const titles = sampleRegistry().search('').map(c => c.title);
+  const titles = sampleRegistry()
+    .search('')
+    .map(c => c.title);
   assert.deepEqual(titles, ['Clear History', 'New Chat', 'Open Files', 'Provider Settings']);
 });
 
@@ -51,7 +71,13 @@ test('execute dispatches handler and safely handles unknowns', () => {
   assert.equal(missing.ok, false);
   assert.equal(missing.reason, 'unknown-command');
 
-  reg.register({ id: 'throws', title: 'T', handler: () => { throw new Error('boom'); } });
+  reg.register({
+    id: 'throws',
+    title: 'T',
+    handler: () => {
+      throw new Error('boom');
+    },
+  });
   const bad = reg.execute('throws', {});
   assert.equal(bad.ok, false);
   assert.equal(bad.reason, 'handler-error');

@@ -14,7 +14,7 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm, 6px);
   background: var(--accent);
-  color: var(--text-on-accent, #ffffff);
+  color: var(--text-on-accent, var(--accentText, var(--text-1)));
   font-size: 0.875rem;
   font-weight: 650;
   text-decoration: none;
@@ -73,7 +73,7 @@ body {
   pointer-events: none;
   background:
     radial-gradient(900px 460px at 8% 0%, var(--accent-soft), transparent 66%),
-    radial-gradient(800px 420px at 100% 100%, rgba(6, 182, 212, 0.055), transparent 62%);
+    radial-gradient(800px 420px at 100% 100%, var(--info-soft), transparent 62%);
   opacity: 0.72;
 }
 
@@ -131,7 +131,7 @@ button:disabled,
 }
 
 .status-indicator.online {
-  box-shadow: 0 0 0 3px var(--ok-soft, rgba(34, 197, 94, 0.12));
+  box-shadow: 0 0 0 3px var(--ok-soft);
 }
 
 /* Restrained acrylic simulation for translucent surfaces only. */
@@ -346,4 +346,114 @@ button:disabled,
     backdrop-filter: none;
     box-shadow: none;
   }
+}
+
+/* ── Upstream 4.1 Parity: Chat Layout Controls, Goal Bar, Filter Chips, Trust ── */
+:root {
+  --chat-msg-gap: 14px;
+  --chat-line-height: 1.5;
+  --chat-side-margin: 16px;
+}
+
+.chat-messages {
+  gap: var(--chat-msg-gap);
+  padding-inline: var(--chat-side-margin);
+}
+
+.chatgpt-bubble-content {
+  line-height: var(--chat-line-height);
+}
+
+.goal-progress-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border-subtle, var(--border-color));
+  border-radius: 10px;
+  background: var(--surface-elevated, var(--bg-card));
+  font-size: 12px;
+}
+
+.goal-bar-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.goal-status-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 10px;
+}
+
+.goal-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.goal-meta-text {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.autocomplete-filter-chips {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+.ac-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-secondary, var(--text-2));
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ac-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mcp-trust-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.memory-entry-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  margin-bottom: 6px;
+}
+
+.memory-trigger-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  margin-right: 4px;
 }

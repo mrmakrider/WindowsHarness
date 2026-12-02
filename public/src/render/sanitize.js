@@ -25,11 +25,7 @@ export function configureSanitizer(impl) {
 /** Resolve the active implementation, or null if none is available. */
 export function getSanitizer() {
   if (_impl) return _impl;
-  if (
-    typeof window !== 'undefined' &&
-    window.DOMPurify &&
-    typeof window.DOMPurify.sanitize === 'function'
-  ) {
+  if (typeof window !== 'undefined' && window.DOMPurify && typeof window.DOMPurify.sanitize === 'function') {
     return (input, opts) => window.DOMPurify.sanitize(String(input), opts || {});
   }
   return null;

@@ -1,10 +1,87 @@
+let fileEditorDirty = false;
+let fileEditorSavedValue = '';
+
+function updateActiveFileHeader() {
+  const pathEl = document.getElementById('activeFilePath');
+  if (!pathEl) return;
+  if (!activeOpenFilePath) {
+    pathEl.textContent = 'No file selected';
+    return;
+  }
+  pathEl.textContent = fileEditorDirty ? `${activeOpenFilePath} *` : activeOpenFilePath;
+}
+
+function setEditorDirty(dirty) {
+  fileEditorDirty = Boolean(dirty);
+  updateActiveFileHeader();
+}
+
+function isBinaryOrImagePath(relPath) {
+  return /\.(png|jpe?g|gif|webp|bmp|ico|pdf|mp4|webm|mov|mp3|wav|ogg|m4a|zip|tar|gz|7z|exe|dll|woff2?|ttf|eot|bin)$/i.test(
+    relPath || '',
+  );
+}
+
+function isImagePreviewPath(relPath) {
+  return /\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(relPath || '');
+}
+
 function setupFilesTab() {
   document.getElementById('refreshFilesBtn').onclick = loadFilesTree;
   document.getElementById('saveFileBtn').onclick = saveActiveFile;
   const newFileBtn = document.getElementById('newFileBtn');
   if (newFileBtn) newFileBtn.onclick = createNewFileInWorkspace;
+  const newFolderBtn = document.getElementById('newFolderBtn');
+  if (newFolderBtn) newFolderBtn.onclick = createNewFolderInWorkspace;
+  const historyBtn = document.getElementById('fileHistoryBtn');
+  if (historyBtn) historyBtn.onclick = toggleFileHistoryDrawer;
   const previewBtn = document.getElementById('markdownPreviewBtn');
   if (previewBtn) previewBtn.onclick = toggleMarkdownPreview;
+
+  const editor = document.getElementById('fileEditorContent');
+  if (editor) {
+    editor.addEventListener('input', () => {
+      if (activeOpenFilePath && editor.value !== fileEditorSavedValue) setEditorDirty(true);
+      else setEditorDirty(false);
+    });
+  }
+
+  const filesPanel = document.getElementById('panel-files');
+  if (filesPanel) {
+    filesPanel.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (activeOpenFilePath && !document.getElementById('saveFileBtn')?.disabled) {
+          saveActiveFile();
+        }
+      }
+    });
+  }
+}
+
+async function createNewFolderInWorkspace() {
+  const rel = await showPrompt('Enter new folder name (relative to workspace):', {
+    title: 'New Folder',
+    placeholder: 'e.g. src/components',
+  });
+  if (!rel || !rel.trim()) return;
+  const clean = rel.trim().replace(/^[/\\]+/, '');
+  try {
+    const parentPath = (typeof currentSettings !== 'undefined' && currentSettings.currentWorkspace) || '.';
+    const res = await fetch('/api/mkdir', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parentPath, folderName: clean }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) {
+      throw new Error(data.error || 'Failed to create folder');
+    }
+    showToast(`Created folder: ${clean}`, 'success');
+    await loadFilesTree();
+  } catch (e) {
+    showToast(e.message, 'error');
+  }
 }
 
 // ── File tree actions: create / rename / delete ────────────────
@@ -139,10 +216,16 @@ function renderFileRows(entries, container) {
 function createFileRow(item) {
   const el = document.createElement('div');
   el.className = 'file-item';
+  el.title = item.path;
   const isDir = item.type === 'directory';
   const icon = isDir ? '📁' : '📄';
+  const displayName =
+    String(item.path || '')
+      .split(/[\\/]/)
+      .filter(Boolean)
+      .pop() || item.path;
   el.innerHTML =
-    `<span class="file-icon">${icon}</span><span class="file-name">${escapeHtml(item.path)}</span>` +
+    `<span class="file-icon">${icon}</span><span class="file-name">${escapeHtml(displayName)}</span>` +
     `<span class="file-item-actions">` +
     `<button class="file-action" data-act="rename" title="Rename">✎</button>` +
     `<button class="file-action" data-act="delete" title="Delete">🗑</button>` +
@@ -263,6 +346,11 @@ function getEditorContent() {
 
 async function applyCodeMirrorToEditor(relPath, content, isMd) {
   const editor = document.getElementById('fileEditorContent');
+  const binPane = document.getElementById('binaryPreviewPane');
+  if (binPane) {
+    binPane.classList.add('hidden');
+    binPane.innerHTML = '';
+  }
   let ready = false;
   try {
     ready = await ensureCodeMirrorLoaded();
@@ -281,6 +369,13 @@ async function applyCodeMirrorToEditor(relPath, content, isMd) {
         lineWrapping: false,
       });
     }
+    if (!cmEditor.__dirtyHooked) {
+      cmEditor.__dirtyHooked = true;
+      cmEditor.on('change', () => {
+        if (!activeOpenFilePath) return;
+        setEditorDirty(cmEditor.getValue() !== fileEditorSavedValue);
+      });
+    }
     cmEditor.setValue(content);
     cmEditor.setOption('mode', cmModeForPath(relPath));
     const wrap = cmEditor.getWrapperElement();
@@ -294,20 +389,66 @@ async function applyCodeMirrorToEditor(relPath, content, isMd) {
 }
 
 async function openFileInEditor(relPath) {
+  if (fileEditorDirty && activeOpenFilePath && activeOpenFilePath !== relPath) {
+    const ok = await showConfirm(`Discard unsaved changes to "${activeOpenFilePath}" and open "${relPath}"?`, {
+      title: 'Unsaved Changes',
+      confirmText: 'Discard & Open',
+      danger: true,
+    });
+    if (!ok) return;
+  }
+
   activeOpenFilePath = relPath;
-  document.getElementById('activeFilePath').textContent = relPath;
+  fileEditorDirty = false;
+  fileEditorSavedValue = '';
+  updateActiveFileHeader();
+
+  const drawer = document.getElementById('fileHistoryDrawer');
+  if (drawer) drawer.classList.add('hidden');
+  const historyBtn = document.getElementById('fileHistoryBtn');
+  if (historyBtn) historyBtn.disabled = !relPath;
+
   const editor = document.getElementById('fileEditorContent');
+  const binPane = document.getElementById('binaryPreviewPane');
+  const previewPane = document.getElementById('markdownPreviewPane');
+  const saveBtn = document.getElementById('saveFileBtn');
+  const previewBtn = document.getElementById('markdownPreviewBtn');
+
+  if (isBinaryOrImagePath(relPath)) {
+    if (previewBtn) previewBtn.disabled = true;
+    if (saveBtn) saveBtn.disabled = true;
+    if (previewPane) previewPane.hidden = true;
+    if (editor) editor.hidden = true;
+    if (cmEditor && cmEditor.getWrapperElement()) cmEditor.getWrapperElement().style.display = 'none';
+    if (binPane) {
+      const rawUrl = `/api/file/raw?path=${encodeURIComponent(relPath)}`;
+      binPane.classList.remove('hidden');
+      if (isImagePreviewPath(relPath)) {
+        binPane.innerHTML = `<img src="${escapeHtml(rawUrl)}" alt="${escapeHtml(relPath)}" /><div><a class="btn-secondary-sm" href="${escapeHtml(rawUrl)}" download="${escapeHtml(relPath.split(/[\\/]/).pop())}">Download Image</a></div>`;
+      } else {
+        binPane.innerHTML = `<div>Binary / media file preview is read-only.</div><div><a class="btn-primary-sm" href="${escapeHtml(rawUrl)}" download="${escapeHtml(relPath.split(/[\\/]/).pop())}">Download File</a></div>`;
+      }
+    }
+    return;
+  }
+
+  if (binPane) {
+    binPane.classList.add('hidden');
+    binPane.innerHTML = '';
+  }
   editor.value = 'Loading...';
 
   const isMd = /\.(md|markdown|mdown|mdx)$/i.test(relPath || '');
-  const previewBtn = document.getElementById('markdownPreviewBtn');
   if (previewBtn) previewBtn.disabled = !isMd;
 
   try {
     const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}`);
     const data = await res.json();
     const content = data.content || '';
-    document.getElementById('saveFileBtn').disabled = false;
+    fileEditorSavedValue = content;
+    fileEditorDirty = false;
+    updateActiveFileHeader();
+    if (saveBtn) saveBtn.disabled = false;
     await applyCodeMirrorToEditor(relPath, content, isMd);
   } catch (err) {
     editor.value = `Failed to load file: ${err.message}`;
@@ -326,11 +467,70 @@ async function saveActiveFile() {
     });
     const result = await res.json();
     if (result.success) {
+      fileEditorSavedValue = content;
+      setEditorDirty(false);
       showToast(`File saved successfully: ${activeOpenFilePath}`, 'success');
     } else {
       showToast(`Save failed: ${result.error}`, 'error');
     }
   } catch (err) {
     showToast(`Save error: ${err.message}`, 'error');
+  }
+}
+
+async function toggleFileHistoryDrawer() {
+  const drawer = document.getElementById('fileHistoryDrawer');
+  if (!drawer || !activeOpenFilePath) return;
+  if (!drawer.classList.contains('hidden')) {
+    drawer.classList.add('hidden');
+    return;
+  }
+  drawer.classList.remove('hidden');
+  drawer.innerHTML = '<div class="empty-hint">Loading file snapshots...</div>';
+  try {
+    const res = await fetch(`/api/file-history?path=${encodeURIComponent(activeOpenFilePath)}`);
+    const data = await res.json().catch(() => ({}));
+    const snaps = Array.isArray(data.snapshots) ? data.snapshots : [];
+    if (!snaps.length) {
+      drawer.innerHTML = '<div class="empty-hint">No saved snapshots yet for this file.</div>';
+      return;
+    }
+    drawer.innerHTML = snaps
+      .map((s, idx) => {
+        const tsLabel = s.ts ? new Date(s.ts).toLocaleString() : s.sha || `Snapshot #${idx + 1}`;
+        const info = s.size != null ? `${s.size} B` : '';
+        return `<div class="file-history-row"><span><strong>${escapeHtml(tsLabel)}</strong> ${escapeHtml(info)}</span><button type="button" class="btn-secondary-sm" data-snap-idx="${idx}">Restore</button></div>`;
+      })
+      .join('');
+    drawer.querySelectorAll('[data-snap-idx]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const snap = snaps[Number(btn.dataset.snapIdx)];
+        if (!snap) return;
+        const ok = await showConfirm(
+          `Restore "${activeOpenFilePath}" to snapshot from ${snap.ts ? new Date(snap.ts).toLocaleString() : snap.sha}?`,
+          {
+            title: 'Restore File Snapshot',
+            confirmText: 'Restore',
+          },
+        );
+        if (!ok) return;
+        const r = await fetch('/api/file-history/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: activeOpenFilePath, sha: snap.sha, ts: snap.ts }),
+        });
+        const rData = await r.json().catch(() => ({}));
+        if (!r.ok || !rData.success) {
+          showToast(rData.error || 'Restore failed', 'error');
+          return;
+        }
+        drawer.classList.add('hidden');
+        fileEditorDirty = false;
+        showToast('Snapshot restored', 'success');
+        await openFileInEditor(activeOpenFilePath);
+      });
+    });
+  } catch (err) {
+    drawer.innerHTML = `<div class="empty-hint">Failed to load history: ${escapeHtml(err.message)}</div>`;
   }
 }

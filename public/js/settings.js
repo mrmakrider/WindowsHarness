@@ -2,6 +2,7 @@ let modalDraftSettings = null;
 let currentModalProviderId = null;
 let activeSettingsTab = 'chat';
 let isSettingsDirty = false;
+let chatModelPresetCatalog = [];
 
 // The server redacts stored secrets to this placeholder; it is never a real key.
 const REDACTED_SECRET = '•••set•••';
@@ -34,6 +35,7 @@ const BUILTIN_PROVIDER_IDS = new Set([
   'gemini',
   'cloudflare',
   'microsoftMai',
+  'uncensored',
 ]);
 
 const DEFAULT_HARNESS_MODEL_IDS = new Set([
@@ -157,6 +159,32 @@ function renderProviderSelectOptions(selectedProvId) {
   }
 }
 
+// Inject chat-added custom providers (custom_…) into a media provider <select> so
+// they become selectable for that media type. Options are tagged with
+// data-chat-custom so re-runs replace them instead of duplicating, and the
+// cached option list for that select is invalidated afterwards.
+function appendCustomProvidersToMediaSelect(selectId) {
+  const selectEl = document.getElementById(selectId);
+  if (!selectEl) return;
+  const providers = modalDraftSettings?.providers || currentSettings.providers || {};
+
+  Array.from(selectEl.options).forEach(o => {
+    if (o.dataset && o.dataset.chatCustom === '1') o.remove();
+  });
+
+  Object.entries(providers).forEach(([id, p]) => {
+    if (id === 'custom' || id === 'openai-compat') return;
+    if (!isCustomProvider(id)) return;
+    const opt = document.createElement('option');
+    opt.value = id;
+    opt.textContent = p && p.name ? `⚙️ ${p.name}` : `⚙️ Custom (${id})`;
+    opt.dataset.chatCustom = '1';
+    selectEl.appendChild(opt);
+  });
+
+  cachedMediaProviderOptions.delete(selectId);
+}
+
 function updateActiveEngineBanner(tabKey) {
   if (tabKey === 'chat') {
     const textEl = document.getElementById('chatActiveEngineText');
@@ -197,7 +225,7 @@ function updateActiveEngineBanner(tabKey) {
 
     const prov = document.getElementById('imgSettingProviderSelect')?.value || 'auto';
     const model = document.getElementById('imgSettingModelInput')?.value?.trim() || 'agnes-image-2.5-flash';
-    const custom = prov === 'custom' || prov === 'openai-compat';
+    const custom = prov === 'custom' || prov === 'openai-compat' || prov.startsWith('custom_') || prov.startsWith('custom-');
     const provMap = {
       auto: '✨ Auto Adaptive (MAI / Agnes)',
       pollinations: 'Pollinations AI (100% Free)',
@@ -210,7 +238,12 @@ function updateActiveEngineBanner(tabKey) {
       custom: 'Custom / Local Image Endpoint',
       'openai-compat': 'OpenAI-Compatible Gateway',
     };
-    renderBannerText(textEl, provMap[prov] || prov, model);
+    let displayName = provMap[prov] || prov;
+    if (prov.startsWith('custom_') || prov.startsWith('custom-')) {
+      const p = (modalDraftSettings?.providers || currentSettings.providers)?.[prov];
+      if (p && p.name) displayName = `⚙️ ${p.name}`;
+    }
+    renderBannerText(textEl, displayName, model);
     if (custom) {
       tagEl.textContent = 'Custom Endpoint';
       tagEl.className = 'active-engine-tag custom-tag';
@@ -375,7 +408,7 @@ function setEngineMode(tabKey, mode, preserveProvider) {
       btnCustom: 'btnImageModeCustom',
       selectId: 'imgSettingProviderSelect',
       fieldSelector: '.img-custom-field',
-      isCustom: v => v === 'custom' || v === 'openai-compat',
+      isCustom: v => v === 'custom' || v === 'openai-compat' || v.startsWith('custom_') || v.startsWith('custom-'),
       presetDefault: 'auto',
       customDefault: 'custom',
       onRefresh: prov => typeof refreshImgModels === 'function' && refreshImgModels('imgSettingDatalist', null, prov),
@@ -477,6 +510,10 @@ function flushModalFormToCurrentProvider(provId) {
 
   if (editedApiKeys.has(provId)) {
     prov.apiKey = apiKey;
+  } else if (prov.hasApiKey || prov.apiKey === REDACTED_SECRET) {
+    // Never wipe a previously saved secret on an unrelated save: keep the
+    // redaction placeholder so the server preserves the real key.
+    prov.apiKey = REDACTED_SECRET;
   }
   prov.baseUrl = baseUrl;
   prov.defaultModel = model;
@@ -809,6 +846,7 @@ function setupSettingsModal() {
       setEngineMode('chat', 'custom', true);
       renderProviderSelectOptions(newId);
       updateProviderFormFields(newId);
+      appendCustomProvidersToMediaSelect('imgSettingProviderSelect');
       setSettingsDirty(true);
       const fetchBtn = document.getElementById('btnFetchFreeCatalog');
       if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(newId);
@@ -859,6 +897,7 @@ function setupSettingsModal() {
       setEngineMode('chat', isCustomProvider(nextProvId) ? 'custom' : 'preset', true);
       renderProviderSelectOptions(nextProvId);
       updateProviderFormFields(nextProvId);
+      appendCustomProvidersToMediaSelect('imgSettingProviderSelect');
       setSettingsDirty(true);
       const fetchBtn = document.getElementById('btnFetchFreeCatalog');
       if (fetchBtn) fetchBtn.textContent = getCatalogButtonText(nextProvId);
@@ -902,13 +941,42 @@ function setupSettingsModal() {
   const imgProvSelect = document.getElementById('imgSettingProviderSelect');
   if (imgProvSelect) {
     imgProvSelect.addEventListener('change', () => {
-      const isCustom = imgProvSelect.value === 'custom' || imgProvSelect.value === 'openai-compat';
+      const val = imgProvSelect.value;
+      const isCustom = val === 'custom' || val === 'openai-compat' || val.startsWith('custom_') || val.startsWith('custom-');
       document.getElementById('btnImageModePreset')?.classList.toggle('active', !isCustom);
       document.getElementById('btnImageModeCustom')?.classList.toggle('active', isCustom);
       document.querySelectorAll('.img-custom-field').forEach(el => el.classList.toggle('hidden', !isCustom));
+
+      // A chat-added custom provider carries its own endpoint credentials — hydrate
+      // them into the image fields so discovery & generation use that provider.
+      if (val.startsWith('custom_') || val.startsWith('custom-')) {
+        const p = (modalDraftSettings?.providers || currentSettings.providers)?.[val];
+        if (p) {
+          const baseInput = document.getElementById('imgSettingBaseUrlInput');
+          const keyInput = document.getElementById('imgSettingApiKeyInput');
+          const hdrInput = document.getElementById('imgSettingCustomHeadersInput');
+          if (baseInput) baseInput.value = p.baseUrl || '';
+          if (keyInput) {
+            if (p.hasApiKey && !editedImageApiKey) {
+              keyInput.value = '';
+              keyInput.placeholder = '•••••••• (a key is saved)';
+            } else {
+              keyInput.value = p.apiKey && p.apiKey !== REDACTED_SECRET ? p.apiKey : '';
+              keyInput.placeholder = 'Paste your API key (optional)';
+            }
+          }
+          if (hdrInput) {
+            hdrInput.value =
+              typeof p.customHeaders === 'object' && p.customHeaders !== null
+                ? JSON.stringify(p.customHeaders)
+                : p.customHeaders || '';
+          }
+        }
+      }
+
       updateActiveEngineBanner('image');
       if (typeof refreshImgModels === 'function') {
-        refreshImgModels('imgSettingDatalist', null, imgProvSelect.value, { selectFirstIfUnmatched: true });
+        refreshImgModels('imgSettingDatalist', null, val, { selectFirstIfUnmatched: true });
       }
     });
   }
@@ -920,7 +988,7 @@ function setupSettingsModal() {
   if (imgBaseUrlInput) {
     imgBaseUrlInput.addEventListener('blur', () => {
       const p = imgProvSelect?.value || 'custom';
-      if ((p === 'custom' || p === 'openai-compat') && typeof refreshImgModels === 'function') {
+      if ((p === 'custom' || p === 'openai-compat' || p.startsWith('custom_') || p.startsWith('custom-')) && typeof refreshImgModels === 'function') {
         refreshImgModels('imgSettingDatalist', null, p);
       }
     });
@@ -995,6 +1063,11 @@ function setupSettingsModal() {
     const el = document.getElementById(id);
     if (el) el.addEventListener('input', () => updateActiveEngineBanner(tab));
   });
+
+  const modelSearchInput = document.getElementById('settingModelSearchInput');
+  if (modelSearchInput) {
+    modelSearchInput.addEventListener('input', () => renderModelPresets(modelSearchInput.value));
+  }
 
   // Preset select -> input sync
   [
@@ -1451,6 +1524,7 @@ function updateProviderFormFields(provId) {
   const headersInput = document.getElementById('settingCustomHeadersInput');
   const presetSelect = document.getElementById('settingModelPresetSelect');
   const hint = document.getElementById('settingModelHint');
+  const savedBadge = document.getElementById('settingApiKeySavedBadge');
   const nameGroup = document.getElementById('settingProviderNameGroup');
   const nameInput = document.getElementById('settingProviderNameInput');
   const deleteBtn = document.getElementById('btnDeleteCustomProvider');
@@ -1470,9 +1544,11 @@ function updateProviderFormFields(provId) {
     if (prov.hasApiKey && !editedApiKeys.has(provId)) {
       apiKeyInput.value = '';
       apiKeyInput.placeholder = '•••••••• (a key is saved)';
+      if (savedBadge) savedBadge.classList.remove('hidden');
     } else {
       apiKeyInput.value = prov.apiKey && prov.apiKey !== REDACTED_SECRET ? prov.apiKey : '';
       apiKeyInput.placeholder = 'Paste your API key (optional)';
+      if (savedBadge) savedBadge.classList.add('hidden');
     }
     if (headersInput) {
       headersInput.value =
@@ -1595,34 +1671,65 @@ function inferModelCategory(m) {
   return 'General';
 }
 
+function renderModelPresets(query = '') {
+  const select = document.getElementById('settingModelPresetSelect');
+  if (!select) return;
+  const searchStatus = document.getElementById('settingModelSearchStatus');
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const selectedValue = document.getElementById('settingModelInput')?.value || select.value || '';
+  const matches = chatModelPresetCatalog.filter(model => {
+    if (!normalizedQuery) return true;
+    const searchText = `${model.id} ${model.name || ''} ${model.note || ''} ${model.category || ''} ${inferModelCategory(model)}`;
+    return searchText.toLocaleLowerCase().includes(normalizedQuery);
+  });
+
+  if (matches.length === 0) {
+    setSelectOptions(select, [], normalizedQuery ? '-- No matching models --' : '-- No models available --');
+    if (searchStatus) searchStatus.textContent = normalizedQuery ? 'No models match your search.' : '';
+    return;
+  }
+
+  const items = [{ value: '', text: '-- Choose from Discovered Models --' }].concat(
+    matches.map(model => ({
+      value: model.id,
+      text: `[${inferModelCategory(model)}] ${model.name || model.id}${model.note ? ` · ${model.note}` : ''}`,
+      selected: model.id === selectedValue,
+    })),
+  );
+  setSelectOptions(select, items);
+  if (searchStatus) {
+    searchStatus.textContent = normalizedQuery
+      ? `${matches.length} of ${chatModelPresetCatalog.length} models match.`
+      : chatModelPresetCatalog.length
+        ? `${chatModelPresetCatalog.length} models available.`
+        : '';
+  }
+}
+
 function populateModelPresets(models, currentModel) {
   const select = document.getElementById('settingModelPresetSelect');
   if (!select) return;
   const provId = document.getElementById('settingProviderSelect')?.value;
   const isCustom = isCustomProvider(provId);
-  const filtered = (models || []).filter(
-    m =>
-      m.id &&
-      (!isCustom || !DEFAULT_HARNESS_MODEL_IDS.has(m.id)) &&
+  chatModelPresetCatalog = (models || []).filter(
+    model =>
+      model.id &&
+      (!isCustom || !DEFAULT_HARNESS_MODEL_IDS.has(model.id)) &&
       (provId !== 'microsoftMai' ||
-        (!/image|voice|transcribe|realtime/i.test(m.id) && m.category !== 'Image' && m.category !== 'Audio')),
+        (!/image|voice|transcribe|realtime/i.test(model.id) && model.category !== 'Image' && model.category !== 'Audio')),
   );
-  if (filtered.length === 0) {
+  if (!chatModelPresetCatalog.length) {
     setSelectOptions(
       select,
       [],
       isCustom ? '-- Enter API Key to discover models --' : '-- No models available --',
     );
+    const searchStatus = document.getElementById('settingModelSearchStatus');
+    if (searchStatus) searchStatus.textContent = '';
     return;
   }
-  const items = [{ value: '', text: '-- Choose from Discovered Models --' }].concat(
-    filtered.map(m => ({
-      value: m.id,
-      text: `[${inferModelCategory(m)}] ${m.name || m.id}${m.note ? ` · ${m.note}` : ''}`,
-      selected: m.id === currentModel,
-    })),
-  );
-  setSelectOptions(select, items);
+  if (currentModel) select.value = currentModel;
+  renderModelPresets(document.getElementById('settingModelSearchInput')?.value || '');
 }
 
 async function loadSettings() {
@@ -1817,8 +1924,15 @@ function openSettingsModal(initialTab = null) {
     searchInput.value = '';
   }
 
+  // Inject chat-added custom providers into the image dropdown before caching so
+  // they participate in mode filtering and appear as selectable options.
+  appendCustomProvidersToMediaSelect('imgSettingProviderSelect');
+
   // Ensure all media selects have cached full options before populating values
-  cacheMediaProviderSelect('imgSettingProviderSelect', v => v === 'custom' || v === 'openai-compat');
+  cacheMediaProviderSelect(
+    'imgSettingProviderSelect',
+    v => v === 'custom' || v === 'openai-compat' || v.startsWith('custom_') || v.startsWith('custom-'),
+  );
   cacheMediaProviderSelect('videoSettingProviderSelect', v => v === 'custom');
   cacheMediaProviderSelect('audioSettingProviderSelect', v => v === 'custom');
   cacheChatOptgroups();
@@ -1839,10 +1953,13 @@ function openSettingsModal(initialTab = null) {
 
   // 1. Image Studio tab
   const imgGen = modalDraftSettings.imageGen || currentSettings.imageGen || {};
-  const isImgCustom = imgGen.provider === 'custom' || imgGen.provider === 'openai-compat';
+  const imgCustomProviderId =
+    imgGen.customProviderId && modalDraftSettings.providers[imgGen.customProviderId] ? imgGen.customProviderId : null;
+  const isImgCustom =
+    imgGen.provider === 'custom' || imgGen.provider === 'openai-compat' || Boolean(imgCustomProviderId);
   setEngineMode('image', isImgCustom ? 'custom' : 'preset', true);
   const imgProv = document.getElementById('imgSettingProviderSelect');
-  if (imgProv) imgProv.value = imgGen.provider || 'auto';
+  if (imgProv) imgProv.value = imgCustomProviderId || imgGen.provider || 'auto';
   const imgModel = document.getElementById('imgSettingModelInput');
   if (imgModel) imgModel.value = imgGen.model || 'agnes-image-2.5-flash';
   const imgBase = document.getElementById('imgSettingBaseUrlInput');
@@ -1850,6 +1967,18 @@ function openSettingsModal(initialTab = null) {
   populateMediaSecretInput('imgSettingApiKeyInput', imgGen.hasApiKey, imgGen.apiKey, 'Defaults to active provider API Key');
   const imgHeaders = document.getElementById('imgSettingCustomHeadersInput');
   if (imgHeaders) imgHeaders.value = serializeHeadersField(imgGen.customHeaders);
+
+  // If a chat-added custom provider was persisted, hydrate its own credentials so
+  // discovery & generation use that provider's endpoint.
+  if (imgCustomProviderId) {
+    const cProv = modalDraftSettings.providers[imgCustomProviderId];
+    if (cProv) {
+      if (imgBase) imgBase.value = cProv.baseUrl || '';
+      populateMediaSecretInput('imgSettingApiKeyInput', cProv.hasApiKey, cProv.apiKey, 'Defaults to active provider API Key');
+      if (imgHeaders) imgHeaders.value = serializeHeadersField(cProv.customHeaders);
+    }
+  }
+
   const imgAspect = document.getElementById('imgSettingAspectSelect');
   if (imgAspect) imgAspect.value = imgGen.aspectRatio || '1:1';
   const imgFormat = document.getElementById('imgSettingFormatSelect');
@@ -2099,7 +2228,12 @@ async function saveSettings() {
 
     // 1. Image Studio settings
     const prevImgGen = modalDraftSettings?.imageGen || currentSettings.imageGen || {};
-    const igProvVal = document.getElementById('imgSettingProviderSelect')?.value || 'auto';
+    let igProvVal = document.getElementById('imgSettingProviderSelect')?.value || 'auto';
+    let igCustomProviderId = null;
+    if (igProvVal.startsWith('custom_') || igProvVal.startsWith('custom-')) {
+      igCustomProviderId = igProvVal;
+      igProvVal = 'custom';
+    }
     const igAspectVal = document.getElementById('imgSettingAspectSelect')?.value || '1:1';
     const aspectDims = {
       '1:1': [1024, 1024],
@@ -2116,6 +2250,7 @@ async function saveSettings() {
 
     const imageGen = {
       provider: igProvVal,
+      ...(igCustomProviderId ? { customProviderId: igCustomProviderId } : {}),
       model: document.getElementById('imgSettingModelInput')?.value.trim() || 'agnes-image-2.5-flash',
       apiBase: document.getElementById('imgSettingBaseUrlInput')?.value.trim() || '',
       apiKey: igKeyVal,
@@ -2130,6 +2265,21 @@ async function saveSettings() {
       seed: parseNum(document.getElementById('imgSettingSeedInput')?.value, -1, { integer: true }),
       negativePrompt: document.getElementById('imgSettingNegativePromptInput')?.value.trim() || '',
     };
+
+    // When a chat-added custom provider is chosen, persist ITS endpoint config so
+    // image generation resolves the right URL/key/headers even after a reload.
+    if (igCustomProviderId) {
+      const cp = modalDraftSettings.providers[igCustomProviderId];
+      if (cp) {
+        imageGen.apiBase = cp.baseUrl || '';
+        if (cp.hasApiKey && !editedImageApiKey) imageGen.apiKey = REDACTED_SECRET;
+        else if (cp.apiKey && cp.apiKey !== REDACTED_SECRET) imageGen.apiKey = cp.apiKey;
+        imageGen.customHeaders =
+          typeof cp.customHeaders === 'object' && cp.customHeaders !== null
+            ? cp.customHeaders
+            : cp.customHeaders || '';
+      }
+    }
 
     // 2. Video Studio settings
     const prevVidGen = modalDraftSettings?.videoGen || currentSettings.videoGen || {};

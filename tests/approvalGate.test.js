@@ -1,11 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  needsApproval,
-  RISKY_TOOLS,
-  awaitApproval,
-  awaitQuestion,
-} from '../server/agent/approvalGate.js';
+import { needsApproval, RISKY_TOOLS, awaitApproval, awaitQuestion } from '../server/agent/approvalGate.js';
 
 function makeCtx(overrides = {}) {
   const runState = { pendingApproval: null, pendingQuestion: null };
@@ -41,10 +36,7 @@ test('needsApproval: CONFIRM_RISKY only for risky tools', () => {
   assert.equal(needsApproval('CONFIRM_RISKY', 'delete_file'), true);
   assert.equal(needsApproval('CONFIRM_RISKY', 'git_commit'), true);
   assert.equal(needsApproval('CONFIRM_RISKY', 'read_file'), false);
-  assert.deepEqual(
-    [...RISKY_TOOLS].sort(),
-    ['delete_file', 'git_commit', 'shell', 'shell_background'],
-  );
+  assert.deepEqual([...RISKY_TOOLS].sort(), ['delete_file', 'git_commit', 'shell', 'shell_background']);
 });
 
 test('awaitApproval: grants when approved (emits approval_needed)', async () => {

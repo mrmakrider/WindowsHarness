@@ -9,18 +9,21 @@
  * The public surface is unchanged: consumers import `configManager` (and
  * `REDACTED_SECRET`) from 'server/config.js'.
  */
+import path from 'path';
 import { DEFAULT_SETTINGS, REDACTED_SECRET } from './config/defaults.js';
 import { loadPersistedSettings, persistSettings } from './config/loader.js';
 
 export { REDACTED_SECRET };
 
 export class ConfigManager {
-  constructor() {
+  constructor(dataDir = null) {
+    this.dataDir = dataDir;
+    this.settingsFile = dataDir ? path.join(dataDir, 'settings.json') : null;
     this.settings = this.loadSettings();
   }
 
   loadSettings() {
-    const loaded = loadPersistedSettings(DEFAULT_SETTINGS);
+    const loaded = loadPersistedSettings(DEFAULT_SETTINGS, this.settingsFile);
     return loaded || JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
   }
 
@@ -56,8 +59,20 @@ export class ConfigManager {
     }
 
     if (cleanedSettings.searchKeys && typeof cleanedSettings.searchKeys === 'object') {
-      const out = {};
-      for (const sel of ['brave', 'tavily']) {
+      const out = { ...prevSearchKeys };
+      const allProviders = new Set([
+        'brave',
+        'tavily',
+        'exa',
+        'serper',
+        'linkup',
+        'jina',
+        'langsearch',
+        'firecrawl',
+        ...Object.keys(cleanedSettings.searchKeys),
+      ]);
+      for (const sel of allProviders) {
+        if (!Object.prototype.hasOwnProperty.call(cleanedSettings.searchKeys, sel)) continue;
         const prevArr = prevSearchKeys[sel] || [];
         const inArr = Array.isArray(cleanedSettings.searchKeys[sel]) ? cleanedSettings.searchKeys[sel] : [];
         out[sel] = inArr.map((v, i) => (v === REDACTED_SECRET ? (prevArr[i] ?? '') : v));
@@ -92,7 +107,7 @@ export class ConfigManager {
     };
 
     // Persist an encrypted on-disk snapshot (loader encrypts DPAPI secrets).
-    persistSettings(this.settings);
+    persistSettings(this.settings, this.settingsFile);
     return this.settings;
   }
 
@@ -121,7 +136,7 @@ export class ConfigManager {
       }
     }
     if (clone.searchKeys) {
-      for (const sel of ['brave', 'tavily']) {
+      for (const sel of Object.keys(clone.searchKeys)) {
         if (Array.isArray(clone.searchKeys[sel])) {
           clone.searchKeys[sel] = clone.searchKeys[sel].map(v => (v ? REDACTED_SECRET : v));
         }
@@ -158,6 +173,32 @@ export class ConfigManager {
     const pId = this.settings.activeProvider || 'harness';
     return this.settings.providers[pId] || this.settings.providers.harness;
   }
+
+  getProviderConfig(providerId) {
+    const pId = providerId || this.settings.activeProvider || 'harness';
+    const providers = this.settings.providers || {};
+    const cfg = providers[pId] || providers.harness || Object.values(providers)[0];
+    if (!cfg) {
+      throw new Error(`Provider configuration for "${pId}" not found`);
+    }
+    return Object.freeze({ ...cfg, id: pId });
+  }
 }
 
+export class ConfigStore {
+  constructor() {
+    this.byUser = new Map();
+  }
+
+  getForUser(userId, dataDir) {
+    const key = userId || (dataDir ? path.resolve(dataDir) : 'default');
+    if (!this.byUser.has(key)) {
+      const mgr = new ConfigManager(dataDir);
+      this.byUser.set(key, mgr);
+    }
+    return this.byUser.get(key);
+  }
+}
+
+export const configStore = new ConfigStore();
 export const configManager = new ConfigManager();

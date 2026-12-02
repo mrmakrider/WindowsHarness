@@ -39,7 +39,11 @@ export function evictCandidates({ events = [], segment, budget }) {
   const out = [];
   let running = 0;
   const list = events
-    .filter(e => classifySegment(e.type, e.payload || {}) === segment && Number.isFinite(e.payload?.tokens?.total ?? e.payload?.total_tokens))
+    .filter(
+      e =>
+        classifySegment(e.type, e.payload || {}) === segment &&
+        Number.isFinite(e.payload?.tokens?.total ?? e.payload?.total_tokens),
+    )
     .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
   for (const e of list) {
     const t = e.payload.tokens?.total ?? e.payload.total_tokens;

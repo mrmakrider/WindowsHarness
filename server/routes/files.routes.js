@@ -42,7 +42,7 @@ export function createFilesRouter({ toolRegistry: registry }) {
       video: ['.mp4', '.webm', '.mov', '.mkv'],
       audio: ['.mp3', '.wav', '.ogg', '.m4a', '.aac'],
     };
-    const classifyProvider = (name) => {
+    const classifyProvider = name => {
       const n = String(name).toLowerCase();
       if (n.includes('mai') || n.includes('microsoft')) return 'MAI';
       if (n.includes('flux')) return 'FLUX';
@@ -56,20 +56,34 @@ export function createFilesRouter({ toolRegistry: registry }) {
     };
     const root = path.join(registry.workspaceRoot, 'generated-images');
     const items = [];
-    const walk = (dir) => {
+    const walk = dir => {
       let entries = [];
-      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
       for (const e of entries) {
         const full = path.join(dir, e.name);
-        if (e.isDirectory()) { walk(full); continue; }
+        if (e.isDirectory()) {
+          walk(full);
+          continue;
+        }
         const ext = path.extname(e.name).toLowerCase();
         let type = null;
         for (const [t, exts] of Object.entries(MEDIA_EXT)) {
-          if (exts.includes(ext)) { type = t; break; }
+          if (exts.includes(ext)) {
+            type = t;
+            break;
+          }
         }
         if (!type) continue;
         let st;
-        try { st = fs.statSync(full); } catch { continue; }
+        try {
+          st = fs.statSync(full);
+        } catch {
+          continue;
+        }
         const rel = path.relative(root, full).replace(/\\/g, '/');
         items.push({
           name: e.name,
@@ -86,6 +100,26 @@ export function createFilesRouter({ toolRegistry: registry }) {
     walk(root);
     items.sort((a, b) => b.mtime - a.mtime);
     res.json({ ok: true, root, count: items.length, items });
+  });
+
+  // Delete a generated media asset from generated-images/
+  router.delete('/media/:name', async (req, res) => {
+    try {
+      const root = path.resolve(registry.workspaceRoot, 'generated-images');
+      const rawRel = decodeURIComponent(req.params.name || req.query.path || '');
+      if (!rawRel) return res.status(400).json({ error: 'Media item name is required' });
+      const resolved = path.resolve(root, rawRel);
+      if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      if (!fs.existsSync(resolved)) {
+        return res.status(404).json({ error: 'Media file not found' });
+      }
+      await fs.promises.unlink(resolved);
+      res.json({ ok: true, removed: rawRel });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
   router.get('/file', async (req, res) => {

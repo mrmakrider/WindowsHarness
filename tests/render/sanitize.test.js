@@ -1,11 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  sanitize,
-  configureSanitizer,
-  getSanitizer,
-} from '../../public/src/render/sanitize.js';
+import { sanitize, configureSanitizer, getSanitizer } from '../../public/src/render/sanitize.js';
 
 test('unconfigured sanitize fails closed (escapes everything)', () => {
   assert.equal(getSanitizer(), null);

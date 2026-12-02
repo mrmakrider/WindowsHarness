@@ -278,6 +278,19 @@ async function handleCreateProject() {
 }
 
 async function switchWorkspaceTo(targetPath) {
+  if (
+    (typeof isAgentRunning !== 'undefined' && isAgentRunning) ||
+    (typeof runningSessionIds !== 'undefined' && runningSessionIds.size > 0)
+  ) {
+    const ok =
+      typeof showConfirm === 'function'
+        ? await showConfirm(
+            'An agent run is currently active. Switching workspaces may interrupt in-flight tool paths. Switch anyway?',
+            { title: 'Switch Workspace', confirmText: 'Switch' },
+          )
+        : true;
+    if (!ok) return;
+  }
   try {
     const res = await fetch('/api/workspaces', {
       method: 'POST',
@@ -328,8 +341,31 @@ async function loadRecentWorkspaces() {
           </svg>
           <span class="recent-project-path">${escapeHtml(wsPath)}</span>
         </div>
-        ${isCurrent ? '<span class="recent-project-badge">ACTIVE</span>' : ''}
+        <div class="recent-project-actions" style="display:flex;align-items:center;gap:6px;">
+          ${isCurrent ? '<span class="recent-project-badge">ACTIVE</span>' : '<button type="button" class="icon-btn-tiny recent-project-remove" title="Remove from recent workspaces" aria-label="Remove recent workspace">&times;</button>'}
+        </div>
       `;
+      const removeBtn = card.querySelector('.recent-project-remove');
+      if (removeBtn) {
+        removeBtn.addEventListener('click', async e => {
+          e.stopPropagation();
+          const nextHistory = history.filter(p => p !== wsPath);
+          try {
+            const saveRes = await fetch('/api/settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ...currentSettings, workspaceHistory: nextHistory }),
+            });
+            if (saveRes.ok) {
+              currentSettings = await saveRes.json();
+              loadRecentWorkspaces();
+              showToast('Removed workspace from recent list', 'info');
+            }
+          } catch (err) {
+            showToast(`Failed to remove workspace: ${err.message}`, 'error');
+          }
+        });
+      }
       card.addEventListener('click', () => switchWorkspaceTo(wsPath));
       container.appendChild(card);
     });
@@ -341,7 +377,7 @@ async function loadRecentWorkspaces() {
 // Chat Sessions & History Management
 if (!currentSessionId) {
   currentSessionId = mintSessionId();
-  sessionStorage.setItem('harness_tab_session_id', currentSessionId);
+  sessionStorage.setItem(hsScopeKey('tab_session_id'), currentSessionId);
   localStorage.setItem(hsScopeKey('active_session_id'), currentSessionId);
 }
 
@@ -349,59 +385,12 @@ function setupChatSessions() {
   const newChatBtn = document.getElementById('newChatBtn');
   const sessionsHistoryBtn = document.getElementById('sessionsHistoryBtn');
   const composerHistoryBtn = document.getElementById('composerHistoryBtn');
-  const closeSessionsBtn = document.getElementById('closeSessionsModalBtn');
-  const closeSessionsFooterBtn = document.getElementById('closeSessionsModalFooterBtn');
-  const modalNewChatBtn = document.getElementById('modalNewChatBtn');
-  const sessionSearchInput = document.getElementById('sessionSearchInput');
-  const clearSessionSearchBtn = document.getElementById('clearSessionSearchBtn');
-  const btnExportAllSessions = document.getElementById('btnExportAllSessions');
 
   if (newChatBtn) newChatBtn.addEventListener('click', createNewChat);
-
   if (sessionsHistoryBtn) sessionsHistoryBtn.addEventListener('click', openSessionsModal);
   if (composerHistoryBtn) composerHistoryBtn.addEventListener('click', openSessionsModal);
-  if (closeSessionsBtn) closeSessionsBtn.addEventListener('click', closeSessionsModal);
-  if (closeSessionsFooterBtn) closeSessionsFooterBtn.addEventListener('click', closeSessionsModal);
 
-  const sessionsModal = document.getElementById('sessionsModal');
-  if (sessionsModal) {
-    sessionsModal.addEventListener('click', e => {
-      if (e.target === sessionsModal) closeSessionsModal();
-    });
-  }
-
-  if (modalNewChatBtn) {
-    modalNewChatBtn.addEventListener('click', () => {
-      closeSessionsModal();
-      createNewChat();
-    });
-  }
-
-  if (btnExportAllSessions) {
-    btnExportAllSessions.addEventListener('click', exportAllSessions);
-  }
-
-  if (sessionSearchInput) {
-    sessionSearchInput.addEventListener('input', e => {
-      const q = e.target.value.trim().toLowerCase();
-      if (clearSessionSearchBtn) {
-        if (q) clearSessionSearchBtn.classList.remove('hidden');
-        else clearSessionSearchBtn.classList.add('hidden');
-      }
-      renderFilteredSessions(q);
-    });
-  }
-
-  if (clearSessionSearchBtn && sessionSearchInput) {
-    clearSessionSearchBtn.addEventListener('click', () => {
-      sessionSearchInput.value = '';
-      clearSessionSearchBtn.classList.add('hidden');
-      renderFilteredSessions('');
-      sessionSearchInput.focus();
-    });
-  }
-
-  // Keyboard shortcut Ctrl+N for New Chat, Ctrl+H for Sessions modal, Escape to close
+  // Keyboard shortcut Ctrl+N for New Chat, Ctrl+H for History tab
   window.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
       e.preventDefault();
@@ -409,11 +398,6 @@ function setupChatSessions() {
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
       e.preventDefault();
       openSessionsModal();
-    } else if (e.key === 'Escape') {
-      const modal = document.getElementById('sessionsModal');
-      if (modal && !modal.classList.contains('hidden')) {
-        closeSessionsModal();
-      }
     }
   });
 }
@@ -437,10 +421,17 @@ function renderWelcomeCard(container) {
             <p>Windows Harness plans, executes PowerShell commands, modifies files, and verifies changes with native Edge automation.</p>
           </div>
         </div>
-        <div class="active-folder-badge">
-          <span class="folder-pin">📁 Active Workspace:</span>
-          <span class="folder-path-display font-mono" id="welcomeFolderText">${escapeHtml(currentSettings.currentWorkspace || 'D:\\Windows Harness')}</span>
-          <button class="btn-text-action" id="welcomeSwitchBtn">Change Workspace</button>
+        <div class="welcome-card-meta-row">
+          <div class="active-folder-badge">
+            <span class="folder-pin">📁 Active Workspace:</span>
+            <span class="folder-path-display font-mono" id="welcomeFolderText">${escapeHtml(currentSettings.currentWorkspace || 'D:\\Windows Harness')}</span>
+            <button class="btn-text-action" id="welcomeSwitchBtn">Change Workspace</button>
+          </div>
+          <div class="welcome-shortcuts-strip" aria-label="Keyboard shortcuts">
+            <span><kbd>Ctrl+K</kbd> Commands</span>
+            <span><kbd>Ctrl+I</kbd> Inspector</span>
+            <span><kbd>Ctrl+Shift+Z</kbd> Focus</span>
+          </div>
         </div>
         <div class="welcome-grid-suggestions">
           <button class="suggestion-tile chip-btn" data-prompt="/doctor">
@@ -450,11 +441,11 @@ function renderWelcomeCard(container) {
               <span class="tile-desc">Verify PowerShell, Git, Node & Python</span>
             </div>
           </button>
-          <button class="suggestion-tile chip-btn" data-prompt="List all files in the workspace and explain the project structure.">
+          <button class="suggestion-tile chip-btn" data-prompt="Map the entrypoints, architecture, and data flow of this workspace.">
             <div class="tile-icon">📂</div>
             <div class="tile-text">
-              <span class="tile-title">Explore Workspace</span>
-              <span class="tile-desc">Scan architecture & key entrypoints</span>
+              <span class="tile-title">Explore Architecture</span>
+              <span class="tile-desc">Scan entrypoints & module topology</span>
             </div>
           </button>
           <button class="suggestion-tile chip-btn" data-prompt="/init">
@@ -464,11 +455,25 @@ function renderWelcomeCard(container) {
               <span class="tile-desc">Detect tech stack & create agent rules</span>
             </div>
           </button>
-          <button class="suggestion-tile chip-btn" data-prompt="Create an interactive HTML5 dashboard concept with preview.">
+          <button class="suggestion-tile chip-btn" data-prompt="Inspect current git diff for bugs, security risks, or regressions.">
+            <div class="tile-icon">🔍</div>
+            <div class="tile-text">
+              <span class="tile-title">Review Pending Diff</span>
+              <span class="tile-desc">Audit uncommitted changes before commit</span>
+            </div>
+          </button>
+          <button class="suggestion-tile chip-btn" data-prompt="Run the test suite, diagnose any failures, and verify everything passes.">
+            <div class="tile-icon">🧪</div>
+            <div class="tile-text">
+              <span class="tile-title">Run &amp; Verify Tests</span>
+              <span class="tile-desc">Execute checks and fix failing specs</span>
+            </div>
+          </button>
+          <button class="suggestion-tile chip-btn" data-prompt="Create an interactive HTML5 dashboard concept with live Edge preview.">
             <div class="tile-icon">🎨</div>
             <div class="tile-text">
               <span class="tile-title">Build Web Prototype</span>
-              <span class="tile-desc">Generate interactive UI with Edge preview</span>
+              <span class="tile-desc">Generate UI &amp; inspect in Web Preview</span>
             </div>
           </button>
         </div>
@@ -503,7 +508,7 @@ async function createNewChat() {
 
   // Generate new distinct session ID for this chat tab
   currentSessionId = mintSessionId();
-  sessionStorage.setItem('harness_tab_session_id', currentSessionId);
+  sessionStorage.setItem(hsScopeKey('tab_session_id'), currentSessionId);
   localStorage.setItem(hsScopeKey('active_session_id'), currentSessionId);
 
   // Set isAgentRunning to false for the new chat
@@ -597,24 +602,19 @@ async function saveCurrentSessionToArchive() {
 }
 
 function openSessionsModal() {
-  const modal = document.getElementById('sessionsModal');
-  if (modal) {
-    modal.classList.remove('hidden');
-    loadSessionsList();
-    const searchInput = document.getElementById('sessionSearchInput');
-    if (searchInput) {
-      searchInput.value = '';
-      setTimeout(() => searchInput.focus(), 50);
-    }
+  if (typeof window.activateTab === 'function') {
+    window.activateTab('history');
+  } else {
+    document.querySelector('.nav-tab[data-tab="history"]')?.click();
   }
+  setTimeout(() => {
+    const searchInput = document.getElementById('historyTabSearchInput');
+    if (searchInput) searchInput.focus();
+  }, 50);
 }
 
 function closeSessionsModal() {
-  const modal = document.getElementById('sessionsModal');
-  if (modal) modal.classList.add('hidden');
-}
-if (window.ModalManager) {
-  window.ModalManager.registerModal('sessionsModal', closeSessionsModal);
+  // Unified with #panel-history; retained as a safe no-op for existing callers.
 }
 
 async function loadSessionsList() {
@@ -802,7 +802,7 @@ async function resumeArchivedSession(sess) {
 
     chatHistory = sess.messages || [];
     currentSessionId = sess.id;
-    sessionStorage.setItem('harness_tab_session_id', currentSessionId);
+    sessionStorage.setItem(hsScopeKey('tab_session_id'), currentSessionId);
     localStorage.setItem(hsScopeKey('active_session_id'), currentSessionId);
 
     // Update UI run state based on whether this specific session is currently active
@@ -867,7 +867,7 @@ async function deleteArchivedSession(id) {
     allCachedSessions = allCachedSessions.filter(s => s.id !== id);
     if (currentSessionId === id) {
       currentSessionId = mintSessionId();
-      sessionStorage.setItem('harness_tab_session_id', currentSessionId);
+      sessionStorage.setItem(hsScopeKey('tab_session_id'), currentSessionId);
       localStorage.setItem(hsScopeKey('active_session_id'), currentSessionId);
     }
     updateHistoryCountBadge();

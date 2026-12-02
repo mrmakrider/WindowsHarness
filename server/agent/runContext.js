@@ -32,6 +32,8 @@ export function createRunContext({
   toolOutputStore,
   toolRegistry,
   configManager,
+  mediaOptions,
+  userPrompt,
   emit,
 }) {
   return Object.freeze({
@@ -49,6 +51,8 @@ export function createRunContext({
     toolOutputStore,
     toolRegistry,
     configManager,
+    mediaOptions,
+    userPrompt,
     emit,
   });
 }

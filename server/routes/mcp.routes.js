@@ -159,22 +159,56 @@ router.get('/workspace', (req, res) => {
   try {
     const workspaceRoot = req.query.path || process.cwd();
     const approved = mcpManager.isWorkspaceApproved(workspaceRoot);
-    const workspaceServers = mcpManager.workspaceConfigs(workspaceRoot).map(s => ({
-      name: s.name,
-      type: s.type,
-      url: s.url || '',
-      command: s.command || '',
-      enabled: s.enabled,
-      status: approved ? (s.enabled ? 'idle' : 'disabled') : 'blocked',
-    }));
+    const trust = mcpManager.getWorkspaceTrustSnapshot(workspaceRoot);
+    const trustByName = new Map(trust.items.map(it => [it.name.toLowerCase(), it]));
+    const workspaceServers = mcpManager.workspaceConfigs(workspaceRoot).map(s => {
+      const itemTrust = trustByName.get(String(s.name).toLowerCase());
+      const isOk = itemTrust ? itemTrust.approved : approved;
+      return {
+        name: s.name,
+        type: s.type,
+        url: s.url || '',
+        command: s.command || '',
+        enabled: s.enabled,
+        trustKey: itemTrust?.key || `server:${s.name}`,
+        trustState: itemTrust?.state || (isOk ? 'approved' : 'new'),
+        status: isOk ? (s.enabled ? 'idle' : 'disabled') : 'blocked',
+      };
+    });
     res.json({
       approved,
+      mode: trust.mode,
+      trustItems: trust.items,
       fingerprint: mcpManager.approvalFingerprint(workspaceRoot),
       hasConfig: workspaceServers.length > 0,
       servers: workspaceServers,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/workspace/trust-mode', (req, res) => {
+  try {
+    const workspaceRoot = (req.body && req.body.path) || process.cwd();
+    const mode = req.body?.mode || 'ask_changes';
+    res.json({ success: true, ...mcpManager.setWorkspaceTrustMode(workspaceRoot, mode) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/workspace/trust-items', (req, res) => {
+  try {
+    const workspaceRoot = (req.body && req.body.path) || process.cwd();
+    const snap = mcpManager.updateWorkspaceTrustItems(workspaceRoot, {
+      approveKeys: req.body?.approveKeys || [],
+      declineKeys: req.body?.declineKeys || [],
+      forgetKeys: req.body?.forgetKeys || [],
+    });
+    res.json({ success: true, ...snap });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -203,7 +237,9 @@ router.post('/parse-paste', (req, res) => {
     const text = (req.body && req.body.paste) || '';
     const servers = parsePaste(text);
     if (!servers.length) {
-      return res.status(400).json({ error: 'Nothing parseable found. Paste JSON ({"mcpServers":{…}}) or a `claude mcp add …` command.' });
+      return res
+        .status(400)
+        .json({ error: 'Nothing parseable found. Paste JSON ({"mcpServers":{…}}) or a `claude mcp add …` command.' });
     }
     res.json({ success: true, servers });
   } catch (err) {

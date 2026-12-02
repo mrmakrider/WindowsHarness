@@ -11,43 +11,57 @@ test('permissive CSP preserves unsafe-inline/unsafe-eval (unchanged)', () => {
   assert.ok(csp.includes('object-src') === false);
 });
 
-test('strict CSP removes unsafe-inline/eval and hardens', () => {
+test('strict CSP removes unsafe-inline, preserves unsafe-eval for vendored libs, and hardens', () => {
   const csp = buildCsp({ mode: 'strict' });
-  assert.ok(!csp.includes("'unsafe-inline'"));
-  assert.ok(!csp.includes("'unsafe-eval'"));
+  const scriptSrc = csp.split(';').find(s => s.trim().startsWith('script-src')) || '';
+  assert.ok(!scriptSrc.includes("'unsafe-inline'"));
+  assert.ok(scriptSrc.includes("'unsafe-eval'"));
   assert.ok(csp.includes("object-src 'none';"));
   assert.ok(csp.includes("base-uri 'self';"));
   assert.ok(csp.includes("form-action 'self';"));
-  assert.ok(csp.includes("script-src 'self';"));
+  assert.ok(csp.includes("script-src 'self' 'unsafe-eval' blob:;"));
 });
 
-test('cspMiddleware sets permissive by default; strict adds report-only', () => {
+test('cspMiddleware enforces strict CSP by default; permissive fallback available', () => {
   const headers = {};
-  const res = { setHeader(n, v) { headers[n] = v; } };
+  const res = {
+    setHeader(n, v) {
+      headers[n] = v;
+    },
+  };
 
-  cspMiddleware({ mode: 'permissive' })({}, res, () => {});
+  // Default is enforce
+  cspMiddleware()({}, res, () => {});
   assert.ok(headers['Content-Security-Policy']);
   assert.equal(headers['Content-Security-Policy-Report-Only'], undefined);
+  const defaultScript =
+    headers['Content-Security-Policy'].split(';').find(s => s.trim().startsWith('script-src')) || '';
+  assert.ok(!defaultScript.includes("'unsafe-inline'"));
+  assert.ok(defaultScript.includes("'unsafe-eval'"));
+  assert.ok(headers['Content-Security-Policy'].includes("object-src 'none'"));
 
+  // Explicit enforce / strict mode
   delete headers['Content-Security-Policy'];
-  cspMiddleware({ mode: 'strict' })({}, res, () => {});
-  assert.ok(headers['Content-Security-Policy']);
-  assert.ok(headers['Content-Security-Policy-Report-Only']);
-  assert.ok(!headers['Content-Security-Policy-Report-Only'].includes("'unsafe-inline'"));
-
-  delete headers['Content-Security-Policy'];
-  delete headers['Content-Security-Policy-Report-Only'];
   cspMiddleware({ mode: 'enforce' })({}, res, () => {});
   assert.ok(headers['Content-Security-Policy']);
-  assert.equal(headers['Content-Security-Policy-Report-Only'], undefined);
-  assert.ok(!headers['Content-Security-Policy'].includes("'unsafe-inline'"));
-  assert.ok(headers['Content-Security-Policy'].includes("object-src 'none'"));
+  const enforcedScript =
+    headers['Content-Security-Policy'].split(';').find(s => s.trim().startsWith('script-src')) || '';
+  assert.ok(!enforcedScript.includes("'unsafe-inline'"));
+
+  // Permissive fallback
+  delete headers['Content-Security-Policy'];
+  cspMiddleware({ mode: 'permissive' })({}, res, () => {});
+  assert.ok(headers['Content-Security-Policy']);
+  assert.ok(headers['Content-Security-Policy'].includes("'unsafe-inline'"));
+  assert.ok(headers['Content-Security-Policy'].includes("'unsafe-eval'"));
 });
 
-test('strict report-only policy would flag unsafe-inline usage', () => {
-  const reportOnly = buildCsp({ mode: 'strict' });
+test('strict policy flags unsafe-inline usage while permitting eval for vendored libs', () => {
+  const strict = buildCsp({ mode: 'strict' });
+  const scriptSrc = strict.split(';').find(s => s.trim().startsWith('script-src')) || '';
   const html = '<script>window.x=1</script><div onclick="go()">';
   const violation = /<script|onclick=/.test(html);
   assert.equal(violation, true);
-  assert.ok(!reportOnly.includes("'unsafe-inline'"));
+  assert.ok(!scriptSrc.includes("'unsafe-inline'"));
+  assert.ok(scriptSrc.includes("'unsafe-eval'"));
 });

@@ -25,7 +25,7 @@ import { ToolRegistry } from './tools/index.js';
 import { AgentEngine } from './agentEngine.js';
 import { TerminalSession } from './terminal.js';
 import { checkpointManager } from './checkpoint.js';
-import { browserController } from './browser/browserController.js';
+import { browserController, closeAllBrowserControllers } from './browser/browserController.js';
 import { mcpManager } from './mcpManager.js';
 import { skillsManager } from './skills/index.js';
 import { getUserDataDir } from './lib/userIdentity.js';
@@ -61,6 +61,7 @@ browserController.isHeadless = settings.browserHeadless !== false;
 
 // Use a persistent browser profile so logins (cookies / localStorage) survive
 // server restarts and headless↔visible toggles.
+browserController.userDataDir = USER_DATA_DIR;
 browserController.setProfileDir(path.join(USER_DATA_DIR, 'browser-profile'));
 
 // Activity observability: record agent tool runs as they happen.
@@ -79,6 +80,7 @@ agentEngine.on('tool_finished', e => {
 // Automation scheduler: mirror of Manus "Automations"
 // (schedule/event-triggered runs).
 const automationsScheduler = new AutomationsScheduler(path.join(USER_DATA_DIR, 'automations.json'));
+toolRegistry.automationsScheduler = automationsScheduler;
 automationsScheduler.setHandler(async item => {
   const sessionId = item.sessionId || `session_auto_${Date.now()}`;
   await agentEngine.run({
@@ -124,7 +126,16 @@ const wss = new WebSocketServer({
 });
 
 // Attach the WS gateway (connection handler + forwarders).
-attachWebSocketGateway({ wss, agentEngine, terminalSession, browserController, toolRegistry, repoUpdater, maskSecrets });
+attachWebSocketGateway({
+  wss,
+  agentEngine,
+  terminalSession,
+  browserController,
+  toolRegistry,
+  repoUpdater,
+  maskSecrets,
+  rootDir: ROOT_DIR,
+});
 
 const PORT = process.env.PORT || 38888;
 server.listen(PORT, '127.0.0.1', () => {
@@ -132,6 +143,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('====================================================');
   console.log(`🚀 Windows Harness Server running at ${url}`);
   console.log(`📂 Active Workspace: ${toolRegistry.workspaceRoot}`);
+  console.log(`🖥️  UI Mode: ${path.basename(app.locals.uiDir)} (${app.locals.uiDir})`);
   console.log('🔄 Upstream Repo: https://github.com/Sanuu7/AndroidHarness');
   console.log('====================================================');
 
@@ -197,18 +209,57 @@ async function gracefulShutdown(signal) {
   console.log(`\nReceived ${signal}. Shutting down gracefully...`);
   const closeTasks = [];
 
-  closeTasks.push(new Promise(resolve => { try { wss.close(() => resolve()); } catch { resolve(); } }));
-  closeTasks.push(new Promise(resolve => { try { server.close(() => resolve()); } catch { resolve(); } }));
-  closeTasks.push(new Promise(resolve => { try { terminalSession.destroy(); } catch {} resolve(); }));
-  closeTasks.push(new Promise(resolve => {
-    (async () => { try { await browserController.close?.(); } catch {} resolve(); })();
-  }));
+  closeTasks.push(
+    new Promise(resolve => {
+      try {
+        wss.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    }),
+  );
+  closeTasks.push(
+    new Promise(resolve => {
+      try {
+        server.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    }),
+  );
+  closeTasks.push(
+    new Promise(resolve => {
+      try {
+        terminalSession.destroy();
+      } catch {}
+      resolve();
+    }),
+  );
+  closeTasks.push(
+    new Promise(resolve => {
+      (async () => {
+        try {
+          await closeAllBrowserControllers();
+        } catch {}
+        resolve();
+      })();
+    }),
+  );
 
-  try { repoUpdater.stopAutoPolling?.(); } catch {}
+  try {
+    repoUpdater.stopAutoPolling?.();
+  } catch {}
 
-  closeTasks.push(new Promise(resolve => {
-    (async () => { try { await mcpManager.closeAll(); } catch {} resolve(); })();
-  }));
+  closeTasks.push(
+    new Promise(resolve => {
+      (async () => {
+        try {
+          await mcpManager.closeAll();
+        } catch {}
+        resolve();
+      })();
+    }),
+  );
 
   await Promise.all(closeTasks);
   setTimeout(() => process.exit(0), 1500);

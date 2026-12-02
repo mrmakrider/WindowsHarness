@@ -15,9 +15,9 @@ test('spawned child process does not inherit API secrets', () => {
   });
 
   const script =
-    "console.log(JSON.stringify({gemini: process.env.GEMINI_API_KEY || null, " +
-    "fal: process.env.FAL_KEY || null, keep: process.env.KEEP_FLAG || null, " +
-    "path: process.env.PATH !== undefined}));";
+    'console.log(JSON.stringify({gemini: process.env.GEMINI_API_KEY || null, ' +
+    'fal: process.env.FAL_KEY || null, keep: process.env.KEEP_FLAG || null, ' +
+    'path: process.env.PATH !== undefined}));';
 
   const r = spawnSync(process.execPath, ['-e', script], {
     encoding: 'utf8',

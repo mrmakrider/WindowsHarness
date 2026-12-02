@@ -93,7 +93,7 @@ test('shim send() forwards JSON frames to the bridge when open', () => {
   assert.equal(s2.send(JSON.stringify({ type: 'x', payload: {} })), false);
   // invalid JSON => rejected
   assert.equal(s.send('not json'), false);
-  assert.equal(s.send(JSON.stringify({ payload: {}} )), false);
+  assert.equal(s.send(JSON.stringify({ payload: {} })), false);
 });
 
 test('shim maps disconnected/closed to close and error to onerror', () => {
@@ -143,4 +143,24 @@ test('shim close() delegates to bridge and moves to CLOSING', () => {
   s.close();
   assert.equal(bridge._closes(), 1);
   assert.equal(s.readyState, READY_STATE.CLOSING);
+});
+
+test('shim swallows expected bridge rejections without unhandledRejection', async () => {
+  const events = createEventBus();
+  const rejectingBridge = {
+    events,
+    connect: () => Promise.reject(new Error('bridge disposed')),
+    close: () => Promise.reject(new Error('bridge disposed')),
+    send: () => Promise.reject(new Error('not connected')),
+  };
+  const s = createWsCompat({ bridge: rejectingBridge });
+  let errored = 0;
+  s.onerror = () => {
+    errored += 1;
+  };
+  events.emit('connected');
+  assert.equal(s.send(JSON.stringify({ type: 'ping_test', payload: {} })), true);
+  s.close();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(errored, 0);
 });

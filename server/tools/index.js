@@ -4,7 +4,7 @@ import os from 'os';
 import { exec, spawn } from 'child_process';
 import util from 'util';
 import { checkpointManager } from '../checkpoint.js';
-import { browserController } from '../browser/browserController.js';
+import { browserController, getBrowserController } from '../browser/browserController.js';
 import { generateRepoMap } from '../repomap.js';
 import { skillsManager } from '../skills/index.js';
 import { assessCommandSafety } from '../lib/security.js';
@@ -18,9 +18,10 @@ import { loadHarnessConfig } from '../lib/harnessConfig.js';
 import { readVisualGuide } from '../lib/visualGuide.js';
 import { toolOutputStore } from '../lib/toolOutputStore.js';
 import { executeWebSearch } from '../lib/searchPool.js';
-import { configManager } from '../config.js';
+import { configManager, configStore } from '../config.js';
 import { fileHistory } from '../lib/fileHistory.js';
 import { sanitizeChildEnv } from '../lib/envSanitizer.js';
+import { AutomationsScheduler, parseNaturalSchedule } from '../lib/automations.js';
 // Neon P0-2: pure safety guards + isolated executors extracted into modules.
 import { isPrivateHost, isAllowedCloneUrl, assertContainedWithin } from './policy.js';
 import {
@@ -32,14 +33,13 @@ import {
   backgroundProcesses,
   BACKGROUND_TTL_MS,
 } from './executors/cli.tools.js';
-import { readImageDimensions } from './executors/media.tools.js';
+import { readImageDimensions, resolveMediaSelection } from './executors/media.tools.js';
 
 // Re-export public policy guards so existing importers (tests, routes) keep
 // importing them from this module's public surface.
 export { isPrivateHost, isAllowedCloneUrl };
 
 const execPromise = util.promisify(exec);
-
 
 export class ToolRegistry {
   constructor(workspaceRoot) {
@@ -78,7 +78,9 @@ export class ToolRegistry {
   resolveChatImage(ref) {
     const root = this.workspaceRoot;
     const strip = r => decodeURIComponent(String(r)).replace(/^\/+/, '');
-    const clean = strip(ref).replace(/^generated-images\//, '').replace(/^media\//, '');
+    const clean = strip(ref)
+      .replace(/^generated-images\//, '')
+      .replace(/^media\//, '');
     const candidates = [];
 
     const direct = path.isAbsolute(ref) ? ref : path.resolve(root, clean);
@@ -92,9 +94,17 @@ export class ToolRegistry {
           const absPath = fs.realpathSync(c);
           let url;
           if (absPath.startsWith(path.join(root, 'generated-images'))) {
-            url = '/generated-images/' + path.relative(path.join(root, 'generated-images'), absPath).split(path.sep).map(encodeURIComponent).join('/');
+            url =
+              '/generated-images/' +
+              path
+                .relative(path.join(root, 'generated-images'), absPath)
+                .split(path.sep)
+                .map(encodeURIComponent)
+                .join('/');
           } else if (absPath.startsWith(path.join(root, 'media'))) {
-            url = '/media/' + path.relative(path.join(root, 'media'), absPath).split(path.sep).map(encodeURIComponent).join('/');
+            url =
+              '/media/' +
+              path.relative(path.join(root, 'media'), absPath).split(path.sep).map(encodeURIComponent).join('/');
           } else {
             url = '/api/file/raw?path=' + encodeURIComponent(path.relative(root, absPath));
           }
@@ -127,7 +137,13 @@ export class ToolRegistry {
             const absPath = fs.realpathSync(full);
             let url;
             if (absPath.startsWith(path.join(root, 'generated-images'))) {
-              url = '/generated-images/' + path.relative(path.join(root, 'generated-images'), absPath).split(path.sep).map(encodeURIComponent).join('/');
+              url =
+                '/generated-images/' +
+                path
+                  .relative(path.join(root, 'generated-images'), absPath)
+                  .split(path.sep)
+                  .map(encodeURIComponent)
+                  .join('/');
             } else {
               url = '/api/file/raw?path=' + encodeURIComponent(path.relative(root, absPath));
             }
@@ -260,7 +276,8 @@ export class ToolRegistry {
           properties: {
             image: {
               type: 'string',
-              description: 'Image filename, relative path, or URL fragment (e.g. "flower.jpg", "generated-images/a.png", "media/..." or a /generated-images/... URL)',
+              description:
+                'Image filename, relative path, or URL fragment (e.g. "flower.jpg", "generated-images/a.png", "media/..." or a /generated-images/... URL)',
             },
           },
           required: ['image'],
@@ -544,17 +561,19 @@ export class ToolRegistry {
       {
         name: 'web_search',
         description:
-          'Search the web using configured search API (Brave, Tavily) or concurrent keyless engines (DuckDuckGo, Bing, Brave, Google). Supports recency filters, languages, and automatic key pool failover.',
+          'Search the web using configured search API (Exa semantic, Brave, Tavily, Serper, Linkup, Jina, LangSearch, Firecrawl, Marginalia, or auto fallthrough) or concurrent keyless engines (DuckDuckGo, Bing, Brave, Google). Supports recency filters, languages, country, and deep page reading.',
         readOnly: true,
         parameters: {
           type: 'object',
           properties: {
-            query: { type: 'string', description: 'Search keywords or query' },
+            query: { type: 'string', description: 'Search keywords or semantic query' },
             count: { type: 'integer', description: 'Maximum number of results to return (default 8, max 25)' },
             engine: { type: 'string', description: 'duckduckgo | bing | brave | google | auto (keyless mode only)' },
             freshness: { type: 'string', description: 'Optional recency filter: day, week, month, year' },
             language: { type: 'string', description: 'Optional result language code, e.g. en or de' },
             country: { type: 'string', description: 'Optional country code, e.g. US or DE' },
+            readPages: { type: 'boolean', description: 'Request full page text extracts when supported (e.g. Exa)' },
+            deep: { type: 'boolean', description: 'Use deep/advanced search mode when supported' },
           },
           required: ['query'],
         },
@@ -831,7 +850,7 @@ export class ToolRegistry {
       {
         name: 'memory_store',
         description:
-          'Persist a fact, decision, convention, or lesson learned to the agent\u2019s long-term memory for recall in this and future sessions. Use when you discover something worth remembering (e.g. a project convention, an environment quirk, a user preference, an architectural decision).',
+          'Persist a fact, decision, convention, or lesson learned to the agent\u2019s long-term memory for recall in this and future sessions. Supports folders, trigger words, and world-book mode (onlyWhenTriggered).',
         readOnly: false,
         parameters: {
           type: 'object',
@@ -848,6 +867,20 @@ export class ToolRegistry {
               enum: ['chat', 'code', 'shared'],
               description: 'Memory section (default shared)',
             },
+            folder: {
+              type: 'string',
+              description: 'Folder name (built-in: profile, preference, project, decision, fact — or custom folder)',
+            },
+            keywords: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Up to 12 trigger words/phrases that prioritize or activate this memory',
+            },
+            onlyWhenTriggered: {
+              type: 'boolean',
+              description: 'World-book mode: keep out of prompt until one of its trigger words appears',
+            },
+            pinned: { type: 'boolean', description: 'Pin memory so it ranks first in context budget' },
           },
           required: ['content'],
         },
@@ -868,13 +901,14 @@ export class ToolRegistry {
               enum: ['chat', 'code', 'shared'],
               description: 'Restrict recall to one section',
             },
+            folder: { type: 'string', description: 'Restrict recall to one folder' },
           },
           required: ['query'],
         },
       },
       {
         name: 'memory_list',
-        description: 'List all stored memories, optionally filtered by tag.',
+        description: 'List all stored memories, optionally filtered by tag, section, or folder.',
         readOnly: true,
         parameters: {
           type: 'object',
@@ -882,6 +916,7 @@ export class ToolRegistry {
             tag: { type: 'string', description: 'Optional tag filter' },
             limit: { type: 'integer', description: 'Maximum results (default 100)' },
             section: { type: 'string', enum: ['chat', 'code', 'shared'], description: 'Optional section filter' },
+            folder: { type: 'string', description: 'Optional folder filter' },
           },
         },
       },
@@ -918,6 +953,74 @@ export class ToolRegistry {
             },
             minSimilarity: { type: 'number', description: 'Similarity threshold 0..1 (default 0.3)' },
           },
+        },
+      },
+      {
+        name: 'file_history',
+        description: 'List durable gzip file-write snapshots recorded for a workspace file (most recent first).',
+        readOnly: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative path to the file' },
+          },
+          required: ['path'],
+        },
+      },
+      {
+        name: 'file_restore',
+        description:
+          'Restore a workspace file from a recorded snapshot (identified by sha or ts) after verifying the on-disk file against known snapshots.',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: 'Relative path to the file' },
+            sha: { type: 'string', description: 'Snapshot SHA-256 hash to restore' },
+            ts: { type: 'string', description: 'Snapshot ISO timestamp to restore (alternative to sha)' },
+          },
+          required: ['path'],
+        },
+      },
+      {
+        name: 'automation_create',
+        description:
+          'Create a scheduled automation task (once, hourly, daily, interval, cron, or natural language like "every weekday at 9am").',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Short name for the scheduled task' },
+            prompt: { type: 'string', description: 'Prompt to run on each trigger' },
+            when: {
+              type: 'string',
+              description: 'Natural language schedule (e.g. "every 2 hours", "daily at 09:00", "weekdays at 9am")',
+            },
+            schedule: { type: 'object', description: 'Explicit schedule object ({ kind, everyMs, at, cron })' },
+          },
+          required: ['prompt'],
+        },
+      },
+      {
+        name: 'automation_list',
+        description: 'List all configured scheduled automations and their last run status.',
+        readOnly: true,
+        parameters: { type: 'object', properties: {} },
+      },
+      {
+        name: 'automation_manage',
+        description: 'Pause, resume, update, or delete an existing scheduled automation by id.',
+        readOnly: false,
+        isRisky: true,
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', description: 'Automation id' },
+            action: { type: 'string', enum: ['pause', 'resume', 'delete'], description: 'Operation to perform' },
+          },
+          required: ['id', 'action'],
         },
       },
       {
@@ -1097,13 +1200,22 @@ export class ToolRegistry {
       {
         name: 'browser_click',
         description:
-          'Click an interactive DOM element using either its numeric [id] handle assigned by browser_get_dom or a CSS selector.',
+          'Move the mouse smoothly like a human and click an interactive DOM element using either its numeric [id] handle assigned by browser_get_dom or a CSS selector. Supports left, right (context menu), middle click, and double-click.',
         readOnly: false,
         parameters: {
           type: 'object',
           properties: {
             id: { type: 'integer', description: 'Numeric ID assigned to the interactive element in the DOM state' },
             selector: { type: 'string', description: 'CSS selector (optional fallback if id is not specified)' },
+            button: {
+              type: 'string',
+              enum: ['left', 'right', 'middle'],
+              description: 'Mouse button to click (default: left)',
+            },
+            click_count: {
+              type: 'integer',
+              description: 'Number of clicks: 1 for single click, 2 for double-click (default: 1)',
+            },
           },
         },
       },
@@ -1326,13 +1438,22 @@ export class ToolRegistry {
       {
         name: 'browser_click_coords',
         description:
-          'Click exact viewport coordinates (x, y) in the browser (e.g. for canvas, maps, custom UI, or click-to-focus).',
+          'Move the mouse smoothly to exact viewport coordinates (x, y) and click (e.g. for canvas, maps, custom UI, right-click context menus, double-clicks, or click-to-focus).',
         readOnly: false,
         parameters: {
           type: 'object',
           properties: {
-            x: { type: 'number', description: 'X coordinate in 1280px viewport width' },
-            y: { type: 'number', description: 'Y coordinate in 800px viewport height' },
+            x: { type: 'number', description: 'X coordinate in viewport width (default 1280px)' },
+            y: { type: 'number', description: 'Y coordinate in viewport height (default 800px)' },
+            button: {
+              type: 'string',
+              enum: ['left', 'right', 'middle'],
+              description: 'Mouse button to click (default: left)',
+            },
+            click_count: {
+              type: 'integer',
+              description: 'Number of clicks: 1 for single click, 2 for double-click (default: 1)',
+            },
           },
           required: ['x', 'y'],
         },
@@ -1377,15 +1498,33 @@ export class ToolRegistry {
         },
       },
       {
+        name: 'browser_hover',
+        description:
+          'Hover the mouse cursor smoothly over an element (by numeric [id] or CSS selector) or at viewport coordinates (x, y) to trigger hover menus, dropdowns, or tooltips, and return the updated DOM state.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'integer', description: 'Numeric ID assigned by browser_get_dom' },
+            selector: { type: 'string', description: 'CSS selector of the element to hover' },
+            x: { type: 'number', description: 'Optional viewport X coordinate (used when id/selector are omitted)' },
+            y: { type: 'number', description: 'Optional viewport Y coordinate (used when id/selector are omitted)' },
+            duration_ms: { type: 'number', description: 'Cursor movement duration in ms (default: 260)' },
+          },
+        },
+      },
+      {
         name: 'browser_mouse_move',
         description:
-          'Move the mouse cursor to a point along a smooth, human-like trajectory (with a curved path + easing). Useful for hovering to reveal menus/tooltips or for canvas/map interactions.',
+          'Move the mouse cursor to a point (x, y) or element (id/selector) along a smooth, human-like curved trajectory. Useful for hovering to reveal menus/tooltips or for canvas/map interactions.',
         readOnly: false,
         parameters: {
           type: 'object',
           properties: {
             x: { type: 'number', description: 'Target X coordinate in the viewport' },
             y: { type: 'number', description: 'Target Y coordinate in the viewport' },
+            id: { type: 'integer', description: 'Optional numeric element ID (alternative to x/y)' },
+            selector: { type: 'string', description: 'Optional CSS selector (alternative to x/y)' },
             button: {
               type: 'string',
               enum: ['none', 'left', 'right', 'middle'],
@@ -1393,13 +1532,12 @@ export class ToolRegistry {
             },
             duration_ms: { type: 'number', description: 'Total movement duration in ms (default: 260)' },
           },
-          required: ['x', 'y'],
         },
       },
       {
         name: 'browser_mouse_drag',
         description:
-          'Perform a smooth drag-and-drop: press at the start coordinates, glide to the end coordinates with the button held, then release. Ideal for sliders, file-tree drag n drop, canvas drawing, and range inputs.',
+          'Perform a smooth human-like drag-and-drop: move to start, press mouse button, glide to target, then release. Supports viewport coordinates (from_x/from_y to to_x/to_y) and/or element handles (from_id/from_selector to to_id/to_selector). Ideal for sliders, file-tree drag-and-drop, canvas drawing, and range inputs.',
         readOnly: false,
         parameters: {
           type: 'object',
@@ -1408,13 +1546,57 @@ export class ToolRegistry {
             from_y: { type: 'number', description: 'Start Y coordinate' },
             to_x: { type: 'number', description: 'End X coordinate' },
             to_y: { type: 'number', description: 'End Y coordinate' },
+            from_id: { type: 'integer', description: 'Optional start element numeric [id]' },
+            from_selector: { type: 'string', description: 'Optional start element CSS selector' },
+            to_id: { type: 'integer', description: 'Optional end element numeric [id]' },
+            to_selector: { type: 'string', description: 'Optional end element CSS selector' },
             button: {
               type: 'string',
               enum: ['left', 'right', 'middle'],
               description: 'Mouse button to drag with (default: left)',
             },
+            duration_ms: { type: 'number', description: 'Total drag duration in ms (default: 320)' },
           },
-          required: ['from_x', 'from_y', 'to_x', 'to_y'],
+        },
+      },
+      {
+        name: 'browser_mouse_wheel',
+        description:
+          'Move the mouse cursor to (x, y) and dispatch a real mouse wheel event (delta_x, delta_y). Use for zooming maps/canvases, scrolling nested wheel-bound widgets, or horizontal wheel scrolling.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            x: { type: 'number', description: 'Viewport X coordinate where the wheel event occurs (defaults to center)' },
+            y: { type: 'number', description: 'Viewport Y coordinate where the wheel event occurs (defaults to center)' },
+            delta_x: { type: 'number', description: 'Horizontal wheel delta in pixels (default: 0)' },
+            delta_y: { type: 'number', description: 'Vertical wheel delta in pixels; positive scrolls/zooms down (default: 300)' },
+          },
+        },
+      },
+      {
+        name: 'browser_mouse_button',
+        description:
+          'Press (down) or release (up) a mouse button at viewport coordinates (x, y). Use for hold-to-verify buttons, long-press interactions, or multi-step manual drags.',
+        readOnly: false,
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['down', 'up'],
+              description: 'Whether to press ("down") or release ("up") the button',
+            },
+            x: { type: 'number', description: 'Viewport X coordinate (defaults to last cursor position)' },
+            y: { type: 'number', description: 'Viewport Y coordinate (defaults to last cursor position)' },
+            button: {
+              type: 'string',
+              enum: ['left', 'right', 'middle'],
+              description: 'Mouse button (default: left)',
+            },
+            click_count: { type: 'integer', description: 'Click count (default: 1)' },
+          },
+          required: ['action'],
         },
       },
       {
@@ -1521,11 +1703,13 @@ export class ToolRegistry {
             },
             model: {
               type: 'string',
-              description: 'Optional image model ID (e.g. agnes-image-2.5-flash, flux-2-dev, dall-e-3).',
+              description:
+                'Optional image model ID. Leave omitted unless the user explicitly requested a specific model so the configured Image Studio model is used.',
             },
             provider: {
               type: 'string',
-              description: 'Optional provider: auto, cloudflare, pollinations, gemini, openai-compat, huggingface.',
+              description:
+                'Optional provider override (auto, mai, ezmaker, cloudflare, pollinations, gemini, openai-compat, huggingface). Leave omitted unless the user explicitly named one.',
             },
             width: {
               type: 'number',
@@ -1552,11 +1736,13 @@ export class ToolRegistry {
             },
             model: {
               type: 'string',
-              description: 'Optional video model ID (e.g. veo-3.0-generate-001, fal-ai/ltx-video/v2/text-to-video).',
+              description:
+                'Optional video model ID. Leave omitted unless the user explicitly requested a specific model so the configured Video Studio model is used.',
             },
             provider: {
               type: 'string',
-              description: 'Optional video provider: auto, fal, gemini.',
+              description:
+                'Optional video provider override (auto, fal, gemini, custom). Leave omitted unless the user explicitly named one.',
             },
           },
           required: ['prompt'],
@@ -1600,6 +1786,7 @@ export class ToolRegistry {
     if (normMode === 'ARCHITECT') {
       const architectAllowed = new Set([
         'read_file',
+        'file_history',
         'list_dir',
         'search_files',
         'grep',
@@ -1631,6 +1818,7 @@ export class ToolRegistry {
     if (normMode === 'ASK') {
       const askAllowed = new Set([
         'read_file',
+        'file_history',
         'list_dir',
         'search_files',
         'grep',
@@ -1656,8 +1844,10 @@ export class ToolRegistry {
         'browser_solve_captcha',
         'browser_screenshot',
         'browser_get_logs',
+        'browser_hover',
         'browser_mouse_move',
         'browser_mouse_drag',
+        'browser_mouse_wheel',
         'browser_wait_for_popup',
         'browser_oauth_approve',
         'skill_execute',
@@ -1675,6 +1865,7 @@ export class ToolRegistry {
     if (normMode === 'DEBUG') {
       const debugAllowed = new Set([
         'read_file',
+        'file_history',
         'list_dir',
         'search_files',
         'grep',
@@ -1694,7 +1885,12 @@ export class ToolRegistry {
         'browser_switch_tab',
         'browser_close_tab',
         'browser_click',
+        'browser_click_coords',
         'browser_type',
+        'browser_type_text',
+        'browser_press_key',
+        'browser_key_combination',
+        'browser_select_option',
         'browser_scroll',
         'browser_select_option',
         'browser_key_combination',
@@ -1710,8 +1906,11 @@ export class ToolRegistry {
         'browser_back',
         'browser_forward',
         'browser_refresh',
+        'browser_hover',
         'browser_mouse_move',
         'browser_mouse_drag',
+        'browser_mouse_wheel',
+        'browser_mouse_button',
         'browser_wait_for_popup',
         'browser_oauth_approve',
         'todo_write',
@@ -1738,6 +1937,7 @@ export class ToolRegistry {
     if (normMode === 'REVIEWER' || normMode === 'AUDIT') {
       const reviewerAllowed = new Set([
         'read_file',
+        'file_history',
         'list_dir',
         'search_files',
         'grep',
@@ -1768,6 +1968,7 @@ export class ToolRegistry {
     if (normMode === 'RESEARCHER') {
       const researcherAllowed = new Set([
         'read_file',
+        'file_history',
         'list_dir',
         'search_files',
         'grep',
@@ -1786,7 +1987,12 @@ export class ToolRegistry {
         'browser_get_text',
         'browser_readability',
         'browser_click',
+        'browser_click_coords',
         'browser_type',
+        'browser_type_text',
+        'browser_press_key',
+        'browser_key_combination',
+        'browser_select_option',
         'browser_scroll',
         'browser_screenshot',
         'browser_eval',
@@ -1794,8 +2000,11 @@ export class ToolRegistry {
         'browser_back',
         'browser_forward',
         'browser_refresh',
+        'browser_hover',
         'browser_mouse_move',
         'browser_mouse_drag',
+        'browser_mouse_wheel',
+        'browser_mouse_button',
         'browser_wait_for_popup',
         'browser_oauth_approve',
         'ask_user',
@@ -1827,6 +2036,8 @@ export class ToolRegistry {
     if (signal?.aborted) {
       return { error: 'Action cancelled: agent execution was stopped by the user.', cancelled: true };
     }
+
+    const browserCtrl = getBrowserController(options.userDataDir, this.workspaceRoot);
 
     switch (name) {
       case 'read_file': {
@@ -1862,7 +2073,9 @@ export class ToolRegistry {
         }
         const resolved = this.resolveChatImage(imageRef);
         if (!resolved) {
-          return { error: `Could not resolve image: ${imageRef}. Looked in generated-images/, media/, and workspace files.` };
+          return {
+            error: `Could not resolve image: ${imageRef}. Looked in generated-images/, media/, and workspace files.`,
+          };
         }
         const dims = readImageDimensions(resolved.absPath);
         const base = {
@@ -2568,9 +2781,10 @@ export class ToolRegistry {
 
       case 'http_request': {
         try {
+          const reqHeaders = { 'User-Agent': 'WindowsHarness/1.0', ...(args.headers || {}) };
           const reqOptions = {
             method: args.method || 'GET',
-            headers: args.headers || {},
+            headers: reqHeaders,
             signal: options.signal,
           };
           if (args.body && reqOptions.method !== 'GET') {
@@ -2580,7 +2794,7 @@ export class ToolRegistry {
           const text = await res.text();
           return {
             status: res.status,
-            statusText: res.statusText,
+            statusText: res.statusText || `HTTP ${res.status}`,
             headers: Object.fromEntries(res.headers.entries()),
             body: text.substring(0, 8000),
           };
@@ -2687,31 +2901,36 @@ export class ToolRegistry {
 
       // --- Dedicated Browser Tool Execution Handlers ---
       case 'browser_navigate': {
-        return await browserController.navigate(args.url);
+        return await browserCtrl.navigate(args.url);
       }
 
       case 'browser_new_tab': {
-        return await browserController.openNewTab(args.url);
+        return await browserCtrl.openNewTab(args.url);
       }
 
       case 'browser_list_tabs': {
-        return await browserController.listTabs();
+        return await browserCtrl.listTabs();
       }
 
       case 'browser_switch_tab': {
-        return await browserController.switchToTab(args.index);
+        return await browserCtrl.switchToTab(args.index);
       }
 
       case 'browser_close_tab': {
-        return await browserController.closeTab(args.index);
+        return await browserCtrl.closeTab(args.index);
       }
 
       case 'browser_click': {
-        return await browserController.click({ id: args.id, selector: args.selector });
+        return await browserCtrl.click({
+          id: args.id,
+          selector: args.selector,
+          button: args.button || 'left',
+          clickCount: args.click_count || args.clickCount || 1,
+        });
       }
 
       case 'browser_type': {
-        return await browserController.type({
+        return await browserCtrl.type({
           text: args.text,
           id: args.id,
           selector: args.selector,
@@ -2721,24 +2940,24 @@ export class ToolRegistry {
       }
 
       case 'browser_press_key': {
-        return await browserController.pressKey({
+        return await browserCtrl.pressKey({
           key: args.key || 'Enter',
         });
       }
 
       case 'browser_scroll': {
-        return await browserController.scroll({
+        return await browserCtrl.scroll({
           direction: args.direction || 'down',
           amount: args.amount || 400,
         });
       }
 
       case 'browser_get_dom': {
-        return await browserController.getDom();
+        return await browserCtrl.getDom();
       }
 
       case 'browser_get_text': {
-        return await browserController.getText({
+        return await browserCtrl.getText({
           selector: args.selector,
           include_links: args.include_links !== false,
           max_length: args.max_length || 8000,
@@ -2746,37 +2965,37 @@ export class ToolRegistry {
       }
 
       case 'browser_readability': {
-        return await browserController.getReadability({ maxLength: args.max_length || 12000 });
+        return await browserCtrl.getReadability({ maxLength: args.max_length || 12000 });
       }
 
       case 'browser_set_proxy': {
         const proxy = args.server ? { server: args.server, username: args.username, password: args.password } : null;
-        return browserController.setProxy(proxy);
+        return browserCtrl.setProxy(proxy);
       }
 
       case 'browser_rotate_proxy': {
         const proxy = args.server ? { server: args.server, username: args.username, password: args.password } : null;
-        return await browserController.rotateProxy(proxy);
+        return await browserCtrl.rotateProxy(proxy);
       }
 
       case 'browser_detect_captcha': {
-        return await browserController.detectCaptcha();
+        return await browserCtrl.detectCaptcha();
       }
 
       case 'browser_solve_captcha': {
-        return await browserController.solveCaptcha({ kind: args.kind });
+        return await browserCtrl.solveCaptcha({ kind: args.kind });
       }
 
       case 'browser_screenshot': {
-        return await browserController.screenshot();
+        return await browserCtrl.screenshot();
       }
 
       case 'browser_eval': {
-        return await browserController.evalCode({ code: args.code });
+        return await browserCtrl.evalCode({ code: args.code });
       }
 
       case 'browser_get_logs': {
-        return await browserController.getLogs({
+        return await browserCtrl.getLogs({
           level: args.level,
           source: args.source,
           clear: args.clear === true,
@@ -2784,7 +3003,7 @@ export class ToolRegistry {
       }
 
       case 'browser_wait_for': {
-        return await browserController.waitFor({
+        return await browserCtrl.waitFor({
           condition: args.condition || 'selector',
           value: args.value,
           timeout_ms: args.timeout_ms || 5000,
@@ -2792,61 +3011,104 @@ export class ToolRegistry {
       }
 
       case 'browser_back': {
-        return await browserController.back();
+        return await browserCtrl.back();
       }
 
       case 'browser_forward': {
-        return await browserController.forward();
+        return await browserCtrl.forward();
       }
 
       case 'browser_refresh': {
-        return await browserController.refresh();
+        return await browserCtrl.refresh();
       }
 
       case 'browser_click_coords': {
-        return await browserController.clickCoords({ x: args.x, y: args.y });
+        return await browserCtrl.clickCoords({
+          x: args.x,
+          y: args.y,
+          button: args.button || 'left',
+          clickCount: args.click_count || args.clickCount || 1,
+        });
       }
 
       case 'browser_type_text': {
-        return await browserController.typeText({ text: args.text, pressEnter: args.pressEnter });
+        return await browserCtrl.typeText({ text: args.text, pressEnter: args.pressEnter });
       }
 
       case 'browser_select_option': {
-        return await browserController.selectOption({ id: args.id, selector: args.selector, value: args.value });
+        return await browserCtrl.selectOption({ id: args.id, selector: args.selector, value: args.value });
       }
 
       case 'browser_key_combination': {
-        return await browserController.keyCombination({ keys: args.keys });
+        return await browserCtrl.keyCombination({ keys: args.keys });
       }
 
-      case 'browser_mouse_move': {
-        return await browserController.humanMouseMove({
+      case 'browser_hover': {
+        return await browserCtrl.hover({
+          id: args.id,
+          selector: args.selector,
           x: args.x,
           y: args.y,
-          button: args.button || 'none',
           durationMs: args.duration_ms || 260,
         });
       }
 
+      case 'browser_mouse_move': {
+        return await browserCtrl.humanMouseMove({
+          x: args.x,
+          y: args.y,
+          id: args.id,
+          selector: args.selector,
+          button: args.button || 'none',
+          durationMs: args.duration_ms || 260,
+          capture: true,
+        });
+      }
+
       case 'browser_mouse_drag': {
-        return await browserController.drag({
+        return await browserCtrl.drag({
           fromX: args.from_x,
           fromY: args.from_y,
           toX: args.to_x,
           toY: args.to_y,
+          fromId: args.from_id,
+          fromSelector: args.from_selector,
+          toId: args.to_id,
+          toSelector: args.to_selector,
           button: args.button || 'left',
+          durationMs: args.duration_ms || 320,
+          capture: true,
+        });
+      }
+
+      case 'browser_mouse_wheel': {
+        return await browserCtrl.mouseWheel({
+          x: args.x,
+          y: args.y,
+          deltaX: args.delta_x ?? 0,
+          deltaY: args.delta_y ?? 300,
+        });
+      }
+
+      case 'browser_mouse_button': {
+        return await browserCtrl.mouseButton({
+          action: args.action,
+          x: args.x,
+          y: args.y,
+          button: args.button || 'left',
+          clickCount: args.click_count || args.clickCount || 1,
         });
       }
 
       case 'browser_wait_for_popup': {
-        return await browserController.waitForNewTab({
+        return await browserCtrl.waitForNewTab({
           timeout: args.timeout || 15000,
           urlContains: args.url_contains || '',
         });
       }
 
       case 'browser_oauth_approve': {
-        return await browserController.approveOAuth({
+        return await browserCtrl.approveOAuth({
           timeout: args.timeout || 20000,
           allowTextPattern: args.allow_text_pattern,
         });
@@ -2905,12 +3167,17 @@ export class ToolRegistry {
           importance: args.importance,
           scope: this.workspaceRoot,
           section: args.section,
+          folder: args.folder,
+          keywords: args.keywords,
+          onlyWhenTriggered: args.onlyWhenTriggered,
+          pinned: args.pinned,
         });
         if (res.error) return { error: res.error };
         return {
           success: true,
           id: res.id,
-          message: `Memory #${res.id} stored. You can recall it later with memory_recall.`,
+          folder: res.entry?.folder,
+          message: `Memory #${res.id} stored in folder "${res.entry?.folder || 'fact'}". You can recall it later with memory_recall.`,
         };
       }
 
@@ -2920,6 +3187,7 @@ export class ToolRegistry {
           scope: this.workspaceRoot,
           minImportance: args.minImportance || 1,
           section: args.section,
+          folder: args.folder,
         });
         if (res.results && res.results.length === 0) {
           return { success: true, results: [], message: 'No matching memories found.' };
@@ -2928,8 +3196,13 @@ export class ToolRegistry {
       }
 
       case 'memory_list': {
-        const items = agentMemory.list({ tag: args.tag, limit: args.limit || 100, section: args.section });
-        return { success: true, total: items.length, items };
+        const items = agentMemory.list({
+          tag: args.tag,
+          limit: args.limit || 100,
+          section: args.section,
+          folder: args.folder,
+        });
+        return { success: true, total: items.length, items, folders: agentMemory.listFolders() };
       }
 
       case 'memory_forget': {
@@ -2947,6 +3220,55 @@ export class ToolRegistry {
       case 'memory_consolidate': {
         const res = agentMemory.consolidate({ section: args.section, minSimilarity: args.minSimilarity });
         return { success: true, digests: res.digests, reviewed: res.reviewed, originalsKept: res.originalsKept };
+      }
+
+      case 'file_history': {
+        const filePath = this.resolvePath(args.path);
+        this.assertInsideWorkspace(filePath, fullAccess);
+        const snapshots = await fileHistory.list(filePath);
+        return { success: true, path: args.path, count: snapshots.length, snapshots };
+      }
+
+      case 'file_restore': {
+        const filePath = this.resolvePath(args.path);
+        this.assertInsideWorkspace(filePath, fullAccess);
+        return await fileHistory.restore(filePath, { sha: args.sha, ts: args.ts });
+      }
+
+      case 'automation_create': {
+        const scheduler =
+          this.automationsScheduler ||
+          new AutomationsScheduler(path.join(this.workspaceRoot, '.harness-data', 'automations.json'));
+        const schedule = args.schedule || parseNaturalSchedule(args.when || '') || { kind: 'daily', at: '09:00' };
+        const created = scheduler.add({
+          name: args.name || String(args.prompt).slice(0, 48),
+          prompt: args.prompt,
+          schedule,
+          sessionId: options.sessionId || null,
+        });
+        return { success: true, automation: created };
+      }
+
+      case 'automation_list': {
+        const scheduler =
+          this.automationsScheduler ||
+          new AutomationsScheduler(path.join(this.workspaceRoot, '.harness-data', 'automations.json'));
+        return { success: true, items: scheduler.list() };
+      }
+
+      case 'automation_manage': {
+        const scheduler =
+          this.automationsScheduler ||
+          new AutomationsScheduler(path.join(this.workspaceRoot, '.harness-data', 'automations.json'));
+        const action = String(args.action || '').toLowerCase();
+        if (action === 'delete') {
+          return { success: scheduler.remove(args.id), id: args.id, action };
+        }
+        if (action === 'pause' || action === 'resume') {
+          const updated = scheduler.update(args.id, { enabled: action === 'resume' });
+          return updated ? { success: true, automation: updated } : { error: `Automation '${args.id}' not found.` };
+        }
+        return { error: `Unknown action '${action}'.` };
       }
 
       case 'bookmark_save': {
@@ -3580,6 +3902,11 @@ export class ToolRegistry {
           width: args.width,
           height: args.height,
           video: false,
+          userId: options.userId,
+          userDataDir: options.userDataDir,
+          mediaOptions: options.mediaOptions,
+          userPrompt: options.userPrompt,
+          fromAgentRun: options.fromAgentRun,
         });
       }
 
@@ -3592,6 +3919,11 @@ export class ToolRegistry {
           provider: args.provider,
           video: true,
           vmodel: args.provider,
+          userId: options.userId,
+          userDataDir: options.userDataDir,
+          mediaOptions: options.mediaOptions,
+          userPrompt: options.userPrompt,
+          fromAgentRun: options.fromAgentRun,
         });
       }
 
@@ -3606,6 +3938,11 @@ export class ToolRegistry {
           video: isVid,
           width: args.width,
           height: args.height,
+          userId: options.userId,
+          userDataDir: options.userDataDir,
+          mediaOptions: options.mediaOptions,
+          userPrompt: options.userPrompt,
+          fromAgentRun: options.fromAgentRun,
         });
       }
 
@@ -3614,28 +3951,114 @@ export class ToolRegistry {
     }
   }
 
-  async executeMediaGenerator({ prompt, model, provider, video, width, height, vmodel }) {
+  async executeMediaGenerator({
+    prompt,
+    model,
+    provider,
+    video,
+    width,
+    height,
+    vmodel,
+    userId = null,
+    userDataDir = null,
+    mediaOptions = null,
+    userPrompt = '',
+    fromAgentRun = false,
+  }) {
     const { spawn } = await import('node:child_process');
     const cwd = this.workspaceRoot || process.cwd();
     const args = ['scripts/generate-image.mjs', '--prompt', String(prompt).slice(0, 4000)];
     if (video) args.push('--video');
 
-    const allSettings = configManager.getSettings();
+    const scopedCfgMgr = userDataDir ? configStore.getForUser(userId, userDataDir) : configManager;
+    const allSettings = scopedCfgMgr.getSettings();
     const settings = allSettings.providers || {};
     const cfSettings = settings.cloudflare || {};
     const geminiSettings = settings.gemini || {};
     const customSettings = settings.custom || {};
     const activeProvId = allSettings.activeProvider;
     const activeProv = settings[activeProvId] || {};
-    const imageGen = allSettings.imageGen || {};
-    const videoGen = allSettings.videoGen || {};
 
-    const effProvider = provider || (video ? (videoGen.provider || 'auto') : (imageGen.provider || 'auto'));
+    const resolved = resolveMediaSelection({
+      args: { provider, model, width, height },
+      settings: allSettings,
+      mediaOptions,
+      userPrompt,
+      fromAgentRun,
+      video,
+    });
+    const effProvider = resolved.provider;
+    const effModel = resolved.model;
+    const effWidth = resolved.width;
+    const effHeight = resolved.height;
+    const imageGen = !video ? resolved.cfg : allSettings.imageGen || {};
+    const videoGen = video ? resolved.cfg : allSettings.videoGen || {};
+    const activeBrowserCtrl = userDataDir ? getBrowserController(userDataDir, cwd) : browserController;
+
+    // Microsoft MAI Image: always use the Web / signed-in browser path — never Azure
+    // AI Foundry. The CLI (--provider mai) requires MAI_FOUNDRY_ENDPOINT + KEY, so
+    // we short-circuit to the browser session when the user wants MAI.
+    if (!video && String(effProvider || '').toLowerCase() === 'mai') {
+      const { generateMaiViaBrowser } = await import('../lib/generateMaiWeb.js');
+      try {
+        const r = await generateMaiViaBrowser(activeBrowserCtrl, {
+          prompt: String(prompt),
+          width: effWidth,
+          height: effHeight,
+          seed: imageGen.seed !== undefined && imageGen.seed !== -1 ? imageGen.seed : undefined,
+          model: String(effModel || ''),
+          outDir: path.join(cwd, 'generated-images'),
+        });
+        return {
+          success: true,
+          file: r.file,
+          abs: r.abs,
+          provider: 'mai',
+          model: r.model,
+          kind: 'image',
+          prompt,
+          note: r.note,
+        };
+      } catch (e) {
+        return { error: e.message };
+      }
+    }
+
+    // EzMaker AI Image (Web): drive the free, no-sign-up playground.
+    if (!video && String(effProvider || '').toLowerCase() === 'ezmaker') {
+      const { generateEzmakerViaBrowser } = await import('../lib/generateEzmakerWeb.js');
+      try {
+        const r = await generateEzmakerViaBrowser(activeBrowserCtrl, {
+          prompt: String(prompt),
+          width: effWidth,
+          height: effHeight,
+          seed: imageGen.seed !== undefined && imageGen.seed !== -1 ? imageGen.seed : undefined,
+          model: String(effModel || ''),
+          outDir: path.join(cwd, 'generated-images'),
+        });
+        return {
+          success: true,
+          file: r.file,
+          abs: r.abs,
+          provider: 'ezmaker',
+          model: r.model,
+          kind: 'image',
+          prompt,
+          note: r.note,
+        };
+      } catch (e) {
+        return { error: e.message };
+      }
+    }
+
     if (effProvider) args.push('--provider', String(effProvider));
-    if (model) args.push('--model', String(model));
-    if (vmodel || (video && effProvider)) args.push('--vmodel', String(vmodel || effProvider));
-    if (width) args.push('--width', String(width));
-    if (height) args.push('--height', String(height));
+    if (effModel) args.push('--model', String(effModel));
+    if (vmodel || (video && effProvider)) {
+      const vProv = !fromAgentRun && vmodel ? vmodel : effProvider;
+      args.push('--vmodel', String(vProv));
+    }
+    if (effWidth) args.push('--width', String(effWidth));
+    if (effHeight) args.push('--height', String(effHeight));
 
     if (video) {
       if (videoGen.durationSeconds) args.push('--duration', String(videoGen.durationSeconds));
@@ -3656,14 +4079,14 @@ export class ToolRegistry {
     if (cfSettings.accountId) childEnv.CF_ACCOUNT_ID = cfSettings.accountId;
     if (geminiSettings.apiKey) childEnv.GEMINI_API_KEY = geminiSettings.apiKey;
 
-    const resolvedBaseUrl = imageGen.apiBase || activeProv.baseUrl || customSettings.baseUrl || process.env.IMAGE_API_BASE;
+    const resolvedBaseUrl =
+      imageGen.apiBase || activeProv.baseUrl || customSettings.baseUrl || process.env.IMAGE_API_BASE;
     const resolvedApiKey = imageGen.apiKey || activeProv.apiKey || customSettings.apiKey || process.env.IMAGE_API_KEY;
     if (resolvedBaseUrl) childEnv.IMAGE_API_BASE = resolvedBaseUrl;
     if (resolvedApiKey) childEnv.IMAGE_API_KEY = resolvedApiKey;
     if (imageGen.customHeaders) {
-      childEnv.IMAGE_CUSTOM_HEADERS = typeof imageGen.customHeaders === 'object'
-        ? JSON.stringify(imageGen.customHeaders)
-        : imageGen.customHeaders;
+      childEnv.IMAGE_CUSTOM_HEADERS =
+        typeof imageGen.customHeaders === 'object' ? JSON.stringify(imageGen.customHeaders) : imageGen.customHeaders;
     }
 
     const resolvedVideoBaseUrl = videoGen.apiBase || customSettings.baseUrl || process.env.VIDEO_API_BASE;
@@ -3671,9 +4094,8 @@ export class ToolRegistry {
     if (resolvedVideoBaseUrl) childEnv.VIDEO_API_BASE = resolvedVideoBaseUrl;
     if (resolvedVideoApiKey) childEnv.VIDEO_API_KEY = resolvedVideoApiKey;
     if (videoGen.customHeaders) {
-      childEnv.VIDEO_CUSTOM_HEADERS = typeof videoGen.customHeaders === 'object'
-        ? JSON.stringify(videoGen.customHeaders)
-        : videoGen.customHeaders;
+      childEnv.VIDEO_CUSTOM_HEADERS =
+        typeof videoGen.customHeaders === 'object' ? JSON.stringify(videoGen.customHeaders) : videoGen.customHeaders;
     }
 
     const resolvedFalKey = videoGen.apiKey || process.env.FAL_KEY;
@@ -3681,7 +4103,7 @@ export class ToolRegistry {
     const resolvedHfToken = imageGen.hfToken || process.env.HF_TOKEN;
     if (resolvedHfToken) childEnv.HF_TOKEN = resolvedHfToken;
 
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       const p = spawn(process.execPath, args, { cwd, windowsHide: true, env: childEnv });
       let stdout = '';
       let stderr = '';

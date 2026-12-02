@@ -32,6 +32,8 @@ const SPECS = [
   ['settings', /^settings$/, () => ({})],
   ['mcp', /^mcp$/, () => ({})],
   ['skills', /^skills$/, () => ({})],
+  ['library', /^library$/, () => ({})],
+  ['studio', /^studio$/, () => ({})],
 ];
 
 /** Normalize a window.location.hash value (#/chat/abc or /chat/abc). */
@@ -64,16 +66,30 @@ export function serializeRoute(route) {
       return `#/files/${String(params.path).split('/').map(encodeURIComponent).join('/')}`;
     case 'settings':
       return params.section ? `#/settings/${encodeURIComponent(params.section)}` : '#/settings';
-    case 'browser': return '#/browser';
-    case 'preview': return '#/browser';
-    case 'diffs': return '#/diffs';
-    case 'terminal': return '#/terminal';
-    case 'history': return '#/history';
-    case 'upstream': return '#/upstream';
-    case 'doctor': return '#/doctor';
-    case 'mcp': return '#/mcp';
-    case 'skills': return '#/skills';
-    default: return '#/';
+    case 'browser':
+      return '#/browser';
+    case 'preview':
+      return '#/browser';
+    case 'diffs':
+      return '#/diffs';
+    case 'terminal':
+      return '#/terminal';
+    case 'history':
+      return '#/history';
+    case 'upstream':
+      return '#/upstream';
+    case 'doctor':
+      return '#/doctor';
+    case 'mcp':
+      return '#/mcp';
+    case 'skills':
+      return '#/skills';
+    case 'library':
+      return '#/library';
+    case 'studio':
+      return '#/studio';
+    default:
+      return '#/';
   }
 }
 
@@ -85,9 +101,12 @@ export function serializeRoute(route) {
 export function createRouter({ location = null, onRoute = null } = {}) {
   let current = null;
   let started = false;
-  const eventTarget = (location && typeof location.addEventListener === 'function')
-    ? location
-    : (typeof window !== 'undefined' ? window : null);
+  const eventTarget =
+    location && typeof location.addEventListener === 'function'
+      ? location
+      : typeof window !== 'undefined'
+        ? window
+        : null;
 
   const onhashchange = () => {
     const r = parseHash(location ? location.hash : '');

@@ -370,7 +370,7 @@ function renderSkillsGrid() {
           <div class="skill-card-top-right">
             <span class="skill-origin-badge ${originBadgeClass}">${escapeHtml(originLabel)}</span>
             <label class="skill-switch" title="${isEnabled ? 'Disable skill' : 'Enable skill'}">
-              <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="handleToggleSkillEnabled('${escapeHtml(skill.id)}')">
+              <input type="checkbox" ${isEnabled ? 'checked' : ''} data-action="toggle-skill" data-id="${escapeHtml(skill.id)}" aria-label="Toggle ${escapeHtml(skill.name || skill.id)}">
               <span class="skill-switch-slider"></span>
             </label>
           </div>
@@ -381,15 +381,15 @@ function renderSkillsGrid() {
         <div class="skill-card-footer">
           <span class="skill-category-label">${escapeHtml(skill.category || 'General')}</span>
           <div class="skill-card-actions">
-            <button class="btn-card-action" title="View or Edit Skill" onclick="openSkillEditorModal('${escapeHtml(skill.id)}')">
+            <button class="btn-card-action" title="View or Edit Skill" data-action="open-skill-editor" data-id="${escapeHtml(skill.id)}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
               </svg>
               <span>View/Edit</span>
             </button>
-            ${isCustom ? `<button class="btn-delete-skill" title="Delete custom skill" onclick="handleDeleteSkill('${escapeHtml(skill.id)}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg></button>` : ''}
-            <button class="btn-run-skill" onclick="runSkillInAgent('${escapeHtml(skill.id)}')">
+            ${isCustom ? `<button class="btn-delete-skill" title="Delete custom skill" data-action="delete-skill" data-id="${escapeHtml(skill.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></svg></button>` : ''}
+            <button class="btn-run-skill" data-action="run-skill" data-id="${escapeHtml(skill.id)}">
               <span>Run</span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12">
                 <polygon points="5 3 19 12 5 21 5 3"/>
@@ -582,11 +582,13 @@ function switchSkillModalMode(mode) {
     if (previewPane) previewPane.classList.remove('hidden');
     if (rawPane) rawPane.classList.add('hidden');
 
-    // Sync preview body from raw text
+    // Sync preview body from raw text using sanitized markdown
     const rawTextarea = document.getElementById('skillEditorRawText');
     const prevBody = document.getElementById('skillPreviewRenderedBody');
     if (rawTextarea && prevBody && rawTextarea.value) {
-      prevBody.textContent = rawTextarea.value;
+      const rendered =
+        typeof renderMarkdown === 'function' ? renderMarkdown(rawTextarea.value) : escapeHtml(rawTextarea.value);
+      prevBody.innerHTML = typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(rendered) : rendered;
     }
   }
 }
@@ -770,6 +772,9 @@ function setupImportSkillModal() {
   function closeModal() {
     modal.classList.add('hidden');
     resetImportForm();
+  }
+  if (window.ModalManager) {
+    window.ModalManager.registerModal('importSkillModal', closeModal);
   }
 
   function resetImportForm() {
@@ -1032,42 +1037,327 @@ async function initCommandRegistry() {
 
   const initialCommands = [
     // Navigation Targets
-    { id: 'nav_chat', title: 'Switch to Chat', category: 'Navigation', icon: '💬', desc: 'Agent conversation view', keywords: ['chat', 'agent', 'talk'], handler: () => activateTab('chat') },
-    { id: 'nav_terminal', title: 'Switch to Terminal', category: 'Navigation', icon: '💻', desc: 'Integrated PowerShell terminal', keywords: ['terminal', 'cli', 'console', 'bash', 'powershell'], handler: () => activateTab('terminal') },
-    { id: 'nav_files', title: 'Switch to Files & Editor', category: 'Navigation', icon: '📁', desc: 'Workspace file browser and editor', keywords: ['files', 'editor', 'code', 'workspace'], handler: () => activateTab('files') },
-    { id: 'nav_diffs', title: 'Switch to Workspace Diffs', category: 'Navigation', icon: '🔀', desc: 'Git status and unstaged changes', keywords: ['diff', 'git', 'changes', 'staging'], handler: () => activateTab('diffs') },
-    { id: 'nav_browser', title: 'Switch to Browser Preview', category: 'Navigation', icon: '🌐', desc: 'Live web preview and screencast', keywords: ['browser', 'preview', 'web', 'viewport'], handler: () => activateTab('preview') },
-    { id: 'nav_skills', title: 'Switch to Skills & Tools Hub', category: 'Navigation', icon: '⭐', desc: 'Browse available skills and methodologies', keywords: ['skills', 'tools', 'hub'], handler: () => activateTab('skills') },
-    { id: 'nav_mcp', title: 'Switch to MCP Manager', category: 'Navigation', icon: '🔌', desc: 'Model Context Protocol server manager', keywords: ['mcp', 'servers', 'protocol'], handler: () => activateTab('mcp') },
-    { id: 'nav_history', title: 'Switch to Chat History', category: 'Navigation', icon: '📜', desc: 'Browse and resume previous sessions', keywords: ['history', 'sessions', 'archive'], handler: () => activateTab('history') },
-    { id: 'nav_doctor', title: 'Switch to System Diagnostics', category: 'Navigation', icon: '🩺', desc: 'Environment and tool diagnostics', keywords: ['doctor', 'diagnostics', 'health'], handler: () => activateTab('doctor') },
-    { id: 'nav_upstream', title: 'Switch to Repo Sync', category: 'Navigation', icon: '🐙', desc: 'Synchronize upstream repository', keywords: ['upstream', 'git', 'pull', 'sync', 'remote'], handler: () => activateTab('upstream') },
+    {
+      id: 'nav_chat',
+      title: 'Switch to Chat',
+      category: 'Navigation',
+      icon: '💬',
+      desc: 'Agent conversation view',
+      keywords: ['chat', 'agent', 'talk'],
+      handler: () => activateTab('chat'),
+    },
+    {
+      id: 'nav_terminal',
+      title: 'Switch to Terminal',
+      category: 'Navigation',
+      icon: '💻',
+      desc: 'Integrated PowerShell terminal',
+      keywords: ['terminal', 'cli', 'console', 'bash', 'powershell'],
+      handler: () => activateTab('terminal'),
+    },
+    {
+      id: 'nav_files',
+      title: 'Switch to Files & Editor',
+      category: 'Navigation',
+      icon: '📁',
+      desc: 'Workspace file browser and editor',
+      keywords: ['files', 'editor', 'code', 'workspace'],
+      handler: () => activateTab('files'),
+    },
+    {
+      id: 'nav_diffs',
+      title: 'Switch to Workspace Diffs',
+      category: 'Navigation',
+      icon: '🔀',
+      desc: 'Git status and unstaged changes',
+      keywords: ['diff', 'git', 'changes', 'staging'],
+      handler: () => activateTab('diffs'),
+    },
+    {
+      id: 'nav_browser',
+      title: 'Switch to Browser Preview',
+      category: 'Navigation',
+      icon: '🌐',
+      desc: 'Live web preview and screencast',
+      keywords: ['browser', 'preview', 'web', 'viewport'],
+      handler: () => activateTab('preview'),
+    },
+    {
+      id: 'nav_skills',
+      title: 'Switch to Skills & Tools Hub',
+      category: 'Navigation',
+      icon: '⭐',
+      desc: 'Browse available skills and methodologies',
+      keywords: ['skills', 'tools', 'hub'],
+      handler: () => activateTab('skills'),
+    },
+    {
+      id: 'nav_mcp',
+      title: 'Switch to MCP Manager',
+      category: 'Navigation',
+      icon: '🔌',
+      desc: 'Model Context Protocol server manager',
+      keywords: ['mcp', 'servers', 'protocol'],
+      handler: () => activateTab('mcp'),
+    },
+    {
+      id: 'nav_history',
+      title: 'Switch to Chat History',
+      category: 'Navigation',
+      icon: '📜',
+      desc: 'Browse and resume previous sessions',
+      keywords: ['history', 'sessions', 'archive'],
+      handler: () => activateTab('history'),
+    },
+    {
+      id: 'nav_library',
+      title: 'Switch to Media Library',
+      category: 'Navigation',
+      icon: '🖼️',
+      desc: 'Browse generated images, videos & audio',
+      keywords: ['media', 'library', 'gallery', 'images', 'videos', 'audio'],
+      handler: () => activateTab('library'),
+    },
+    {
+      id: 'nav_studio',
+      title: 'Switch to Media Studio',
+      category: 'Navigation',
+      icon: '🎬',
+      desc: '3D Scene Stage, Prompt Engineer & Multi-Modal Generation Studio',
+      keywords: ['studio', 'media', 'image', 'video', 'audio', '3d', 'scene', 'prompt', 'generate'],
+      handler: () => activateTab('studio'),
+    },
+    {
+      id: 'nav_doctor',
+      title: 'Switch to System Diagnostics',
+      category: 'Navigation',
+      icon: '🩺',
+      desc: 'Environment and tool diagnostics',
+      keywords: ['doctor', 'diagnostics', 'health'],
+      handler: () => activateTab('doctor'),
+    },
+    {
+      id: 'nav_upstream',
+      title: 'Switch to Repo Sync',
+      category: 'Navigation',
+      icon: '🐙',
+      desc: 'Synchronize upstream repository',
+      keywords: ['upstream', 'git', 'pull', 'sync', 'remote'],
+      handler: () => activateTab('upstream'),
+    },
 
     // Power Tools
-    { id: 'tool_tests', title: 'Run Test Suites', category: 'Direct Power Tools', icon: '🧪', desc: 'Auto-detect and run workspace test suites', keywords: ['test', 'unit', 'e2e', 'jest', 'vitest', 'node'], handler: () => executeDirectTool('run_tests', {}, 'Test Suite Execution') },
-    { id: 'tool_secrets', title: 'Secret & Credential Audit', category: 'Direct Power Tools', icon: '🔒', desc: 'Scan workspace for leaked API keys and tokens', keywords: ['secret', 'security', 'leak', 'token', 'key'], handler: () => executeDirectTool('secret_scan', {}, 'Security & Secret Scan') },
-    { id: 'tool_lint', title: 'Code Linter Execution', category: 'Direct Power Tools', icon: '🧹', desc: 'Run workspace linters (ESLint, Prettier, Ruff, Clippy)', keywords: ['lint', 'eslint', 'format', 'prettier', 'clippy'], handler: () => executeDirectTool('code_lint', {}, 'Code Linter Execution') },
-    { id: 'tool_sysinfo', title: 'Windows System Telemetry', category: 'Direct Power Tools', icon: '💻', desc: 'Inspect Windows OS, CPU, RAM and hardware status', keywords: ['sysinfo', 'telemetry', 'hardware', 'cpu', 'memory'], handler: () => executeDirectTool('system_info', {}, 'Windows System Telemetry') },
+    {
+      id: 'tool_tests',
+      title: 'Run Test Suites',
+      category: 'Direct Power Tools',
+      icon: '🧪',
+      desc: 'Auto-detect and run workspace test suites',
+      keywords: ['test', 'unit', 'e2e', 'jest', 'vitest', 'node'],
+      handler: () => executeDirectTool('run_tests', {}, 'Test Suite Execution'),
+    },
+    {
+      id: 'tool_secrets',
+      title: 'Secret & Credential Audit',
+      category: 'Direct Power Tools',
+      icon: '🔒',
+      desc: 'Scan workspace for leaked API keys and tokens',
+      keywords: ['secret', 'security', 'leak', 'token', 'key'],
+      handler: () => executeDirectTool('secret_scan', {}, 'Security & Secret Scan'),
+    },
+    {
+      id: 'tool_lint',
+      title: 'Code Linter Execution',
+      category: 'Direct Power Tools',
+      icon: '🧹',
+      desc: 'Run workspace linters (ESLint, Prettier, Ruff, Clippy)',
+      keywords: ['lint', 'eslint', 'format', 'prettier', 'clippy'],
+      handler: () => executeDirectTool('code_lint', {}, 'Code Linter Execution'),
+    },
+    {
+      id: 'tool_sysinfo',
+      title: 'Windows System Telemetry',
+      category: 'Direct Power Tools',
+      icon: '💻',
+      desc: 'Inspect Windows OS, CPU, RAM and hardware status',
+      keywords: ['sysinfo', 'telemetry', 'hardware', 'cpu', 'memory'],
+      handler: () => executeDirectTool('system_info', {}, 'Windows System Telemetry'),
+    },
 
     // Built-in Skills
-    { id: 'skill_tdd', title: 'TDD Workflow', category: 'Engineering Skills', icon: '🧪', desc: 'Test-driven red-green-refactor methodology', keywords: ['tdd', 'test', 'workflow'], handler: () => runSkillInAgent('tdd-workflow') },
-    { id: 'skill_sec', title: 'Security Audit', category: 'Engineering Skills', icon: '🛡️', desc: 'Inspect vulnerabilities, injection vectors, and auth flows', keywords: ['security', 'audit', 'vulnerability'], handler: () => runSkillInAgent('security-audit') },
-    { id: 'skill_perf', title: 'Performance Profiler', category: 'Engineering Skills', icon: '⚡', desc: 'Diagnose CPU/memory hotspots, I/O bottlenecks and bundles', keywords: ['performance', 'profile', 'memory', 'cpu'], handler: () => runSkillInAgent('performance-profiler') },
-    { id: 'skill_refactor', title: 'Code Refactoring', category: 'Engineering Skills', icon: '🏗️', desc: 'Clean architecture, SOLID patterns, and deduplication', keywords: ['refactor', 'clean', 'architecture'], handler: () => runSkillInAgent('code-refactoring') },
-    { id: 'skill_research', title: 'Web Researcher', category: 'Engineering Skills', icon: '🔍', desc: 'Multi-query web exploration and technical briefing', keywords: ['web', 'research', 'search'], handler: () => runSkillInAgent('web-researcher') },
-    { id: 'skill_win', title: 'Windows Automation', category: 'Engineering Skills', icon: '🪟', desc: 'PowerShell 7/5 automation, services, and registry tools', keywords: ['windows', 'automation', 'powershell'], handler: () => runSkillInAgent('windows-automation') },
-    { id: 'skill_api', title: 'API Craft', category: 'Engineering Skills', icon: '🌐', desc: 'REST, WebSocket, OpenAPI 3.1 contracts and mock design', keywords: ['api', 'rest', 'websocket', 'openapi'], handler: () => runSkillInAgent('api-craft') },
-    { id: 'skill_git', title: 'Git Power', category: 'Engineering Skills', icon: '🐙', desc: 'Branch hygiene, squash rebasing, stashes, and changelogs', keywords: ['git', 'power', 'rebase', 'stash'], handler: () => runSkillInAgent('git-power') },
+    {
+      id: 'skill_tdd',
+      title: 'TDD Workflow',
+      category: 'Engineering Skills',
+      icon: '🧪',
+      desc: 'Test-driven red-green-refactor methodology',
+      keywords: ['tdd', 'test', 'workflow'],
+      handler: () => runSkillInAgent('tdd-workflow'),
+    },
+    {
+      id: 'skill_sec',
+      title: 'Security Audit',
+      category: 'Engineering Skills',
+      icon: '🛡️',
+      desc: 'Inspect vulnerabilities, injection vectors, and auth flows',
+      keywords: ['security', 'audit', 'vulnerability'],
+      handler: () => runSkillInAgent('security-audit'),
+    },
+    {
+      id: 'skill_perf',
+      title: 'Performance Profiler',
+      category: 'Engineering Skills',
+      icon: '⚡',
+      desc: 'Diagnose CPU/memory hotspots, I/O bottlenecks and bundles',
+      keywords: ['performance', 'profile', 'memory', 'cpu'],
+      handler: () => runSkillInAgent('performance-profiler'),
+    },
+    {
+      id: 'skill_refactor',
+      title: 'Code Refactoring',
+      category: 'Engineering Skills',
+      icon: '🏗️',
+      desc: 'Clean architecture, SOLID patterns, and deduplication',
+      keywords: ['refactor', 'clean', 'architecture'],
+      handler: () => runSkillInAgent('code-refactoring'),
+    },
+    {
+      id: 'skill_research',
+      title: 'Web Researcher',
+      category: 'Engineering Skills',
+      icon: '🔍',
+      desc: 'Multi-query web exploration and technical briefing',
+      keywords: ['web', 'research', 'search'],
+      handler: () => runSkillInAgent('web-researcher'),
+    },
+    {
+      id: 'skill_win',
+      title: 'Windows Automation',
+      category: 'Engineering Skills',
+      icon: '🪟',
+      desc: 'PowerShell 7/5 automation, services, and registry tools',
+      keywords: ['windows', 'automation', 'powershell'],
+      handler: () => runSkillInAgent('windows-automation'),
+    },
+    {
+      id: 'skill_api',
+      title: 'API Craft',
+      category: 'Engineering Skills',
+      icon: '🌐',
+      desc: 'REST, WebSocket, OpenAPI 3.1 contracts and mock design',
+      keywords: ['api', 'rest', 'websocket', 'openapi'],
+      handler: () => runSkillInAgent('api-craft'),
+    },
+    {
+      id: 'skill_git',
+      title: 'Git Power',
+      category: 'Engineering Skills',
+      icon: '🐙',
+      desc: 'Branch hygiene, squash rebasing, stashes, and changelogs',
+      keywords: ['git', 'power', 'rebase', 'stash'],
+      handler: () => runSkillInAgent('git-power'),
+    },
 
     // Agent Workflows
-    { id: 'act_newchat', title: 'New Conversation', category: 'Agent Workflows', icon: '⚡', desc: 'Start a fresh agent session', keywords: ['new', 'chat', 'fresh', 'reset'], handler: () => document.getElementById('newChatBtn')?.click() },
-    { id: 'act_clearchat', title: 'Clear Chat History', category: 'Agent Workflows', icon: '🗑️', desc: 'Clear messages in active view', keywords: ['clear', 'empty', 'clean'], handler: () => clearChatHistory() },
-    { id: 'act_sessions', title: 'Chat Sessions & History', category: 'Agent Workflows', icon: '📜', desc: 'Browse, export, and resume past agent turns', keywords: ['history', 'sessions', 'archive'], handler: () => openSessionsModal() },
-    { id: 'act_split', title: 'Toggle Side-by-Side View', category: 'Agent Workflows', icon: '🖥️', desc: 'Open agent chat and browser preview concurrently', keywords: ['split', 'dual', 'side by side'], handler: () => toggleSplitMode() },
-    { id: 'act_plan', title: 'Toggle Plan / Act Mode', category: 'Agent Workflows', icon: '📋', desc: 'Switch between read-only planning and execution', keywords: ['plan', 'act', 'permission', 'mode'], handler: () => toggleAgentMode() },
-    { id: 'act_doctor', title: 'Run Diagnostics (/doctor)', category: 'Agent Workflows', icon: '🩺', desc: 'Verify PowerShell, Git, Node & Python health', keywords: ['doctor', 'diagnose', 'health'], handler: () => runDoctorCommand() },
-    { id: 'act_sound', title: 'Toggle Sound Effects', category: 'Agent Workflows', icon: '🔊', desc: 'Enable or mute synthetic audio feedback cues', keywords: ['sound', 'audio', 'fx', 'mute'], handler: () => toggleSoundFX() },
-    { id: 'act_settings', title: 'Open Settings', category: 'Agent Workflows', icon: '⚙️', desc: 'Configure AI providers, models, API keys, and workspace', keywords: ['settings', 'config', 'preferences', 'models'], handler: () => openSettingsModal() },
+    {
+      id: 'act_newchat',
+      title: 'New Conversation',
+      category: 'Agent Workflows',
+      icon: '⚡',
+      desc: 'Start a fresh agent session',
+      keywords: ['new', 'chat', 'fresh', 'reset'],
+      handler: () => document.getElementById('newChatBtn')?.click(),
+    },
+    {
+      id: 'act_clearchat',
+      title: 'Clear Chat History',
+      category: 'Agent Workflows',
+      icon: '🗑️',
+      desc: 'Clear messages in active view',
+      keywords: ['clear', 'empty', 'clean'],
+      handler: () => clearChatHistory(),
+    },
+    {
+      id: 'act_sessions',
+      title: 'Chat Sessions & History',
+      category: 'Agent Workflows',
+      icon: '📜',
+      desc: 'Browse, export, and resume past agent turns',
+      keywords: ['history', 'sessions', 'archive'],
+      handler: () => openSessionsModal(),
+    },
+    {
+      id: 'act_split',
+      title: 'Toggle Side-by-Side View',
+      category: 'Agent Workflows',
+      icon: '🖥️',
+      desc: 'Open agent chat and browser preview concurrently',
+      keywords: ['split', 'dual', 'side by side'],
+      handler: () => toggleSplitMode(),
+    },
+    {
+      id: 'act_plan',
+      title: 'Toggle Plan / Act Mode',
+      category: 'Agent Workflows',
+      icon: '📋',
+      desc: 'Switch between read-only planning and execution',
+      keywords: ['plan', 'act', 'permission', 'mode'],
+      handler: () => toggleAgentMode(),
+    },
+    {
+      id: 'act_doctor',
+      title: 'Run Diagnostics (/doctor)',
+      category: 'Agent Workflows',
+      icon: '🩺',
+      desc: 'Verify PowerShell, Git, Node & Python health',
+      keywords: ['doctor', 'diagnose', 'health'],
+      handler: () => runDoctorCommand(),
+    },
+    {
+      id: 'act_sound',
+      title: 'Toggle Sound Effects',
+      category: 'Agent Workflows',
+      icon: '🔊',
+      desc: 'Enable or mute synthetic audio feedback cues',
+      keywords: ['sound', 'audio', 'fx', 'mute'],
+      handler: () => toggleSoundFX(),
+    },
+    {
+      id: 'act_inspector',
+      title: 'Toggle Execution Inspector',
+      category: 'Agent Workflows',
+      icon: '🛰️',
+      desc: 'Open live Timeline, Context X-Ray & Cost HUD (Ctrl+I)',
+      keywords: ['inspector', 'timeline', 'xray', 'cost', 'telemetry'],
+      handler: () => window.__harnessCockpit?.toggleInspector?.(),
+    },
+    {
+      id: 'act_zen',
+      title: 'Toggle Focus / Zen Mode',
+      category: 'Agent Workflows',
+      icon: '🎯',
+      desc: 'Hide chrome for distraction-free coding (Ctrl+Shift+Z)',
+      keywords: ['zen', 'focus', 'fullscreen', 'distraction'],
+      handler: () => window.__harnessCockpit?.toggleZenMode?.(),
+    },
+    {
+      id: 'act_sidebar_rail',
+      title: 'Collapse / Expand Sidebar Rail',
+      category: 'Agent Workflows',
+      icon: '📐',
+      desc: 'Switch sidebar between full labels and compact icon rail (Ctrl+\\)',
+      keywords: ['sidebar', 'rail', 'collapse', 'width'],
+      handler: () => window.__harnessCockpit?.toggleSidebarRail?.(),
+    },
+    {
+      id: 'act_settings',
+      title: 'Open Settings',
+      category: 'Agent Workflows',
+      icon: '⚙️',
+      desc: 'Configure AI providers, models, API keys, and workspace',
+      keywords: ['settings', 'config', 'preferences', 'models'],
+      handler: () => openSettingsModal(),
+    },
   ];
 
   for (const cmd of initialCommands) {
@@ -1105,12 +1395,56 @@ if (window.ModalManager) {
   window.ModalManager.registerModal('commandPaletteModal', closeCommandPalette);
 }
 
+function syncDynamicCommandRegistry(reg) {
+  if (!reg) return;
+  // Clear previously synced dynamic items before re-registering current state
+  for (const existing of reg.all()) {
+    if (existing.id.startsWith('dyn_skill_') || existing.id.startsWith('dyn_ws_')) {
+      reg.unregister(existing.id);
+    }
+  }
+  if (Array.isArray(cachedSkills)) {
+    for (const s of cachedSkills) {
+      if (!s || !s.id) continue;
+      reg.register({
+        id: `dyn_skill_${s.id}`,
+        title: `Run Skill: ${s.name || s.id}`,
+        category: s.category || 'Workspace Skills',
+        icon: '⭐',
+        desc: s.description || 'Execute skill workflow in chat',
+        keywords: ['skill', s.id, s.name || '', s.category || ''],
+        handler: () => runSkillInAgent(s.id),
+      });
+    }
+  }
+  const wsHist =
+    typeof currentSettings !== 'undefined' && Array.isArray(currentSettings?.workspaceHistory)
+      ? currentSettings.workspaceHistory
+      : [];
+  for (const wsPath of wsHist) {
+    if (!wsPath) continue;
+    const label = wsPath.split(/[\\/]/).filter(Boolean).pop() || wsPath;
+    reg.register({
+      id: `dyn_ws_${wsPath}`,
+      title: `Switch Workspace: ${label}`,
+      category: 'Recent Workspaces',
+      icon: '📁',
+      desc: wsPath,
+      keywords: ['workspace', 'project', 'folder', label, wsPath],
+      handler: () => {
+        if (typeof switchWorkspaceTo === 'function') switchWorkspaceTo(wsPath);
+      },
+    });
+  }
+}
+
 async function filterCommandPaletteItems() {
   const input = document.getElementById('cmdPaletteInput');
   const query = (input ? input.value : '').trim();
   const reg = await initCommandRegistry();
 
   if (reg) {
+    syncDynamicCommandRegistry(reg);
     cmdPaletteState.items = reg.search(query);
   } else {
     cmdPaletteState.items = [];

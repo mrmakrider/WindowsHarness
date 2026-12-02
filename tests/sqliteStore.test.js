@@ -59,7 +59,21 @@ test('CostLedger legacy JSON seed imports only when table is empty', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cost-seed-'));
   const dbPath = join(dir, 'ledger.db');
   const jsonPath = join(dir, 'old.json');
-  writeFileSync(jsonPath, JSON.stringify({ entries: [{ provider: 'legacy', model: 'm', inputTokens: 10, outputTokens: 10, costUsd: 0.01, ts: '2025-01-01T00:00:00Z' }] }));
+  writeFileSync(
+    jsonPath,
+    JSON.stringify({
+      entries: [
+        {
+          provider: 'legacy',
+          model: 'm',
+          inputTokens: 10,
+          outputTokens: 10,
+          costUsd: 0.01,
+          ts: '2025-01-01T00:00:00Z',
+        },
+      ],
+    }),
+  );
 
   const l = new CostLedger(dbPath);
   l.seedFromJsonFile(jsonPath);

@@ -6,6 +6,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'fs';
 import path from 'path';
+import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 
 const EDGE_PATHS = [
@@ -14,10 +15,19 @@ const EDGE_PATHS = [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
 ];
 
+const INTERACTIVE_SELECTOR =
+  'a[href], button, input, textarea, select, details, summary, label, ' +
+  '[role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], ' +
+  '[role="radio"], [role="switch"], [role="combobox"], [role="option"], [role="slider"], ' +
+  '[role="spinbutton"], [role="treeitem"], [role="gridcell"], [draggable="true"], ' +
+  'canvas, [contenteditable="true"], [onclick], [onmousedown], [onmouseenter], [onmouseover], ' +
+  '[tabindex]:not([tabindex="-1"])';
+
 // DOM capture: interactivity + text summary (same robust extractor as before).
-const DOM_CAPTURE_JS = () => {
+const DOM_CAPTURE_JS = selectorArg => {
   const selector =
-    'a[href], button, input, textarea, select, details, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="option"], [onclick], [tabindex]:not([tabindex="-1"])';
+    selectorArg ||
+    'a[href], button, input, textarea, select, details, summary, label, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="option"], [role="slider"], [role="spinbutton"], [role="treeitem"], [role="gridcell"], [draggable="true"], canvas, [contenteditable="true"], [onclick], [onmousedown], [onmouseenter], [onmouseover], [tabindex]:not([tabindex="-1"])';
   const candidateNodes = Array.from(document.querySelectorAll(selector));
   let counter = 1;
   const elements = [];
@@ -49,6 +59,7 @@ const DOM_CAPTURE_JS = () => {
       placeholder: node.getAttribute('placeholder') || null,
       ariaLabel: node.getAttribute('aria-label') || null,
       role: role || null,
+      draggable: node.getAttribute('draggable') === 'true',
       text: text.substring(0, 80),
       href: node.getAttribute('href') || null,
       disabled: node.hasAttribute('disabled') || node.disabled === true,
@@ -108,6 +119,7 @@ export class BrowserController extends EventEmitter {
     // block for plain browsing and sign-in flows.
     const ua = process.env.EDGE_USER_AGENT || this._defaultUserAgent();
     this.userAgent = ua;
+    this._hasCustomUserAgent = Boolean(process.env.EDGE_USER_AGENT);
     // Optional persistent profile directory. When set, the browser runs on a
     // fixed profile (launchPersistentContext) so cookies / login state survive
     // restarts and headless↔visible toggles. When null, an ephemeral in-memory
@@ -145,13 +157,46 @@ export class BrowserController extends EventEmitter {
     return path.join(this.getScreenshotsDir(), 'latest.png');
   }
 
+  _detectInstalledBrowserVersion(executablePath) {
+    if (!executablePath) return null;
+    try {
+      const appDir = path.dirname(executablePath);
+      const entries = fs.readdirSync(appDir, { withFileTypes: true });
+      const versions = entries
+        .filter(e => e.isDirectory() && /^\d+\.\d+\.\d+\.\d+$/.test(e.name))
+        .map(e => e.name)
+        .sort((a, b) => {
+          const pa = a.split('.').map(Number);
+          const pb = b.split('.').map(Number);
+          for (let i = 0; i < 4; i++) {
+            if (pa[i] !== pb[i]) return pb[i] - pa[i];
+          }
+          return 0;
+        });
+      return versions[0] || null;
+    } catch {
+      return null;
+    }
+  }
+
   _defaultUserAgent() {
-    // Latest stable Chrome/Edge on Windows 10/11. Kept current for sign-in
-    // compatibility; overridable via EDGE_USER_AGENT.
+    // Match the installed Edge/Chrome major version on Windows so User-Agent
+    // aligns with the binary's native Sec-CH-UA / userAgentData hints.
+    const exe = this.findEdgeExecutable();
+    const ver = this._detectInstalledBrowserVersion(exe);
+    const major = ver ? ver.split('.')[0] : '126';
+    const isChrome = exe && path.basename(exe).toLowerCase() === 'chrome.exe';
+    if (isChrome) {
+      return (
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ' +
+        'AppleWebKit/537.36 (KHTML, like Gecko) ' +
+        `Chrome/${major}.0.0.0 Safari/537.36`
+      );
+    }
     return (
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ' +
       'AppleWebKit/537.36 (KHTML, like Gecko) ' +
-      'Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0'
+      `Chrome/${major}.0.0.0 Safari/537.36 Edg/${major}.0.0.0`
     );
   }
 
@@ -321,7 +366,9 @@ export class BrowserController extends EventEmitter {
       proxy: this.proxy || undefined,
       viewport: { width: this.viewportWidth, height: this.viewportHeight },
       acceptDownloads: true,
-      userAgent: this.userAgent,
+      // In visible mode, let the real Edge/Chrome binary emit its native UA
+      // unless the caller explicitly configured EDGE_USER_AGENT.
+      ...(this.isHeadless || this._hasCustomUserAgent ? { userAgent: this.userAgent } : {}),
     };
 
     if (this.profileDir) {
@@ -571,7 +618,7 @@ export class BrowserController extends EventEmitter {
       const url = page.url();
       const title = await page.title().catch(() => '');
       const domData = await Promise.race([
-        page.evaluate(DOM_CAPTURE_JS),
+        page.evaluate(DOM_CAPTURE_JS, INTERACTIVE_SELECTOR),
         this._sleep(5000).then(() => ({
           scrollY: 0,
           interactiveElements: [],
@@ -617,11 +664,17 @@ export class BrowserController extends EventEmitter {
     lines.push('=== Interactive Elements ===');
     if (state.interactiveElements && state.interactiveElements.length) {
       for (const e of state.interactiveElements) {
-        const flags = [e.disabled ? 'disabled' : '', e.inViewport ? '' : 'offscreen'].filter(Boolean).join(',');
+        const flags = [
+          e.disabled ? 'disabled' : '',
+          e.draggable ? 'draggable' : '',
+          e.inViewport ? '' : 'offscreen',
+        ]
+          .filter(Boolean)
+          .join(',');
         lines.push(
-          `  [${e.id}] <${e.tag}${e.type ? ` type="${e.type}"` : ''}${e.name ? ` name="${e.name}"` : ''}> ` +
+          `  [${e.id}] <${e.tag}${e.type ? ` type="${e.type}"` : ''}${e.role ? ` role="${e.role}"` : ''}${e.name ? ` name="${e.name}"` : ''}> ` +
             `(${e.x},${e.y}) ${e.width}x${e.height}${flags ? ` [${flags}]` : ''}` +
-            (e.text ? ` "${e.text}"` : '') +
+            (e.text ? ` "${e.text}"` : e.ariaLabel ? ` "${e.ariaLabel}"` : '') +
             (e.href ? ` -> ${e.href}` : ''),
         );
       }
@@ -658,11 +711,53 @@ export class BrowserController extends EventEmitter {
     return id !== undefined ? `[data-harness-id="${id}"]` : null;
   }
 
+  _normalizeMouseButton(button = 'left') {
+    return button === 'right' ? 'right' : button === 'middle' ? 'middle' : 'left';
+  }
+
+  _clampCoords(x, y) {
+    const maxW = this.viewportWidth || 1280;
+    const maxH = this.viewportHeight || 800;
+    const nx = Number(x);
+    const ny = Number(y);
+    return {
+      x: Math.max(0, Math.min(maxW, Math.round(Number.isFinite(nx) ? nx : 0))),
+      y: Math.max(0, Math.min(maxH, Math.round(Number.isFinite(ny) ? ny : 0))),
+    };
+  }
+
+  async _resolveTargetCoords(page, { id, selector, x, y } = {}) {
+    if (x !== undefined && y !== undefined && x !== null && y !== null) {
+      const nx = Number(x);
+      const ny = Number(y);
+      if (Number.isFinite(nx) && Number.isFinite(ny)) {
+        return this._clampCoords(nx, ny);
+      }
+    }
+    const targetSelector = this._selectorFor(id) || selector;
+    if (targetSelector) {
+      const loc = page.locator(targetSelector).first();
+      const count = await loc.count().catch(() => 0);
+      if (count > 0) {
+        await loc.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+        const box = await loc.boundingBox().catch(() => null);
+        if (box && box.width > 0 && box.height > 0) {
+          return this._clampCoords(box.x + box.width / 2, box.y + box.height / 2);
+        }
+      }
+    }
+    if (id !== undefined) {
+      const coords = await this._elementCoordsById(page, id);
+      if (coords) return this._clampCoords(coords.x, coords.y);
+    }
+    return null;
+  }
+
   async _elementCoordsById(page, id) {
     return page
       .evaluate(tid => {
         const selector =
-          'a[href], button, input, textarea, select, details, summary, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="option"], [onclick], [tabindex]:not([tabindex="-1"])';
+          'a[href], button, input, textarea, select, details, summary, label, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], [role="combobox"], [role="option"], [role="slider"], [role="spinbutton"], [role="treeitem"], [role="gridcell"], [draggable="true"], canvas, [contenteditable="true"], [onclick], [onmousedown], [onmouseenter], [onmouseover], [tabindex]:not([tabindex="-1"])';
         // Fast path: the id attribute may still be attached.
         let node = document.querySelector(`[data-harness-id="${tid}"]`);
         // Fallback: SPAs often re-render and strip the attribute. Re-derive the
@@ -694,22 +789,36 @@ export class BrowserController extends EventEmitter {
 
   _humanMousePath(x0, y0, x1, y1, { steps = 22 } = {}) {
     const pts = [];
-    const cx = x0 + (x1 - x0) * 0.5;
-    const cy = y0 + (y1 - y0) * 0.5;
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dist = Math.hypot(dx, dy);
+    // Add a subtle perpendicular arc so cursor motion resembles human hand movement.
+    const arcMag = Math.min(24, Math.max(0, dist * 0.08));
+    const nx = dist > 1 ? -dy / dist : 0;
+    const ny = dist > 1 ? dx / dist : 0;
+    const cx1 = x0 + dx * 0.32 + nx * arcMag;
+    const cy1 = y0 + dy * 0.32 + ny * arcMag;
+    const cx2 = x0 + dx * 0.72 + nx * arcMag * 0.45;
+    const cy2 = y0 + dy * 0.72 + ny * arcMag * 0.45;
     for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
+      const linear = i / steps;
+      // Ease-in-out timing curve along the trajectory
+      const t = linear < 0.5 ? 2 * linear * linear : 1 - Math.pow(-2 * linear + 2, 2) / 2;
       const mt = 1 - t;
-      const x = mt * mt * mt * x0 + 3 * mt * mt * t * cx + 3 * mt * t * t * cx + t * t * t * x1;
-      const y = mt * mt * mt * y0 + 3 * mt * mt * t * cy + 3 * mt * t * t * cy + t * t * t * y1;
+      const x = mt * mt * mt * x0 + 3 * mt * mt * t * cx1 + 3 * mt * t * t * cx2 + t * t * t * x1;
+      const y = mt * mt * mt * y0 + 3 * mt * mt * t * cy1 + 3 * mt * t * t * cy2 + t * t * t * y1;
       pts.push([Math.round(x), Math.round(y)]);
     }
     return pts;
   }
 
-  async humanMouseMove({ x, y, button = 'none', steps = 22, durationMs = 260 } = {}) {
+  async humanMouseMove({ x, y, id, selector, button = 'none', steps = 22, durationMs = 260, capture = false } = {}) {
     const page = await this.ensurePage();
-    const cx = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(x) || 0)));
-    const cy = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(y) || 0)));
+    const resolved = await this._resolveTargetCoords(page, { id, selector, x, y });
+    if (!resolved) {
+      throw new Error('Must provide valid coordinates (x, y) or a target element (id or selector).');
+    }
+    const { x: cx, y: cy } = resolved;
     const start = this._lastMouse || {
       x: Math.round((this.viewportWidth || 1280) / 2),
       y: Math.round((this.viewportHeight || 800) / 2),
@@ -721,32 +830,147 @@ export class BrowserController extends EventEmitter {
       await this._sleep(stepDelay + (Math.random() < 0.3 ? 1 + Math.floor(Math.random() * 4) : 0));
     }
     this._lastMouse = { x: cx, y: cy };
-    return { success: true, x: cx, y: cy, steps: pts.length, movedFrom: start };
+    const result = { success: true, x: cx, y: cy, button, steps: pts.length, movedFrom: start };
+    if (capture) {
+      await this._sleep(180);
+      const state = await this.captureState(page);
+      result.url = state.url;
+      result.title = state.title;
+      result.summary = this.formatBrowserState(state);
+    }
+    return result;
   }
 
-  async drag({ fromX, fromY, toX, toY, button = 'left', steps = 28, durationMs = 320 } = {}) {
+  async hover({ id, selector, x, y, durationMs = 260 } = {}) {
+    if (id === undefined && !selector && (x === undefined || y === undefined)) {
+      throw new Error('Must provide "id", "selector", or viewport coordinates ("x", "y") to hover.');
+    }
     const page = await this.ensurePage();
-    const f = {
-      x: Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(fromX) || 0))),
-      y: Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(fromY) || 0))),
+    const targetSelector = this._selectorFor(id) || selector;
+    const resolved = await this._resolveTargetCoords(page, { id, selector, x, y });
+    if (!resolved) {
+      throw new Error(`Element not found to hover: ${targetSelector || `${x},${y}`}`);
+    }
+    await this.humanMouseMove({ x: resolved.x, y: resolved.y, durationMs });
+    if (targetSelector) {
+      const loc = page.locator(targetSelector).first();
+      if ((await loc.count().catch(() => 0)) > 0) {
+        await loc.hover({ timeout: 5000 }).catch(() => {});
+      }
+    }
+    await this._sleep(250);
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      hovered: targetSelector || `(${resolved.x},${resolved.y})`,
+      x: resolved.x,
+      y: resolved.y,
+      url: state.url,
+      title: state.title,
+      summary: this.formatBrowserState(state),
     };
-    const t = {
-      x: Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(toX) || 0))),
-      y: Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(toY) || 0))),
-    };
-    const btn = button === 'right' ? 'right' : button === 'middle' ? 'middle' : 'left';
+  }
+
+  async drag({
+    fromX,
+    fromY,
+    toX,
+    toY,
+    fromId,
+    fromSelector,
+    toId,
+    toSelector,
+    button = 'left',
+    steps = 28,
+    durationMs = 320,
+    capture = true,
+  } = {}) {
+    const page = await this.ensurePage();
+    const f = await this._resolveTargetCoords(page, { id: fromId, selector: fromSelector, x: fromX, y: fromY });
+    const t = await this._resolveTargetCoords(page, { id: toId, selector: toSelector, x: toX, y: toY });
+    if (!f || !t) {
+      throw new Error('Must provide valid start (from_x/from_y or from_id/from_selector) and end (to_x/to_y or to_id/to_selector) targets for drag.');
+    }
+    const btn = this._normalizeMouseButton(button);
     await this.humanMouseMove({ x: f.x, y: f.y });
     await page.mouse.down({ button: btn }).catch(() => {});
-    await this._sleep(40);
+    await this._sleep(50);
     const pts = this._humanMousePath(f.x, f.y, t.x, t.y, { steps });
     const stepDelay = Math.max(6, Math.round((durationMs || 320) / pts.length));
     for (const [px, py] of pts) {
       await page.mouse.move(px, py).catch(() => {});
       await this._sleep(stepDelay);
     }
+    await this._sleep(40);
     await page.mouse.up({ button: btn }).catch(() => {});
     this._lastMouse = { x: t.x, y: t.y };
-    return { success: true, from: f, to: t, button: btn };
+    const result = { success: true, from: f, to: t, button: btn };
+    if (capture) {
+      await this._sleep(180);
+      const state = await this.captureState(page);
+      result.url = state.url;
+      result.title = state.title;
+      result.summary = this.formatBrowserState(state);
+    }
+    return result;
+  }
+
+  async mouseWheel({ x, y, deltaX = 0, deltaY = 0 } = {}) {
+    const page = await this.ensurePage();
+    const target =
+      x !== undefined && y !== undefined
+        ? this._clampCoords(x, y)
+        : this._clampCoords(Math.round((this.viewportWidth || 1280) / 2), Math.round((this.viewportHeight || 800) / 2));
+    await this.humanMouseMove({ x: target.x, y: target.y, durationMs: 160 });
+    const dx = Number(deltaX) || 0;
+    const dy = Number(deltaY) || 0;
+    await page.mouse.wheel(dx, dy).catch(async () => {
+      await page.evaluate(({ mx, my }) => window.scrollBy(mx, my), { mx: dx, my: dy });
+    });
+    await this._sleep(220);
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      x: target.x,
+      y: target.y,
+      deltaX: dx,
+      deltaY: dy,
+      scrollY: state.scrollY,
+      url: state.url,
+      title: state.title,
+      summary: this.formatBrowserState(state),
+    };
+  }
+
+  async mouseButton({ action = 'down', x, y, button = 'left', clickCount = 1 } = {}) {
+    const page = await this.ensurePage();
+    const act = String(action).toLowerCase() === 'up' ? 'up' : 'down';
+    const btn = this._normalizeMouseButton(button);
+    const clicks = Math.max(1, Math.min(3, Math.round(Number(clickCount) || 1)));
+    const target =
+      x !== undefined && y !== undefined
+        ? this._clampCoords(x, y)
+        : this._lastMouse ||
+          this._clampCoords(Math.round((this.viewportWidth || 1280) / 2), Math.round((this.viewportHeight || 800) / 2));
+    await this.humanMouseMove({ x: target.x, y: target.y, durationMs: 160 });
+    if (act === 'down') {
+      await page.mouse.down({ button: btn, clickCount: clicks });
+    } else {
+      await page.mouse.up({ button: btn, clickCount: clicks });
+    }
+    await this._sleep(150);
+    const state = await this.captureState(page);
+    return {
+      success: true,
+      action: act,
+      x: target.x,
+      y: target.y,
+      button: btn,
+      clickCount: clicks,
+      url: state.url,
+      title: state.title,
+      summary: this.formatBrowserState(state),
+    };
   }
 
   // --- Tool implementations ---
@@ -773,32 +997,39 @@ export class BrowserController extends EventEmitter {
     };
   }
 
-  async click({ id, selector }) {
+  async click({ id, selector, button = 'left', clickCount = 1 }) {
     if (id === undefined && !selector) {
       throw new Error('Must provide either "id" (numeric element ID) or "selector" (CSS selector).');
     }
     const page = await this.ensurePage();
     const targetSelector = this._selectorFor(id) || selector;
+    const btn = this._normalizeMouseButton(button);
+    const clicks = Math.max(1, Math.min(3, Math.round(Number(clickCount) || 1)));
 
     await this._withRetry(async () => {
       let loc = targetSelector ? page.locator(targetSelector).first() : null;
       if (!loc) {
         const coords = id !== undefined ? await this._elementCoordsById(page, id) : null;
-        if (coords) return await this.clickCoords(coords);
+        if (coords) return await this.clickCoords({ ...coords, button: btn, clickCount: clicks });
         throw new Error('No selector or element id provided.');
       }
       const count = await loc.count().catch(() => 0);
       if (count === 0) {
         if (id !== undefined) {
           const coords = await this._elementCoordsById(page, id);
-          if (coords) return await this.clickCoords(coords);
+          if (coords) return await this.clickCoords({ ...coords, button: btn, clickCount: clicks });
         }
         throw new Error(
           `Element not found with identifier: ${targetSelector}. Run browser_get_dom to inspect available elements.`,
         );
       }
       await loc.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
-      await loc.click({ timeout: 5000 });
+      const box = await loc.boundingBox().catch(() => null);
+      if (box && box.width > 0 && box.height > 0) {
+        const target = this._clampCoords(box.x + box.width / 2, box.y + box.height / 2);
+        await this.humanMouseMove({ x: target.x, y: target.y, durationMs: 200 });
+      }
+      await loc.click({ button: btn, clickCount: clicks, timeout: 5000 });
     });
 
     await Promise.race([
@@ -811,6 +1042,8 @@ export class BrowserController extends EventEmitter {
     return {
       success: true,
       clicked: targetSelector,
+      button: btn,
+      clickCount: clicks,
       url: state.url,
       title: state.title,
       summary: this.formatBrowserState(state),
@@ -819,12 +1052,13 @@ export class BrowserController extends EventEmitter {
 
   async clickCoords({ x, y, button = 'left', clickCount = 1 }) {
     const page = await this.ensurePage();
-    const clampedX = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number(x) || 0)));
-    const clampedY = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number(y) || 0)));
+    const { x: clampedX, y: clampedY } = this._clampCoords(x, y);
+    const btn = this._normalizeMouseButton(button);
+    const clicks = Math.max(1, Math.min(3, Math.round(Number(clickCount) || 1)));
     await this._withRetry(
       async () => {
         await this.humanMouseMove({ x: clampedX, y: clampedY });
-        await page.mouse.click(clampedX, clampedY, { button, clickCount: Number(clickCount) || 1 });
+        await page.mouse.click(clampedX, clampedY, { button: btn, clickCount: clicks });
       },
       { attempts: 3, delayMs: 200 },
     );
@@ -837,8 +1071,8 @@ export class BrowserController extends EventEmitter {
       success: true,
       x: clampedX,
       y: clampedY,
-      button,
-      clickCount,
+      button: btn,
+      clickCount: clicks,
       url: state.url,
       title: state.title,
       summary: this.formatBrowserState(state),
@@ -858,6 +1092,7 @@ export class BrowserController extends EventEmitter {
         if (id !== undefined) {
           const coords = await this._elementCoordsById(page, id);
           if (coords) {
+            await this.humanMouseMove({ x: coords.x, y: coords.y, durationMs: 180 });
             await page.mouse.click(coords.x, coords.y);
             return await this.typeText({ text, pressEnter: press_enter });
           }
@@ -865,8 +1100,14 @@ export class BrowserController extends EventEmitter {
         throw new Error(`Element not found with identifier: ${targetSelector}`);
       }
       await loc.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
+      const box = await loc.boundingBox().catch(() => null);
+      if (box && box.width > 0 && box.height > 0) {
+        const target = this._clampCoords(box.x + box.width / 2, box.y + box.height / 2);
+        await this.humanMouseMove({ x: target.x, y: target.y, durationMs: 180 });
+        await loc.click({ timeout: 3000 }).catch(() => {});
+      }
       if (clear_first) await loc.fill('').catch(() => loc.clear().catch(() => {}));
-      await loc.pressSequentially(String(text), { delay: 8 });
+      await loc.pressSequentially(String(text), { delay: 18 });
     });
 
     if (press_enter) {
@@ -891,7 +1132,7 @@ export class BrowserController extends EventEmitter {
 
   async typeText({ text, pressEnter = false }) {
     const page = await this.ensurePage();
-    await page.keyboard.type(String(text));
+    await page.keyboard.type(String(text), { delay: 15 });
     if (pressEnter) {
       await page.keyboard.press('Enter');
       await Promise.race([
@@ -1341,20 +1582,27 @@ export class BrowserController extends EventEmitter {
     const midY = Math.round((this.viewportHeight || 800) / 2);
     const rawX = type === 'wheel' && x === 0 && y === 0 ? midX : Number(x);
     const rawY = type === 'wheel' && x === 0 && y === 0 ? midY : Number(y);
-    const clampedX = Math.max(0, Math.min(this.viewportWidth || 1280, Math.round(Number.isNaN(rawX) ? 0 : rawX)));
-    const clampedY = Math.max(0, Math.min(this.viewportHeight || 800, Math.round(Number.isNaN(rawY) ? 0 : rawY)));
-    const btn = button === 'right' ? 'right' : button === 'middle' ? 'middle' : 'left';
+    const { x: clampedX, y: clampedY } = this._clampCoords(rawX, rawY);
+    const btn = this._normalizeMouseButton(button);
+    const clicks = Math.max(1, Math.min(3, Math.round(Number(clickCount) || 1)));
     if (type === 'click') {
       await this.humanMouseMove({ x: clampedX, y: clampedY });
-      await page.mouse.click(clampedX, clampedY, { button: btn, clickCount: Number(clickCount) || 1 });
+      await page.mouse.click(clampedX, clampedY, { button: btn, clickCount: clicks });
     } else if (type === 'mousedown' || type === 'mousePressed') {
-      await page.mouse.down({ button: btn, clickCount: Number(clickCount) || 1 });
+      await page.mouse.move(clampedX, clampedY);
+      await page.mouse.down({ button: btn, clickCount: clicks });
+      this._lastMouse = { x: clampedX, y: clampedY };
     } else if (type === 'mouseup' || type === 'mouseReleased') {
-      await page.mouse.up({ button: btn, clickCount: Number(clickCount) || 1 });
+      await page.mouse.move(clampedX, clampedY);
+      await page.mouse.up({ button: btn, clickCount: clicks });
+      this._lastMouse = { x: clampedX, y: clampedY };
     } else if (type === 'mousemove' || type === 'mouseMoved') {
       await page.mouse.move(clampedX, clampedY);
+      this._lastMouse = { x: clampedX, y: clampedY };
     } else if (type === 'wheel') {
-      await page.mouse.wheel({ deltaX: Number(deltaX) || 0, deltaY: Number(deltaY) || 0 }).catch(async () => {
+      await page.mouse.move(clampedX, clampedY);
+      this._lastMouse = { x: clampedX, y: clampedY };
+      await page.mouse.wheel(Number(deltaX) || 0, Number(deltaY) || 0).catch(async () => {
         await page.evaluate(({ dx, dy }) => window.scrollBy(dx, dy), {
           dx: Number(deltaX) || 0,
           dy: Number(deltaY) || 0,
@@ -1564,6 +1812,33 @@ export class BrowserController extends EventEmitter {
       reason: 'checkbox_click_no_dismiss',
       hint: 'Captcha requires interactive solving (audio/image). Rotate proxy or solve manually.',
     };
+  }
+
+  async openExternal({ url } = {}) {
+    const raw = (url || (this.page && !this.page.isClosed() ? this.page.url() : '') || this.latestState?.url || '').trim();
+    if (!raw || raw === 'about:blank') {
+      throw new Error('Navigate to an http/https page before opening in the real browser.');
+    }
+    let parsed;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      throw new Error('Invalid URL for external browser launch.');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Only http and https URLs can be opened in the external browser.');
+    }
+    const exe = this.findEdgeExecutable();
+    if (!exe) {
+      throw new Error('Microsoft Edge or Chrome executable not found on this machine.');
+    }
+    const child = spawn(exe, [parsed.toString()], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.unref();
+    return { success: true, url: parsed.toString(), executable: path.basename(exe) };
   }
 
   async close() {

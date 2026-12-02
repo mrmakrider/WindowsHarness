@@ -1,6 +1,16 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
+
+const string HealthUrl = "http://127.0.0.1:38888/healthz";
+const string AppUrl = "http://localhost:38888";
+
+if (IsServerAlreadyRunning(HealthUrl))
+{
+    OpenBrowser(AppUrl);
+    return;
+}
 
 string appDir = AppDomain.CurrentDomain.BaseDirectory;
 string rootDir = appDir;
@@ -40,11 +50,31 @@ try
 }
 catch
 {
+    OpenBrowser(AppUrl);
+}
+
+static bool IsServerAlreadyRunning(string healthUrl)
+{
+    try
+    {
+        using HttpClient client = new HttpClient { Timeout = TimeSpan.FromMilliseconds(800) };
+        using HttpResponseMessage res = client.GetAsync(healthUrl).GetAwaiter().GetResult();
+        return res.IsSuccessStatusCode;
+    }
+    catch
+    {
+        return false;
+    }
+}
+
+static void OpenBrowser(string url)
+{
     Process.Start(new ProcessStartInfo
     {
         FileName = "cmd.exe",
-        Arguments = "/c start http://localhost:38888",
-        CreateNoWindow = true
+        Arguments = $"/c start {url}",
+        CreateNoWindow = true,
+        UseShellExecute = false
     });
 }
 

@@ -6,6 +6,11 @@ function connectLegacySocket() {
   ws.onopen = () => {
     console.log('Connected to Windows Harness Engine');
     updateConnectionStatus(true);
+    if (typeof isAgentRunning !== 'undefined' && isAgentRunning && typeof currentSessionId !== 'undefined' && currentSessionId) {
+      try {
+        ws.send(JSON.stringify({ type: 'reattach_run', payload: { sessionId: currentSessionId } }));
+      } catch {}
+    }
     if (isBrowserScreencastActive || document.getElementById('panel-preview')?.classList.contains('active')) {
       startBrowserScreencast();
       refreshBrowserState();
@@ -40,7 +45,9 @@ function observeMigrationEvent(type, payload) {
     if (window.__harnessSubstrate__ && typeof window.__harnessSubstrate__.observe === 'function') {
       window.__harnessSubstrate__.observe(type, payload);
     }
-  } catch { /* observer must never break the socket loop */ }
+  } catch {
+    /* observer must never break the socket loop */
+  }
 }
 
 // Migration socket (T1.5b / Step 1.3): route through the worker transport bridge by
@@ -61,6 +68,11 @@ function connectWebSocket() {
       ws.onopen = () => {
         console.log('Connected to Windows Harness Engine (shim)');
         updateConnectionStatus(true);
+        if (typeof isAgentRunning !== 'undefined' && isAgentRunning && typeof currentSessionId !== 'undefined' && currentSessionId) {
+          try {
+            ws.send(JSON.stringify({ type: 'reattach_run', payload: { sessionId: currentSessionId } }));
+          } catch {}
+        }
         if (isBrowserScreencastActive || document.getElementById('panel-preview')?.classList.contains('active')) {
           startBrowserScreencast();
           refreshBrowserState();
@@ -110,7 +122,7 @@ function updateConnectionStatus(online) {
 }
 
 function activateTab(tabName, skipHashUpdate = false) {
-  const tabs = document.querySelectorAll('.nav-tab');
+  const tabs = document.querySelectorAll('.nav-tab[data-tab]');
   const sidebarEl = document.querySelector('.app-sidebar');
   const sidebarBackdrop = document.getElementById('sidebarBackdrop');
   const tab = document.querySelector(`.nav-tab[data-tab="${tabName}"]`);
@@ -120,12 +132,18 @@ function activateTab(tabName, skipHashUpdate = false) {
     const isActive = t === tab;
     t.classList.toggle('active', isActive);
     t.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    t.setAttribute('tabindex', isActive ? '0' : '-1');
   });
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
 
   tab.classList.add('active');
   const targetPanel = document.getElementById(`panel-${tabName}`);
   if (targetPanel) targetPanel.classList.add('active');
+
+  if (typeof window.announceA11y === 'function') {
+    const label = tab.querySelector('span:not(.tab-badge)')?.textContent?.trim() || tabName;
+    window.announceA11y(`Navigated to ${label} panel`);
+  }
 
   // Close mobile drawer if open
   if (sidebarEl && sidebarEl.classList.contains('mobile-open')) {
@@ -153,19 +171,52 @@ function activateTab(tabName, skipHashUpdate = false) {
   }
   if (tabName === 'skills') loadSkillsHub();
   if (tabName === 'history') loadHistoryTab();
+  if (tabName === 'library' && typeof window.refreshMediaLibrary === 'function') window.refreshMediaLibrary();
+  if (tabName === 'studio') {
+    if (!window.__mediaStudioPromise) {
+      window.__mediaStudioPromise = import('../src/studio/mediaStudio.js');
+    }
+    window.__mediaStudioPromise
+      .then(mod => {
+        if (mod && typeof mod.mountMediaStudio === 'function') mod.mountMediaStudio();
+      })
+      .catch(err => {
+        console.error('Failed to load Media Studio:', err);
+      });
+  }
   if (tabName === 'mcp') loadMcpServers();
 }
 window.activateTab = activateTab;
 
 // Navigation Tabs
 function setupNavigation() {
-  const tabs = document.querySelectorAll('.nav-tab');
+  const tabs = Array.from(document.querySelectorAll('.nav-tab[data-tab]'));
   const sidebarEl = document.querySelector('.app-sidebar');
   const sidebarBackdrop = document.getElementById('sidebarBackdrop');
 
-  tabs.forEach(tab => {
+  tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => {
       activateTab(tab.dataset.tab);
+    });
+
+    // Arrow-key roving tabs navigation (WCAG 2.1 keyboard roving tabindex)
+    tab.addEventListener('keydown', e => {
+      let targetIdx = -1;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+        targetIdx = (index + 1) % tabs.length;
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+        targetIdx = (index - 1 + tabs.length) % tabs.length;
+      } else if (e.key === 'Home') {
+        targetIdx = 0;
+      } else if (e.key === 'End') {
+        targetIdx = tabs.length - 1;
+      }
+
+      if (targetIdx >= 0) {
+        e.preventDefault();
+        tabs[targetIdx].focus();
+        tabs[targetIdx].click();
+      }
     });
   });
 

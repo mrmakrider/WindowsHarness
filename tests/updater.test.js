@@ -119,12 +119,12 @@ test('RepoUpdater: triageIncoming classifies mixed upstream commits (non-destruc
   assert.equal(report.summary.portWorthyCommits, 1);
   assert.equal(report.summary.androidOnlyCommits, 1);
 
-  const docsCommit = report.commits.find((c) => c.title.includes('MCP auth'));
+  const docsCommit = report.commits.find(c => c.title.includes('MCP auth'));
   assert.ok(docsCommit);
   assert.equal(docsCommit.portWorthy, true);
   assert.equal(docsCommit.docsCount, 1);
 
-  const gradleCommit = report.commits.find((c) => c.title.includes('gradle'));
+  const gradleCommit = report.commits.find(c => c.title.includes('gradle'));
   assert.ok(gradleCommit);
   assert.equal(gradleCommit.portWorthy, false);
 

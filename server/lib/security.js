@@ -138,15 +138,20 @@ export function maskSecretsInObject(obj) {
  */
 export function isBlockedProxyHost(hostname) {
   if (!hostname) return true;
-  const h = hostname.toLowerCase().replace(/\[|\]/g, '');
+  const h = hostname.toLowerCase().replace(/\[|\]/g, '').trim();
   if (h === 'localhost' || h === '::1' || h === '127.0.0.1') return false; // loopback allowed
+  if (h === '0.0.0.0' || h === '::') return true;
+  if (/^\d+$/.test(h) || /^0x[0-9a-f]+$/i.test(h)) return true; // integer/hex IP obfuscation
   if (h.startsWith('fe80:')) return true; // link-local
   if (/^f[cd][0-9a-f]{2}:/i.test(h)) return true; // IPv6 ULA
   const v4 = h.split('.');
-  if (v4.length === 4 && v4.every(p => /^\d{1,3}$/.test(p))) {
+  if (v4.length === 4 && v4.every(p => /^\d{1,3}$/.test(p) || /^0x[0-9a-f]+$/i.test(p))) {
+    // Reject octal/hex dotted segments (e.g. 0177.0.0.1, 0x7f.0.0.1)
+    if (v4.some(p => /^0x/i.test(p) || (p.length > 1 && p.startsWith('0')))) return true;
     const n = v4.map(Number);
     if (n.some(x => x > 255)) return false;
     const [a, b] = n;
+    if (a === 0) return true; // 0/8
     if (a === 10) return true; // 10/8
     if (a === 127) return true; // 127/8
     if (a === 169 && b === 254) return true; // 169.254/16 (incl. cloud metadata)

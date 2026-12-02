@@ -29,10 +29,10 @@
 }
 .btn-new-chat {
   flex: 1;
-  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  background: var(--accent-gradient);
   border: 1px solid transparent;
-  color: #fff;
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+  color: var(--text-on-accent, var(--text-1));
+  box-shadow: var(--shadow-2);
 }
 .btn-new-chat:hover {
   filter: brightness(1.1);
@@ -114,9 +114,9 @@
   color: var(--text-1);
 }
 .nav-tab.active {
-  background: rgba(99, 102, 241, 0.12);
-  border-color: rgba(99, 102, 241, 0.25);
-  color: #818cf8;
+  background: var(--accent-soft);
+  border-color: var(--border-focus);
+  color: var(--accent-2);
   font-weight: 600;
   box-shadow: inset 3px 0 0 var(--accent);
 }
@@ -141,7 +141,7 @@
 .nav-tab.active .tab-badge {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--text-on-accent, var(--text-1));
 }
 
 .sidebar-footer {
@@ -180,7 +180,7 @@
   width: 100%;
 }
 .btn-clear-chat:hover {
-  border-color: rgba(239, 68, 68, 0.4);
+  border-color: var(--err);
   color: var(--err);
   background: var(--err-soft);
 }
@@ -255,7 +255,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 22px 24px;
-  background: radial-gradient(ellipse 70% 90% at 0% 0%, rgba(99, 102, 241, 0.08), transparent 75%), var(--bg-elevated);
+  background: radial-gradient(ellipse 70% 90% at 0% 0%, var(--accent-soft), transparent 75%), var(--bg-elevated);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   margin-bottom: 16px;
@@ -277,12 +277,12 @@
   border: 1px solid var(--border-color);
   flex-shrink: 0;
   color: var(--accent-2);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--shadow-1);
 }
 .panel-header-title h2 {
   font-size: 18px;
   font-weight: 700;
-  color: #fff;
+  color: var(--text-1);
 }
 .panel-header-title p {
   color: var(--text-2);
@@ -391,7 +391,7 @@
 .cat-pill.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--text-on-accent, var(--text-1));
   font-weight: 600;
 }
 
@@ -417,11 +417,11 @@
 .btn-primary {
   height: 36px;
   padding: 0 14px;
-  background: linear-gradient(135deg, var(--accent), #3a76ec);
+  background: var(--accent-gradient);
   border: 1px solid transparent;
-  color: #fff;
+  color: var(--text-on-accent, var(--text-1));
   font-size: 12.5px;
-  box-shadow: 0 2px 8px rgba(79, 140, 255, 0.25);
+  box-shadow: var(--shadow-1);
 }
 .btn-primary:hover {
   filter: brightness(1.08);
@@ -440,7 +440,7 @@
   background: var(--bg-hover);
 }
 .btn-secondary.danger:hover {
-  border-color: rgba(239, 68, 68, 0.5);
+  border-color: var(--err);
   color: var(--err);
   background: var(--err-soft);
 }
@@ -450,7 +450,7 @@
   padding: 0 12px;
   background: var(--accent);
   border: 1px solid transparent;
-  color: #fff;
+  color: var(--text-on-accent, var(--text-1));
   font-size: 12px;
 }
 .btn-primary-sm:hover {
@@ -556,7 +556,7 @@
 .btn-micro.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--text-on-accent, var(--text-1));
 }
 
 .btn-key-pill {
@@ -586,7 +586,7 @@
   overflow-x: auto;
   padding: 6px 14px;
   border-bottom: 1px solid var(--border-color);
-  background: rgba(13, 15, 23, 0.7);
+  background: var(--bg-glass);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   min-height: 42px;
@@ -599,7 +599,7 @@
   background: transparent;
 }
 .conversation-tabs::-webkit-scrollbar-thumb {
-  background: var(--border-strong, #334155);
+  background: var(--border-strong);
   border-radius: 4px;
 }
 .conv-tab {
@@ -633,12 +633,12 @@
 .conv-tab.active {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent) inset;
-  background: var(--accent-soft, rgba(99, 102, 241, 0.12));
+  background: var(--accent-soft);
   color: var(--text-1);
   font-weight: 500;
 }
 .conv-tab.is-running {
-  border-color: rgba(99, 102, 241, 0.5);
+  border-color: var(--border-focus);
 }
 .conv-tab-label {
   overflow: hidden;
@@ -673,7 +673,7 @@
   margin-left: 3px;
   border: none;
   background: transparent;
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-muted, var(--text-3));
   border-radius: 4px;
   font-weight: 700;
   font-size: 13px;
@@ -684,8 +684,8 @@
   flex-shrink: 0;
 }
 .conv-tab-close:hover {
-  background: rgba(239, 68, 68, 0.18);
-  color: #ef4444;
+  background: var(--err-soft);
+  color: var(--err);
 }
 .conv-tab-add {
   display: inline-flex;
@@ -697,7 +697,7 @@
   font-weight: 600;
   font-size: 14px;
   border-radius: var(--radius-sm, 6px);
-  border: 1px dashed var(--border-strong, #475569);
+  border: 1px dashed var(--border-strong);
   background: transparent;
   color: var(--text-2);
   cursor: pointer;
@@ -730,7 +730,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--modal-backdrop, var(--bg-glass-strong));
   backdrop-filter: blur(3px);
 }
 .auth-overlay.hidden {
@@ -742,7 +742,7 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md, 12px);
   padding: 20px 22px;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-3);
 }
 .auth-tabs {
   display: flex;
@@ -862,11 +862,11 @@
   border-radius: var(--radius-xs, 6px);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--err, #ef4444);
+  color: var(--err);
   cursor: pointer;
 }
 .btn-danger:hover {
-  border-color: var(--err, #ef4444);
+  border-color: var(--err);
   background: var(--bg-hover);
 }
 
@@ -885,12 +885,12 @@
   background: var(--bg-panel);
 }
 .mcp-statusline.error {
-  color: var(--err, #ef4444);
-  border-color: var(--err, #ef4444);
+  color: var(--err);
+  border-color: var(--err);
 }
 .mcp-statusline.success {
-  color: #16a34a;
-  border-color: #16a34a;
+  color: var(--ok);
+  border-color: var(--ok);
 }
 .mcp-statusline.info {
   color: var(--text-2);
@@ -935,19 +935,19 @@
   background: var(--text-3);
 }
 .mcp-dot.ok {
-  background: #16a34a;
-  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
 }
 .mcp-dot.idle {
-  background: #f59e0b;
-  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-soft);
 }
 .mcp-dot.disabled {
-  background: #64748b;
+  background: var(--text-4);
 }
 .mcp-dot.error {
-  background: var(--err, #ef4444);
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
+  background: var(--err);
+  box-shadow: 0 0 0 3px var(--err-soft);
 }
 
 .mcp-server-info {

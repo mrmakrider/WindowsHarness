@@ -358,7 +358,297 @@ export class TavilySearchBackend {
 }
 
 /**
- * Executes web search adhering to configured provider, key pool, and fallback.
+ * Exa Semantic Search API Backend with Key Pool (`api.exa.ai/search`)
+ * Ported from Sanuu7/AndroidHarness ExaApiBackend (04568009).
+ */
+export class ExaSearchBackend {
+  constructor(pool) {
+    this.pool = pool instanceof SearchKeyPool ? pool : new SearchKeyPool(pool, 'exa');
+    this.label = 'Exa Search API';
+  }
+
+  async search({ query, count = 8, freshness = null, country = null, readPages = false, deep = false }) {
+    return this.pool.withFailover(async apiKey => {
+      const payload = {
+        query,
+        type: 'auto',
+        numResults: Math.min(Math.max(Number(count) || 8, 1), 100),
+        contents: {
+          highlights: { numSentences: 3, highlightsPerUrl: 1 },
+          ...(readPages || deep ? { text: { maxCharacters: 60000 } } : {}),
+        },
+      };
+      const sinceIso = freshnessToIsoDate(freshness);
+      if (sinceIso) payload.startPublishedDate = sinceIso;
+      if (country && /^[a-z]{2}$/i.test(String(country).trim())) {
+        payload.userLocation = String(country).trim().toUpperCase();
+      }
+
+      const res = await fetch('https://api.exa.ai/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = new Error(`Exa Search API HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      const json = await res.json();
+      const rawResults = Array.isArray(json.results) ? json.results : [];
+      const results = rawResults
+        .filter(r => r && r.url)
+        .map(r => {
+          const highlights = Array.isArray(r.highlights)
+            ? r.highlights.map(h => String(h || '').trim()).filter(Boolean).join(' ')
+            : '';
+          const snippet = highlights || r.summary || (r.text ? String(r.text).slice(0, 500) : '');
+          return {
+            title: r.title || r.url,
+            url: r.url,
+            snippet: String(snippet).slice(0, 600),
+            date: r.publishedDate ? String(r.publishedDate).slice(0, 10) : null,
+            ...(r.text && String(r.text).length > 400 ? { pageText: String(r.text) } : {}),
+          };
+        });
+      return { results, via: this.label };
+    });
+  }
+}
+
+/**
+ * Serper.dev Google Search API Backend with Key Pool (`google.serper.dev/search`)
+ */
+export class SerperSearchBackend {
+  constructor(pool) {
+    this.pool = pool instanceof SearchKeyPool ? pool : new SearchKeyPool(pool, 'serper');
+    this.label = 'Serper Search API';
+  }
+
+  async search({ query, count = 8, freshness = null, language = null, country = null }) {
+    return this.pool.withFailover(async apiKey => {
+      const tbsMap = { day: 'qdr:d', week: 'qdr:w', month: 'qdr:m', year: 'qdr:y' };
+      const payload = { q: query, num: Math.min(Math.max(Number(count) || 8, 1), 20) };
+      if (freshness && tbsMap[freshness]) payload.tbs = tbsMap[freshness];
+      if (language) payload.hl = String(language).trim();
+      if (country) payload.gl = String(country).trim().toLowerCase();
+
+      const res = await fetch('https://google.serper.dev/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-KEY': apiKey },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = new Error(`Serper Search API HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      const json = await res.json();
+      const results = (json.organic || []).map(r => ({
+        title: r.title || '',
+        url: r.link || '',
+        snippet: r.snippet || '',
+        date: r.date || null,
+      }));
+      return { results, via: this.label };
+    });
+  }
+}
+
+/**
+ * Linkup AI Search Backend with Key Pool (`api.linkup.so/v1/search`)
+ */
+export class LinkupSearchBackend {
+  constructor(pool) {
+    this.pool = pool instanceof SearchKeyPool ? pool : new SearchKeyPool(pool, 'linkup');
+    this.label = 'Linkup Search API';
+  }
+
+  async search({ query, count = 8, deep = false }) {
+    return this.pool.withFailover(async apiKey => {
+      const res = await fetch('https://api.linkup.so/v1/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          q: query,
+          depth: deep ? 'deep' : 'standard',
+          outputType: 'searchResults',
+          includeImages: false,
+        }),
+      });
+      if (!res.ok) {
+        const err = new Error(`Linkup Search API HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      const json = await res.json();
+      const results = (json.results || []).slice(0, count).map(r => ({
+        title: r.name || r.title || r.url || '',
+        url: r.url || '',
+        snippet: String(r.content || r.snippet || '').slice(0, 600),
+        date: null,
+      }));
+      return { results, via: this.label };
+    });
+  }
+}
+
+/**
+ * Jina Search Backend with Key Pool (`s.jina.ai`)
+ */
+export class JinaSearchBackend {
+  constructor(pool) {
+    this.pool = pool instanceof SearchKeyPool ? pool : new SearchKeyPool(pool, 'jina');
+    this.label = 'Jina Search API';
+  }
+
+  async search({ query, count = 8 }) {
+    return this.pool.withFailover(async apiKey => {
+      const res = await fetch(`https://s.jina.ai/?q=${encodeURIComponent(query)}`, {
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          'X-Respond-With': 'no-content',
+        },
+      });
+      if (!res.ok) {
+        const err = new Error(`Jina Search API HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      const json = await res.json();
+      const results = (json.data || []).slice(0, count).map(r => ({
+        title: r.title || r.url || '',
+        url: r.url || '',
+        snippet: String(r.description || r.content || '').slice(0, 600),
+        date: null,
+      }));
+      return { results, via: this.label };
+    });
+  }
+}
+
+/**
+ * LangSearch Backend with Key Pool (`api.langsearch.com/v1/web-search`)
+ */
+export class LangSearchBackend {
+  constructor(pool) {
+    this.pool = pool instanceof SearchKeyPool ? pool : new SearchKeyPool(pool, 'langsearch');
+    this.label = 'LangSearch API';
+  }
+
+  async search({ query, count = 8, freshness = null }) {
+    return this.pool.withFailover(async apiKey => {
+      const freshnessMap = { day: 'oneDay', week: 'oneWeek', month: 'oneMonth', year: 'oneYear' };
+      const res = await fetch('https://api.langsearch.com/v1/web-search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          query,
+          count: Math.min(Math.max(Number(count) || 8, 1), 25),
+          freshness: (freshness && freshnessMap[freshness]) || 'noLimit',
+          summary: false,
+        }),
+      });
+      if (!res.ok) {
+        const err = new Error(`LangSearch API HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      const json = await res.json();
+      const items = json?.data?.webPages?.value || json?.webPages?.value || [];
+      const results = items.map(r => ({
+        title: r.name || r.title || '',
+        url: r.url || '',
+        snippet: r.snippet || r.summary || '',
+        date: r.datePublished ? String(r.datePublished).slice(0, 10) : null,
+      }));
+      return { results, via: this.label };
+    });
+  }
+}
+
+/**
+ * Firecrawl Search Backend with Key Pool (`api.firecrawl.dev/v1/search`)
+ */
+export class FirecrawlSearchBackend {
+  constructor(pool) {
+    this.pool = pool instanceof SearchKeyPool ? pool : new SearchKeyPool(pool, 'firecrawl');
+    this.label = 'Firecrawl Search API';
+  }
+
+  async search({ query, count = 8 }) {
+    return this.pool.withFailover(async apiKey => {
+      const res = await fetch('https://api.firecrawl.dev/v1/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ query, limit: Math.min(Math.max(Number(count) || 8, 1), 20) }),
+      });
+      if (!res.ok) {
+        const err = new Error(`Firecrawl Search API HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      const json = await res.json();
+      const results = (json.data || []).map(r => ({
+        title: r.title || r.url || '',
+        url: r.url || '',
+        snippet: String(r.description || r.markdown || '').slice(0, 600),
+        date: null,
+      }));
+      return { results, via: this.label };
+    });
+  }
+}
+
+/**
+ * Marginalia Keyless Independent Search (`api.marginalia.nu`)
+ */
+export class MarginaliaSearchBackend {
+  constructor() {
+    this.label = 'Marginalia Search';
+  }
+
+  async search({ query, count = 8 }) {
+    const url = `https://api.marginalia.nu/public/search/${encodeURIComponent(query)}?count=${Math.min(Math.max(Number(count) || 8, 1), 20)}`;
+    const res = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'WindowsHarness/1.0' } });
+    if (!res.ok) {
+      const err = new Error(`Marginalia Search HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    const json = await res.json();
+    const results = (json.results || []).map(r => ({
+      title: r.title || r.url || '',
+      url: r.url || '',
+      snippet: r.description || '',
+      date: null,
+    }));
+    return { results, via: this.label };
+  }
+}
+
+function freshnessToIsoDate(freshness) {
+  if (!freshness) return null;
+  const days = { day: 1, week: 7, month: 30, year: 365 }[String(freshness).toLowerCase()];
+  if (!days) return null;
+  const d = new Date(Date.now() - days * 86400000);
+  return `${d.toISOString().slice(0, 10)}T00:00:00.000Z`;
+}
+
+const KEYED_BACKEND_ORDER = [
+  ['brave', BraveSearchBackend],
+  ['tavily', TavilySearchBackend],
+  ['serper', SerperSearchBackend],
+  ['linkup', LinkupSearchBackend],
+  ['exa', ExaSearchBackend],
+  ['jina', JinaSearchBackend],
+  ['langsearch', LangSearchBackend],
+  ['firecrawl', FirecrawlSearchBackend],
+];
+
+/**
+ * Executes web search adhering to configured provider, key pool, and multi-provider fallback.
  */
 export async function executeWebSearch(args, configManager) {
   const query = (args?.query || '').trim();
@@ -374,6 +664,8 @@ export async function executeWebSearch(args, configManager) {
     freshness: args.freshness || null,
     language: args.language || null,
     country: args.country || null,
+    readPages: Boolean(args.readPages),
+    deep: Boolean(args.deep),
   };
 
   const settings = configManager ? configManager.getSettings() : {};
@@ -381,62 +673,61 @@ export async function executeWebSearch(args, configManager) {
   const searchKeys = settings.searchKeys || {};
 
   const keyless = new KeylessSearchBackend();
+  const errors = [];
 
-  if (provider === 'brave') {
-    const braveKeys = searchKeys.brave || [];
-    const pool = new SearchKeyPool(braveKeys, 'brave');
-    if (pool.hasKeys()) {
+  const tryKeyedProvider = async (provId, BackendClass) => {
+    const keys = searchKeys[provId] || [];
+    const pool = new SearchKeyPool(keys, provId);
+    if (!pool.hasKeys()) return null;
+    const backend = new BackendClass(pool);
+    const outcome = await backend.search(options);
+    return {
+      query,
+      results: outcome.results,
+      via: outcome.via,
+      note: outcome.results.length === 0 ? `${provId} returned 0 results.` : null,
+    };
+  };
+
+  if (provider === 'marginalia') {
+    try {
+      const mOutcome = await new MarginaliaSearchBackend().search(options);
+      if (mOutcome.results.length > 0) return { query, results: mOutcome.results, via: mOutcome.via };
+      errors.push('marginalia: 0 results');
+    } catch (err) {
+      errors.push(`marginalia: ${err.message}`);
+    }
+  } else if (provider === 'auto') {
+    for (const [provId, BackendClass] of KEYED_BACKEND_ORDER) {
       try {
-        const backend = new BraveSearchBackend(pool);
-        const outcome = await backend.search(options);
-        return {
-          query,
-          results: outcome.results,
-          via: outcome.via,
-          note: outcome.results.length === 0 ? 'Brave returned 0 results.' : null,
-        };
+        const res = await tryKeyedProvider(provId, BackendClass);
+        if (res && res.results.length > 0) return res;
       } catch (err) {
-        console.warn('Brave search API pool exhausted/failed, falling back to keyless:', err.message);
-        const fallback = await keyless.search(options);
-        return {
-          query,
-          results: fallback.results,
-          via: `${fallback.via} (fallback)`,
-          note: `Brave Search API failed (${err.message}); automatically fell back to keyless search.`,
-        };
+        errors.push(`${provId}: ${err.message}`);
       }
     }
-  } else if (provider === 'tavily') {
-    const tavilyKeys = searchKeys.tavily || [];
-    const pool = new SearchKeyPool(tavilyKeys, 'tavily');
-    if (pool.hasKeys()) {
+  } else {
+    const match = KEYED_BACKEND_ORDER.find(([id]) => id === provider);
+    if (match) {
+      const [provId, BackendClass] = match;
       try {
-        const backend = new TavilySearchBackend(pool);
-        const outcome = await backend.search(options);
-        return {
-          query,
-          results: outcome.results,
-          via: outcome.via,
-          note: outcome.results.length === 0 ? 'Tavily returned 0 results.' : null,
-        };
+        const res = await tryKeyedProvider(provId, BackendClass);
+        if (res && res.results.length > 0) return res;
+        if (res) errors.push(`${provId}: 0 results`);
       } catch (err) {
-        console.warn('Tavily search API pool exhausted/failed, falling back to keyless:', err.message);
-        const fallback = await keyless.search(options);
-        return {
-          query,
-          results: fallback.results,
-          via: `${fallback.via} (fallback)`,
-          note: `Tavily Search API failed (${err.message}); automatically fell back to keyless search.`,
-        };
+        console.warn(`${provId} search API pool exhausted/failed, falling back:`, err.message);
+        const failLabel = provId === 'brave' ? 'Brave Search API failed' : `${provId} failed`;
+        errors.push(`${failLabel}: ${err.message}`);
       }
     }
   }
 
-  // Keyless default
+  // Keyless fallback / default
   const outcome = await keyless.search(options);
   return {
     query,
     results: outcome.results,
-    via: outcome.via,
+    via: errors.length ? `${outcome.via} (fallback)` : outcome.via,
+    ...(errors.length ? { note: `Fallback after: ${errors.join('; ')}` } : {}),
   };
 }

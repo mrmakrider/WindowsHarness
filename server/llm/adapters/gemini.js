@@ -111,6 +111,10 @@ export class GeminiProvider extends LlmProvider {
         temperature: 0.2,
       },
     };
+    const configuredMax = Number(config.maxTokens);
+    if (!Number.isNaN(configuredMax) && configuredMax > 0) {
+      body.generationConfig.maxOutputTokens = configuredMax;
+    }
 
     if (systemPrompt) {
       body.systemInstruction = {
@@ -160,70 +164,104 @@ export class GeminiProvider extends LlmProvider {
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let lastThoughtSignature = null;
+    let finishReason = null;
+
+    const processLine = line => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const jsonStr = trimmed.slice(5).trim();
+      if (!jsonStr) return;
+
+      let payload;
+      try {
+        payload = JSON.parse(jsonStr);
+      } catch {
+        return;
+      }
+
+      if (payload.error) {
+        const msg = payload.error.message || JSON.stringify(payload.error);
+        throw new Error(`Gemini stream error: ${msg}`);
+      }
+
+      if (payload.usageMetadata) {
+        onEvent({
+          type: 'usage',
+          inputTokens: payload.usageMetadata.promptTokenCount || 0,
+          outputTokens: payload.usageMetadata.candidatesTokenCount || 0,
+          totalTokens: payload.usageMetadata.totalTokenCount || 0,
+        });
+      }
+
+      const candidate = payload.candidates?.[0];
+      if (candidate?.finishReason) {
+        finishReason = candidate.finishReason;
+      }
+      const candSig =
+        candidate?.thoughtSignature ??
+        candidate?.thought_signature ??
+        candidate?.content?.thoughtSignature ??
+        candidate?.content?.thought_signature ??
+        null;
+      if (candSig) lastThoughtSignature = candSig;
+
+      if (candidate?.content?.parts) {
+        for (const part of candidate.content.parts) {
+          const partSig =
+            part.thoughtSignature ??
+            part.thought_signature ??
+            part.functionCall?.thoughtSignature ??
+            part.functionCall?.thought_signature ??
+            null;
+          if (partSig) lastThoughtSignature = partSig;
+
+          if (part.text) {
+            if (part.thought) {
+              onEvent({ type: 'thinking', delta: part.text });
+            } else {
+              onEvent({ type: 'text', delta: part.text });
+            }
+          }
+          if (part.functionCall) {
+            // Gemini 2.5+ / 3.x (thinking) requires us to echo back the model's
+            // thoughtSignature on functionCall parts when resubmitting history.
+            // In parallel function calls, Gemini attaches thoughtSignature to the
+            // first call part; propagate lastThoughtSignature across all calls in the turn.
+            const thoughtSignature = partSig || lastThoughtSignature || undefined;
+            onEvent({
+              type: 'tool_call',
+              call: {
+                id: `call_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+                name: part.functionCall.name,
+                arguments: part.functionCall.args || {},
+                ...(thoughtSignature ? { thoughtSignature } : {}),
+              },
+            });
+          }
+        }
+      }
+    };
 
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          for (const rem of buffer.split('\n')) {
+            processLine(rem);
+          }
+        }
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() || '';
 
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const jsonStr = trimmed.slice(5).trim();
-        if (!jsonStr) continue;
-
-        try {
-          const payload = JSON.parse(jsonStr);
-          const candidate = payload.candidates?.[0];
-          const candSig =
-            candidate?.thoughtSignature ??
-            candidate?.thought_signature ??
-            candidate?.content?.thoughtSignature ??
-            candidate?.content?.thought_signature ??
-            null;
-          if (candSig) lastThoughtSignature = candSig;
-
-          if (candidate?.content?.parts) {
-            for (const part of candidate.content.parts) {
-              const partSig =
-                part.thoughtSignature ??
-                part.thought_signature ??
-                part.functionCall?.thoughtSignature ??
-                part.functionCall?.thought_signature ??
-                null;
-              if (partSig) lastThoughtSignature = partSig;
-
-              if (part.text) {
-                if (part.thought) {
-                  onEvent({ type: 'thinking', delta: part.text });
-                } else {
-                  onEvent({ type: 'text', delta: part.text });
-                }
-              }
-              if (part.functionCall) {
-                // Gemini 2.5+ / 3.x (thinking) requires us to echo back the model's
-                // thoughtSignature on functionCall parts when resubmitting history.
-                // In parallel function calls, Gemini attaches thoughtSignature to the
-                // first call part; propagate lastThoughtSignature across all calls in the turn.
-                const thoughtSignature = partSig || lastThoughtSignature || undefined;
-                onEvent({
-                  type: 'tool_call',
-                  call: {
-                    id: `call_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-                    name: part.functionCall.name,
-                    arguments: part.functionCall.args || {},
-                    ...(thoughtSignature ? { thoughtSignature } : {}),
-                  },
-                });
-              }
-            }
-          }
-        } catch {
-          // ignore
-        }
+        processLine(line);
       }
     }
+
+    onEvent({ type: 'done', finishReason });
   }
 }

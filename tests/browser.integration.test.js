@@ -404,3 +404,75 @@ test('a link that opens a popup (target=_blank) auto-activates the popup page', 
     server.close();
   }
 });
+
+test('headless Edge: human-like hover, right-click, double-click, drag, and mouse wheel', async t => {
+  if (!edgeAvailable()) return t.skip('Microsoft Edge / Chrome not installed');
+  const ctrl = new BrowserController();
+  const server = await startFixtureServer();
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const html = `<!doctype html><title>MouseLab</title><body>
+    <div id="menu" onmouseenter="document.getElementById('submenu').style.display='inline-block'" style="display:inline-block;padding:10px;border:1px solid #000;">Menu Trigger</div>
+    <button id="submenu" style="display:none;" onclick="document.getElementById('out').textContent='HOVER_CLICKED'">SubItem</button>
+    <div id="target" oncontextmenu="event.preventDefault();this.dataset.ctx='1'" ondblclick="this.dataset.dbl='1'" style="width:120px;height:40px;border:1px solid #333;margin-top:10px;" tabindex="0">Target Box</div>
+    <div id="dragSrc" role="slider" style="width:60px;height:30px;background:#ccc;margin-top:10px;">DragMe</div>
+    <canvas id="pad" width="200" height="100" style="border:1px solid #666;display:block;margin-top:10px;"></canvas>
+    <div id="out">init</div>
+    <script>
+      window.dragEvents = [];
+      const src = document.getElementById('dragSrc');
+      src.addEventListener('mousedown', () => window.dragEvents.push('down'));
+      document.addEventListener('mousemove', () => { if (window.dragEvents.includes('down')) window.dragEvents.push('move'); });
+      document.addEventListener('mouseup', () => { if (window.dragEvents.includes('down')) window.dragEvents.push('up'); });
+      window.wheelTotal = 0;
+      document.getElementById('pad').addEventListener('wheel', e => { window.wheelTotal += e.deltaY; }, { passive: true });
+    </script>
+  </body>`;
+  try {
+    server.removeAllListeners('request');
+    server.on('request', (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      res.end(html);
+    });
+
+    await ctrl.navigate(base);
+    // 1. Hover reveals submenu button in interactiveElements
+    const menuEl = ctrl.latestState.interactiveElements.find(e => e.text.includes('Menu Trigger'));
+    assert.ok(menuEl, 'onmouseenter menu trigger should be captured in interactiveElements');
+    const hov = await ctrl.hover({ id: menuEl.id });
+    assert.equal(hov.success, true);
+    const subEl = ctrl.latestState.interactiveElements.find(e => e.text.includes('SubItem'));
+    assert.ok(subEl, 'hovered submenu button should become visible and indexed');
+    await ctrl.click({ id: subEl.id });
+    const out = await ctrl.evalCode({ code: `document.getElementById('out').textContent` });
+    assert.equal(out.result, 'HOVER_CLICKED');
+
+    // 2. Right-click + double-click on target box
+    const boxEl = ctrl.latestState.interactiveElements.find(e => e.text.includes('Target Box'));
+    assert.ok(boxEl, 'target box should be captured');
+    await ctrl.click({ id: boxEl.id, button: 'right' });
+    await ctrl.click({ id: boxEl.id, clickCount: 2 });
+    const flags = await ctrl.evalCode({
+      code: `({ ctx: document.getElementById('target').dataset.ctx, dbl: document.getElementById('target').dataset.dbl })`,
+    });
+    assert.deepEqual(JSON.parse(flags.result), { ctx: '1', dbl: '1' });
+
+    // 3. Drag element by ID to coordinates
+    const dragEl = ctrl.latestState.interactiveElements.find(e => e.text.includes('DragMe'));
+    assert.ok(dragEl, 'draggable element should be captured');
+    const dragRes = await ctrl.drag({ fromId: dragEl.id, toX: 300, toY: 220, steps: 10, durationMs: 60 });
+    assert.equal(dragRes.success, true);
+    const dragEvs = await ctrl.evalCode({ code: `window.dragEvents` });
+    const parsedDrag = JSON.parse(dragEvs.result);
+    assert.ok(parsedDrag.includes('down') && parsedDrag.includes('move') && parsedDrag.includes('up'));
+
+    // 4. Real mouse wheel event on <canvas>
+    const canvasEl = ctrl.latestState.interactiveElements.find(e => e.tag === 'canvas');
+    assert.ok(canvasEl, 'canvas element should be captured');
+    await ctrl.mouseWheel({ x: canvasEl.x, y: canvasEl.y, deltaY: 180 });
+    const wheelRes = await ctrl.evalCode({ code: `window.wheelTotal` });
+    assert.ok(Number(wheelRes.result) > 0, `expected positive wheel deltaY on canvas, got ${wheelRes.result}`);
+  } finally {
+    await ctrl.close();
+    server.close();
+  }
+});

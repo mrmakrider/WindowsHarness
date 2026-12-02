@@ -76,7 +76,7 @@
     position: fixed;
     inset: 0;
     z-index: 199;
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--modal-backdrop, var(--bg-glass-strong));
     backdrop-filter: blur(2px);
     opacity: 0;
     pointer-events: none;
@@ -187,8 +187,8 @@
 }
 .welcome-card .chip-btn:hover {
   transform: translateY(-2px);
-  border-color: rgba(79, 140, 255, 0.4);
-  box-shadow: 0 4px 12px rgba(79, 140, 255, 0.18);
+  border-color: var(--border-focus);
+  box-shadow: var(--shadow-2);
 }
 
 /* ── 6. Button Micro-Interactions & Hover Polish ───────────── */
@@ -223,20 +223,18 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--border-strong);
   border-radius: 10px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--border-input);
 }
-.chat-messages {
-  scroll-behavior: smooth;
-}
+.chat-messages { /* auto-scroll must snap; see chat.css */ }
 .chat-messages::-webkit-scrollbar-thumb {
-  background: rgba(79, 140, 255, 0.22);
+  background: var(--accent-soft);
 }
 .chat-messages::-webkit-scrollbar-thumb:hover {
-  background: rgba(79, 140, 255, 0.38);
+  background: var(--border-focus);
 }
 
 /* ── 8. Context Gauge Color Coding ─────────────────────────── */
@@ -250,7 +248,7 @@
 .gauge-bar-track {
   height: 5px;
   border-radius: 5px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--border-color);
   overflow: hidden;
 }
 .gauge-bar-fill {
@@ -425,7 +423,7 @@ textarea:focus:not(:focus-visible) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.65);
+  background: var(--modal-backdrop, var(--bg-glass-strong));
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   animation: modalFadeIn 0.16s ease;
@@ -477,7 +475,7 @@ textarea:focus:not(:focus-visible) {
   border-radius: var(--radius-xs);
   border: 1px solid var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--text-on-accent, var(--accentText, var(--text-1)));
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -599,19 +597,19 @@ textarea:focus:not(:focus-visible) {
   min-width: max-content;
 }
 .diff-add {
-  background: rgba(16, 185, 129, 0.08);
-  color: #6ee7b7;
+  background: var(--diff-add-bg, var(--ok-soft));
+  color: var(--diff-add-text, var(--ok));
 }
 .diff-del {
-  background: rgba(244, 63, 94, 0.08);
-  color: #fda4af;
+  background: var(--diff-del-bg, var(--err-soft));
+  color: var(--diff-del-text, var(--err));
 }
 .diff-context {
   color: var(--text-2);
 }
 .diff-hunk {
   color: var(--accent-2);
-  background: rgba(99, 102, 241, 0.06);
+  background: var(--diff-hunk-bg, var(--accent-soft));
 }
 .diff-hunk-header {
   padding: 4px 14px;

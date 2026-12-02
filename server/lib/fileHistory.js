@@ -25,7 +25,11 @@ function sha256(buf) {
 }
 
 export class FileHistory {
-  constructor({ dataDir = path.join(process.cwd(), '.harness-data'), maxPerFile = MAX_PER_FILE, maxTotal = MAX_TOTAL } = {}) {
+  constructor({
+    dataDir = path.join(process.cwd(), '.harness-data'),
+    maxPerFile = MAX_PER_FILE,
+    maxTotal = MAX_TOTAL,
+  } = {}) {
     this.root = path.join(dataDir, 'file-history');
     this.snapDir = path.join(this.root, 'snapshots');
     this.indexFile = path.join(this.root, 'index.json');
@@ -70,7 +74,7 @@ export class FileHistory {
       const buf = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
       snapshotSha = sha256(buf);
       // Skip writing a snapshot blob if we already have this exact content.
-      const existing = (this.index.byFile[fileKey] || []).find((e) => e.sha === snapshotSha);
+      const existing = (this.index.byFile[fileKey] || []).find(e => e.sha === snapshotSha);
       if (!existing) {
         fs.mkdirSync(this.snapDir, { recursive: true });
         fs.writeFileSync(path.join(this.snapDir, `${snapshotSha}.gz`), gzipSync(buf));
@@ -134,7 +138,7 @@ export class FileHistory {
     this._ensureLoaded();
     const fileKey = path.resolve(absPath);
     const list = this.index.byFile[fileKey] || [];
-    const target = list.find((e) => (sha && e.sha === sha) || (ts && e.ts === ts));
+    const target = list.find(e => (sha && e.sha === sha) || (ts && e.ts === ts));
     if (!target) {
       return { success: false, error: 'No snapshot matches that file/sha/timestamp.' };
     }
@@ -153,7 +157,7 @@ export class FileHistory {
     // baseline. We compare the CURRENT file's hash against the snapshot we are
     // restoring FROM isn't directly possible; instead compare against the entry
     // immediately after the target (the state that would otherwise be current).
-    const idx = list.findIndex((e) => e === target);
+    const idx = list.findIndex(e => e === target);
     const next = list[idx + 1]; // older entry = state before this snapshot
 
     // Basic guard: if the file on disk doesn't match ANY known snapshot, it was
@@ -163,7 +167,7 @@ export class FileHistory {
       if (fs.existsSync(fileKey)) currentHash = sha256(fs.readFileSync(fileKey));
     } catch {}
 
-    const onDiskMatchesAPast = list.some((e) => e.sha && e.sha === currentHash);
+    const onDiskMatchesAPast = list.some(e => e.sha && e.sha === currentHash);
     if (currentHash !== null && next && next.sha && currentHash !== next.sha && !onDiskMatchesAPast) {
       return {
         success: false,

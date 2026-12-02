@@ -77,7 +77,9 @@ export function createApiClient({
       if (res.status === 401 && typeof onUnauthorized === 'function') {
         try {
           onUnauthorized({ status: res.status, path });
-        } catch { /* observer must not mask the real error */ }
+        } catch {
+          /* observer must not mask the real error */
+        }
       }
       throw new ApiError(`HTTP ${res.status} ${method} ${path}`, {
         status: res.status,

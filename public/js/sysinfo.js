@@ -196,14 +196,71 @@ function setupDoctor() {
   if (overviewBtn) overviewBtn.onclick = loadCapabilityOverview;
   const scanStorageBtn = document.getElementById('scanStorageBtn');
   if (scanStorageBtn) scanStorageBtn.onclick = () => runStorageInventory(true);
+  const kindEl = document.getElementById('autoKind');
+  const everyEl = document.getElementById('autoEvery');
+  const syncAutomationInput = () => {
+    if (!kindEl || !everyEl) return;
+    if (kindEl.value === 'daily') {
+      everyEl.type = 'time';
+      everyEl.removeAttribute('min');
+      everyEl.step = '60';
+      if (!/^\d{2}:\d{2}$/.test(everyEl.value)) everyEl.value = '09:00';
+      everyEl.title = 'Time of day (HH:MM)';
+    } else {
+      everyEl.type = 'number';
+      everyEl.min = '1000';
+      everyEl.step = '1000';
+      if (!Number(everyEl.value) || /^\d{2}:\d{2}$/.test(everyEl.value)) everyEl.value = '60000';
+      everyEl.title = 'Interval in milliseconds (e.g. 60000)';
+    }
+  };
+  if (kindEl) {
+    kindEl.onchange = syncAutomationInput;
+    syncAutomationInput();
+  }
   const addBtn = document.getElementById('autoAddBtn');
   if (addBtn) addBtn.onclick = addAutomation;
+  const planBtn = document.getElementById('autoPlanBtn');
+  if (planBtn) planBtn.onclick = planAutomationFromNaturalLanguage;
   renderAutomations();
+}
+
+async function planAutomationFromNaturalLanguage() {
+  const inputEl = document.getElementById('autoPlanInput');
+  const instruction = inputEl?.value.trim();
+  if (!instruction) {
+    showToast('Enter a schedule description (e.g. "every weekday at 9am")', 'warning');
+    return;
+  }
+  try {
+    const res = await fetch('/api/automations/plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instruction }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not parse schedule');
+    const s = data.schedule;
+    const kindEl = document.getElementById('autoKind');
+    const everyEl = document.getElementById('autoEvery');
+    if (kindEl) kindEl.value = s.kind || 'daily';
+    if (everyEl) {
+      if (s.kind === 'cron') everyEl.value = s.cron;
+      else if (s.kind === 'daily') everyEl.value = s.at || '09:00';
+      else if (s.kind === 'hourly') everyEl.value = String(s.everyHours || 1);
+      else everyEl.value = String(s.everyMs || 60000);
+    }
+    showToast(`Planned schedule: ${s.summary || s.kind}`, 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 function automationKindLabel(s) {
   if (!s) return '';
   if (s.kind === 'daily') return `daily @ ${escapeHtml(s.at)}`;
+  if (s.kind === 'hourly') return `every ${s.everyHours || 1}h`;
+  if (s.kind === 'cron') return `cron (${escapeHtml(s.cron)})`;
   if (s.kind === 'once') return `once @ ${new Date(s.at).toLocaleString()}`;
   return `every ${Math.round((s.everyMs || 0) / 1000)}s`;
 }
@@ -229,7 +286,7 @@ async function renderAutomations() {
               · next: ${a.nextRunAt ? new Date(a.nextRunAt).toLocaleString() : '—'}
             </div>
           </div>
-          <button class="btn-text-action danger" onclick="deleteAutomation(${JSON.stringify(a.id)})">Delete</button>
+          <button class="btn-text-action danger" data-action="delete-automation" data-id="${escapeHtml(String(a.id))}">Delete</button>
         </div>`,
       )
       .join('');
@@ -249,10 +306,15 @@ async function addAutomation() {
     return;
   }
   const kind = kindEl.value;
+  const rawVal = everyEl.value.trim();
   const schedule =
     kind === 'daily'
-      ? { kind: 'daily', at: everyEl.value.trim() || '09:00' }
-      : { kind: 'interval', everyMs: Math.max(1000, Number(everyEl.value) || 60000) };
+      ? { kind: 'daily', at: rawVal || '09:00' }
+      : kind === 'hourly'
+        ? { kind: 'hourly', everyHours: Math.max(1, Number(rawVal) || 1), everyMs: Math.max(1, Number(rawVal) || 1) * 3600000 }
+        : kind === 'cron'
+          ? { kind: 'cron', cron: rawVal || '0 9 * * 1-5' }
+          : { kind: 'interval', everyMs: Math.max(1000, Number(rawVal) || 60000) };
   const name = nameEl.value.trim() || 'Automation';
   try {
     const res = await fetch('/api/automations', {
@@ -309,12 +371,12 @@ async function loadCapabilityOverview() {
     out.innerHTML = `
       <div style="display:grid; grid-template-columns:1fr; gap:10px; margin-top:12px;">
         <div style="display:flex; flex-wrap:wrap; gap:10px;">
-          <div class="stats-pill">Node ${d.nodeVersion}</div>
-          <div class="stats-pill">Workspace: ${d.workspace}</div>
-          <div class="stats-pill">Branch: ${br} (${clean})</div>
-          ${sys.cpuCount ? `<div class="stats-pill">CPU ${sys.cpuCount} cores</div>` : ''}
-          ${sys.totalMemoryGB ? `<div class="stats-pill">RAM ${sys.totalMemoryGB} GB</div>` : ''}
-          <div class="stats-pill">Sessions: ${d.sessionsCount ?? 'n/a'}</div>
+          <div class="stats-pill">Node ${escapeHtml(d.nodeVersion || '')}</div>
+          <div class="stats-pill">Workspace: ${escapeHtml(d.workspace || '')}</div>
+          <div class="stats-pill">Branch: ${escapeHtml(br)} (${escapeHtml(clean)})</div>
+          ${sys.cpuCount ? `<div class="stats-pill">CPU ${escapeHtml(String(sys.cpuCount))} cores</div>` : ''}
+          ${sys.totalMemoryGB ? `<div class="stats-pill">RAM ${escapeHtml(String(sys.totalMemoryGB))} GB</div>` : ''}
+          <div class="stats-pill">Sessions: ${escapeHtml(String(d.sessionsCount ?? 'n/a'))}</div>
         </div>
 
         <div>
@@ -358,16 +420,16 @@ async function runDoctorDiagnostics() {
       const isOk = c.status === 'OK' || c.exists;
       html += `
         <tr style="border-bottom:1px solid var(--border-color); font-size:13px;">
-          <td style="padding:8px; font-weight:600; text-transform:capitalize;">${key}</td>
-          <td style="padding:8px; color:${isOk ? 'var(--success)' : 'var(--danger)'};">${isOk ? '✓ PASS' : '✗ ' + (c.status || 'FAIL')}</td>
-          <td style="padding:8px; font-family:var(--font-mono); font-size:12px; color:var(--text-muted);">${c.version || c.path || c.error || ''}</td>
+          <td style="padding:8px; font-weight:600; text-transform:capitalize;">${escapeHtml(key)}</td>
+          <td style="padding:8px; color:${isOk ? 'var(--success)' : 'var(--danger)'};">${isOk ? '✓ PASS' : '✗ ' + escapeHtml(c.status || 'FAIL')}</td>
+          <td style="padding:8px; font-family:var(--font-mono); font-size:12px; color:var(--text-muted);">${escapeHtml(c.version || c.path || c.error || '')}</td>
         </tr>
       `;
     }
     html += `</table>`;
     out.innerHTML = html;
   } catch (err) {
-    out.innerHTML = `<div style="color:var(--danger)">Doctor execution failed: ${err.message}</div>`;
+    out.innerHTML = `<div style="color:var(--danger)">Doctor execution failed: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -586,11 +648,12 @@ async function executeStorageCleanup() {
     return;
   }
 
-  if (
-    !confirm(
-      `Are you sure you want to clean ${ids.length} selected storage candidate(s)? This will permanently delete the specified cache or scratch files.`,
-    )
-  ) {
+  const msg = `Are you sure you want to clean ${ids.length} selected storage candidate(s)? This will permanently delete the specified cache or scratch files.`;
+  const confirmed =
+    typeof showConfirm === 'function'
+      ? await showConfirm(msg, { title: 'Clean Storage', okText: 'Clean Selected', danger: true })
+      : confirm(msg);
+  if (!confirmed) {
     return;
   }
 

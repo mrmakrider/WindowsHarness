@@ -26,14 +26,18 @@ export function steerConversation(conversationType, prompt) {
 
   switch (conversationType) {
     case 'image':
-      return `Use the 'generate_image' tool to create the image requested by the user: "${text}". Return the generated file path and preview.`;
+      return `Use the 'generate_image' tool to create the image requested by the user: "${text}". Leave 'model' and 'provider' omitted unless the user explicitly named one so their configured Image Studio settings are used. Return the generated file path and preview.`;
     case 'video':
-      return `Use the 'generate_video' tool to create the video clip requested by the user: "${text}". Return the generated video file path and preview.`;
+      return `Use the 'generate_video' tool to create the video clip requested by the user: "${text}". Leave 'model' and 'provider' omitted unless the user explicitly named one so their configured Video Studio settings are used. Return the generated video file path and preview.`;
+    case 'audio':
+      return `The user is in Audio mode for: "${text}". Respond cleanly or generate/synthesize the requested spoken audio script without extra markdown clutter.`;
     case 'auto': {
       const imgMatch = text.match(IMAGE_RE) || text.match(IMAGE_RE2);
       const vidMatch = text.match(VIDEO_RE);
-      if (imgMatch) return `Use the 'generate_image' tool to generate: "${imgMatch[1]}". Present the generated image file clearly.`;
-      if (vidMatch) return `Use the 'generate_video' tool to generate video: "${vidMatch[1]}". Present the generated video file clearly.`;
+      if (imgMatch)
+        return `Use the 'generate_image' tool to generate: "${imgMatch[1]}". Leave 'model' and 'provider' omitted unless the user explicitly named one. Present the generated image file clearly.`;
+      if (vidMatch)
+        return `Use the 'generate_video' tool to generate video: "${vidMatch[1]}". Leave 'model' and 'provider' omitted unless the user explicitly named one. Present the generated video file clearly.`;
       return text;
     }
     default:

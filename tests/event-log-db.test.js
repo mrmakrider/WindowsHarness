@@ -27,11 +27,20 @@ test('latest returns newest-first and honors limit + beforeId', async () => {
   const ids = [];
   for (let i = 1; i <= 5; i++) ids.push(await db.append('events', { n: i }));
   const top3 = await db.latest('events', { limit: 3 });
-  assert.deepEqual(top3.map(r => r.n), [5, 4, 3]);
+  assert.deepEqual(
+    top3.map(r => r.n),
+    [5, 4, 3],
+  );
   const before4 = await db.latest('events', { beforeId: ids[3] }); // before n=4
-  assert.deepEqual(before4.map(r => r.n), [3, 2, 1]);
+  assert.deepEqual(
+    before4.map(r => r.n),
+    [3, 2, 1],
+  );
   const all = await db.all('events');
-  assert.deepEqual(all.map(r => r.n), [5, 4, 3, 2, 1]);
+  assert.deepEqual(
+    all.map(r => r.n),
+    [5, 4, 3, 2, 1],
+  );
 });
 
 test('defaultLimit applies when omitted', async () => {
@@ -39,7 +48,10 @@ test('defaultLimit applies when omitted', async () => {
   await db.init();
   for (let i = 1; i <= 4; i++) await db.append('events', { n: i });
   const top = await db.latest('events');
-  assert.deepEqual(top.map(r => r.n), [4, 3]);
+  assert.deepEqual(
+    top.map(r => r.n),
+    [4, 3],
+  );
 });
 
 test('where filters by predicate, newest-first', async () => {

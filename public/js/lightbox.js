@@ -1,13 +1,73 @@
 // Global Image Lightbox Controls
 let currentLightboxZoom = 1;
 
-function openImageLightbox(src, title) {
+let currentLightboxSrc = '';
+let activeLightboxList = [];
+let activeLightboxIndex = -1;
+
+function normalizeLightboxUrl(raw) {
+  if (!raw) return '';
+  try {
+    const u = new URL(String(raw), window.location.origin);
+    return u.origin === window.location.origin ? u.pathname + u.search : u.href;
+  } catch {
+    return String(raw).trim();
+  }
+}
+
+function findLightboxIndex(list, src) {
+  if (!Array.isArray(list) || list.length === 0 || !src) return -1;
+  const targetNorm = normalizeLightboxUrl(src);
+  return list.findIndex(item => item && (item.src === src || normalizeLightboxUrl(item.src) === targetNorm));
+}
+
+function updateLightboxNavControls() {
+  const prevBtn = document.getElementById('lightboxPrevBtn');
+  const nextBtn = document.getElementById('lightboxNextBtn');
+  const counterEl = document.getElementById('lightboxCounter');
+  const total = activeLightboxList.length;
+  const hasMultiple = total > 1;
+
+  if (prevBtn) prevBtn.classList.toggle('hidden', !hasMultiple);
+  if (nextBtn) nextBtn.classList.toggle('hidden', !hasMultiple);
+
+  if (counterEl) {
+    if (total > 1 && activeLightboxIndex >= 0) {
+      counterEl.textContent = `${activeLightboxIndex + 1} / ${total}`;
+      counterEl.classList.remove('hidden');
+    } else {
+      counterEl.textContent = '';
+      counterEl.classList.add('hidden');
+    }
+  }
+}
+
+function openImageLightbox(src, title, opts = {}) {
   const modal = document.getElementById('imageLightboxModal');
   const img = document.getElementById('lightboxImg');
   const titleEl = document.getElementById('lightboxTitle');
   const downloadBtn = document.getElementById('lightboxDownloadBtn');
   if (!modal || !img) return;
 
+  if (Array.isArray(opts.items) && opts.items.length > 0) {
+    activeLightboxList = opts.items;
+    activeLightboxIndex =
+      typeof opts.index === 'number' && opts.index >= 0 && opts.index < activeLightboxList.length
+        ? opts.index
+        : findLightboxIndex(activeLightboxList, src);
+  } else if (opts.preserveList && activeLightboxList.length > 0) {
+    activeLightboxIndex =
+      typeof opts.index === 'number' && opts.index >= 0 && opts.index < activeLightboxList.length
+        ? opts.index
+        : findLightboxIndex(activeLightboxList, src);
+  } else {
+    const defaultList = galleryImagesCache.length ? galleryImagesCache : collectChatImages();
+    activeLightboxList = defaultList.length ? defaultList : [{ src, fileName: title || 'Image Preview' }];
+    const idx = findLightboxIndex(activeLightboxList, src);
+    activeLightboxIndex = idx !== -1 ? idx : 0;
+  }
+
+  currentLightboxSrc = src;
   img.src = src;
   currentLightboxZoom = 1;
   img.style.transform = 'scale(1)';
@@ -15,11 +75,37 @@ function openImageLightbox(src, title) {
   if (titleEl) titleEl.textContent = title || 'Image Preview';
   if (downloadBtn) {
     downloadBtn.href = src;
-    downloadBtn.download = (title || 'image').replace(/[^a-zA-Z0-9_-]/g, '_');
+    downloadBtn.download = (title || 'image').replace(/[^a-zA-Z0-9._-]/g, '_');
   }
 
+  updateLightboxNavControls();
   modal.classList.remove('hidden');
   document.body.style.overflow = 'hidden';
+}
+
+function stepImageLightbox(dir) {
+  const modal = document.getElementById('imageLightboxModal');
+  if (!modal || modal.classList.contains('hidden')) return;
+  const list =
+    activeLightboxList.length > 0
+      ? activeLightboxList
+      : galleryImagesCache.length
+        ? galleryImagesCache
+        : collectChatImages();
+  if (!list.length) return;
+  if (activeLightboxList.length === 0) activeLightboxList = list;
+  const idx =
+    activeLightboxIndex >= 0 && activeLightboxIndex < list.length
+      ? activeLightboxIndex
+      : findLightboxIndex(list, currentLightboxSrc);
+  const nextIdx = idx === -1 ? 0 : (idx + dir + list.length) % list.length;
+  const next = list[nextIdx];
+  if (next) {
+    openImageLightbox(next.src, next.fileName || next.name || next.title || next.alt || 'Image Preview', {
+      preserveList: true,
+      index: nextIdx,
+    });
+  }
 }
 
 function closeImageLightbox() {
@@ -44,11 +130,34 @@ function resetLightboxZoom() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('lightboxPrevBtn')?.addEventListener('click', () => stepImageLightbox(-1));
+  document.getElementById('lightboxNextBtn')?.addEventListener('click', () => stepImageLightbox(1));
   document.getElementById('lightboxZoomInBtn')?.addEventListener('click', () => zoomLightbox(0.2));
   document.getElementById('lightboxZoomOutBtn')?.addEventListener('click', () => zoomLightbox(-0.2));
   document.getElementById('lightboxZoomResetBtn')?.addEventListener('click', () => resetLightboxZoom());
   document.getElementById('lightboxCloseBtn')?.addEventListener('click', () => closeImageLightbox());
-document.querySelector('.lightbox-backdrop')?.addEventListener('click', () => closeImageLightbox());
+  document.querySelector('.lightbox-backdrop')?.addEventListener('click', () => closeImageLightbox());
+  const modalEl = document.getElementById('imageLightboxModal');
+  modalEl?.addEventListener(
+    'wheel',
+    e => {
+      if (modalEl.classList.contains('hidden')) return;
+      e.preventDefault();
+      zoomLightbox(e.deltaY < 0 ? 0.15 : -0.15);
+    },
+    { passive: false },
+  );
+  document.addEventListener('keydown', e => {
+    const m = document.getElementById('imageLightboxModal');
+    if (!m || m.classList.contains('hidden')) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      stepImageLightbox(1);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      stepImageLightbox(-1);
+    }
+  });
 });
 
 // ==========================================================================
@@ -249,20 +358,10 @@ function setupImageGallery() {
   const refreshBtn = document.getElementById('imageGalleryRefreshBtn');
   if (refreshBtn) refreshBtn.addEventListener('click', refreshGalleryGrid);
 
-  // Close gallery via Escape
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && galleryOpen) closeImageGallery();
-  });
-
-  // Live-update the badge as the agent streams new images
-  const observer = new MutationObserver(() => {
+  window.refreshGalleryBadge = () => {
     updateGalleryBadge();
     if (galleryOpen) refreshGalleryGrid();
-  });
-  const container = document.getElementById('chatMessages');
-  if (container) {
-    observer.observe(container, { childList: true, subtree: true });
-  }
+  };
 
   updateGalleryBadge();
 }
@@ -365,3 +464,17 @@ function copyChartData(btn) {
     });
   }
 }
+
+// Explicit window exports for delegated event dispatch and external callers
+window.openImageLightbox = openImageLightbox;
+window.stepImageLightbox = stepImageLightbox;
+window.closeImageLightbox = closeImageLightbox;
+window.zoomLightbox = zoomLightbox;
+window.resetLightboxZoom = resetLightboxZoom;
+window.handleChatImageError = handleChatImageError;
+window.exportTableToCsv = exportTableToCsv;
+window.copyTableMarkdown = copyTableMarkdown;
+window.exportChartSvg = exportChartSvg;
+window.copyChartData = copyChartData;
+window.openImageGallery = openImageGallery;
+window.closeImageGallery = closeImageGallery;

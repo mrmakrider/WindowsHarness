@@ -1,6 +1,38 @@
 // MESSAGE QUEUE SYSTEM
 // ==========================================================================
 let messageQueue = [];
+let chatPinnedToBottom = true;
+
+function setupChatAutoScroll() {
+  const container = document.getElementById('chatMessages');
+  if (!container || container._hasAutoScrollBound) return container;
+  container._hasAutoScrollBound = true;
+  container.addEventListener(
+    'scroll',
+    () => {
+      const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+      chatPinnedToBottom = distanceFromBottom < 80;
+    },
+    { passive: true },
+  );
+  return container;
+}
+
+function scrollChatToBottom(force = false) {
+  const container = setupChatAutoScroll();
+  if (!container) return;
+  const shouldScroll = force || chatPinnedToBottom;
+  if (!shouldScroll) return;
+  if (force) chatPinnedToBottom = true;
+  // Bypass the CSS `scroll-behavior: smooth` animation so the jump to the
+  // latest message is instant (streaming auto-scroll must track the newest
+  // token; a smooth animation lags behind). Restore the original behavior.
+  const prevBehavior = container.style.scrollBehavior;
+  container.style.scrollBehavior = 'auto';
+  container.scrollTop = container.scrollHeight;
+  container.style.scrollBehavior = prevBehavior;
+}
+window.scrollChatToBottom = scrollChatToBottom;
 
 function queueMessage(text) {
   if (!text || !text.trim()) return;
@@ -12,17 +44,19 @@ function queueMessage(text) {
   showToast('Message added to queue. Click "Send Now" to deliver to current run.', 'info');
 }
 
-const QUEUE_STORAGE_KEY = 'harness_message_queue';
+function getQueueStorageKey() {
+  return typeof hsScopeKey === 'function' ? hsScopeKey('message_queue') : 'harness_message_queue';
+}
 
 function persistQueue() {
   try {
-    sessionStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(messageQueue));
+    sessionStorage.setItem(getQueueStorageKey(), JSON.stringify(messageQueue));
   } catch (e) {}
 }
 
 function restoreQueue() {
   try {
-    const raw = sessionStorage.getItem(QUEUE_STORAGE_KEY);
+    const raw = sessionStorage.getItem(getQueueStorageKey());
     if (raw) {
       const list = JSON.parse(raw);
       if (Array.isArray(list)) {
@@ -96,7 +130,7 @@ function appendInjectedUserMessage(text) {
   `;
   container.appendChild(row);
   chatHistory.push({ role: 'user', content: text });
-  container.scrollTop = container.scrollHeight;
+  scrollChatToBottom(true);
 
   // Reset assistant streaming tracking pointers so subsequent response
   // forms a fresh bubble below this user message
@@ -142,23 +176,23 @@ function renderMessageQueueTray() {
       </div>
       <div class="queued-card-actions">
         <div class="queued-reorder">
-          <button class="btn-queue-mini" onclick="moveQueuedMessage('${item.id}', -1)" ${index === 0 ? 'disabled' : ''} title="Move up">↑</button>
-          <button class="btn-queue-mini" onclick="moveQueuedMessage('${item.id}', 1)" ${index === messageQueue.length - 1 ? 'disabled' : ''} title="Move down">↓</button>
+          <button class="btn-queue-mini" data-action="move-queued-message" data-id="${item.id}" data-delta="-1" ${index === 0 ? 'disabled' : ''} title="Move up">↑</button>
+          <button class="btn-queue-mini" data-action="move-queued-message" data-id="${item.id}" data-delta="1" ${index === messageQueue.length - 1 ? 'disabled' : ''} title="Move down">↓</button>
         </div>
-        <button class="btn-queue-send-now" onclick="sendQueuedDirectly('${item.id}')" title="Send directly to running agent to consider now">
+        <button class="btn-queue-send-now" data-action="send-queued-directly" data-id="${item.id}" title="Send directly to running agent to consider now">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="22" y1="2" x2="11" y2="13"/>
             <polygon points="22 2 15 22 11 13 2 9 22 2"/>
           </svg>
           <span>Send Now</span>
         </button>
-        <button class="btn-queue-mini" onclick="startEditQueuedMessage('${item.id}')" title="Edit queued message">✎</button>
-        <button class="btn-queue-cancel" onclick="removeQueuedMessage('${item.id}')" title="Cancel queued message">✕</button>
+        <button class="btn-queue-mini" data-action="start-edit-queued-message" data-id="${item.id}" title="Edit queued message">✎</button>
+        <button class="btn-queue-cancel" data-action="remove-queued-message" data-id="${item.id}" title="Cancel queued message">✕</button>
       </div>
       <textarea class="queued-edit-input hidden" data-queue-edit="${item.id}" rows="2"></textarea>
       <div class="queued-edit-actions hidden" data-queue-editbar="${item.id}">
-        <button class="btn-queue-mini" onclick="saveEditQueuedMessage('${item.id}')">Save</button>
-        <button class="btn-queue-mini" onclick="cancelEditQueuedMessage('${item.id}')">Cancel</button>
+        <button class="btn-queue-mini" data-action="save-edit-queued-message" data-id="${item.id}">Save</button>
+        <button class="btn-queue-mini" data-action="cancel-edit-queued-message" data-id="${item.id}">Cancel</button>
       </div>
     </div>
   `,
@@ -231,8 +265,11 @@ function handleSendPrompt() {
     if (messageQueue.length) renderMessageQueueTray();
   }
 
-  // If the agent is currently running
-  if (isAgentRunning) {
+  // If the agent is currently running *in this conversation/tab*. We check the
+  // per-session running set rather than the global isAgentRunning flag so that a
+  // prompt typed in a different (non-running) conversation is never hijacked
+  // into another tab's running agent — it should start a fresh run instead.
+  if (isAgentRunning && runningSessionIds.has(currentSessionId)) {
     if (text) {
       // First enter into the queue!
       queueMessage(text);
@@ -320,6 +357,27 @@ function handleSendPrompt() {
       runQuickSideQuestion(question, true);
       return;
     }
+    if (cmd === '/goal') {
+      const goalArgs = text.slice(5).trim();
+      if (!goalArgs) {
+        openGoalModal();
+        return;
+      }
+      // Fall through to start_run via WebSocket (server runs runGoal for /goal ...)
+    }
+    if (cmd === '/caveman') {
+      const level = (text.slice(8).trim().toLowerCase() || 'full');
+      const allowed = ['off', 'lite', 'full', 'ultra'];
+      const chosen = allowed.includes(level) ? level : 'full';
+      currentSettings.cavemanMode = chosen;
+      fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cavemanMode: chosen }),
+      }).catch(() => {});
+      appendAssistantNotification(`🪨 Caveman reply mode set to **${chosen.toUpperCase()}**.`);
+      return;
+    }
   }
 
   // Append user bubble
@@ -331,6 +389,13 @@ function handleSendPrompt() {
 
   isAgentRunning = true;
   runningSessionIds.add(currentSessionId);
+  // Persist the user's prompt shortly after the run starts, even if the agent
+  // has not produced any streamed text yet (e.g. a run that is mostly tool
+  // activity). Without this, a refresh before the first token would otherwise
+  // lose the conversation's opening message.
+  scheduleAutosave();
+  window.__harnessCockpit?.onLifecycle?.('starting', { sessionId: currentSessionId });
+  window.__harnessCockpit?.onLifecycle?.('running', { sessionId: currentSessionId });
   if (window.convTabs && typeof window.convTabs.renderTabBar === 'function') {
     window.convTabs.renderTabBar();
   }
@@ -353,11 +418,20 @@ function handleSendPrompt() {
   currentThinkingTimer = null;
   currentToolCard = null;
 
-  // Determine active conversation type and media options
+  // Determine active conversation type and media options (merging any per-chat image picker override)
   const convType = window.ConvTypeManager ? window.ConvTypeManager.getCurrentConversationType() : 'auto';
+  const imgOverride = typeof window.getChatImageOverride === 'function' ? window.getChatImageOverride() : null;
+  const effectiveImageGen =
+    imgOverride && !imgOverride.video
+      ? { ...(currentSettings.imageGen || {}), ...imgOverride }
+      : currentSettings.imageGen;
+  const effectiveVideoGen =
+    imgOverride && imgOverride.video
+      ? { ...(currentSettings.videoGen || {}), ...imgOverride }
+      : currentSettings.videoGen;
   const mediaOptions = {
-    imageGen: currentSettings.imageGen,
-    videoGen: currentSettings.videoGen,
+    imageGen: effectiveImageGen,
+    videoGen: effectiveVideoGen,
     audioGen: currentSettings.audioGen,
     adaptiveMediaRouting: currentSettings.adaptiveMediaRouting,
   };
@@ -376,6 +450,8 @@ function handleSendPrompt() {
           permissionMode: currentSettings.permissionMode,
           agentMode: currentSettings.agentMode,
           activeModel: currentSettings.activeModel,
+          activeProvider: currentSettings.activeProvider,
+          workspaceRoot: currentSettings.currentWorkspace,
         },
       }),
     );
@@ -389,6 +465,8 @@ function handleSendPrompt() {
  * standalone assistant card. The exchange is *not* appended to the tab's
  * chatHistory, so it never pollutes the main conversation.
  */
+const btwSideThreads = new Map(); // sessionId -> [{ role, content }]
+
 async function runQuickSideQuestion(question, renderQuestion = false) {
   const container = document.getElementById('chatMessages');
   if (!container) return;
@@ -411,31 +489,48 @@ async function runQuickSideQuestion(question, renderQuestion = false) {
   card.className = 'chatgpt-message assistant';
   card.innerHTML = `
     <div class="chatgpt-bubble">
-      <div class="chatgpt-tag-badge">💡 /btw · Quick side question</div>
+      <div class="chatgpt-tag-badge" style="display:flex; justify-content:space-between; align-items:center;">
+        <span>💡 /btw · Quick side thread</span>
+        <button type="button" class="btn-text-micro" data-action="clear-btw-thread">Clear side thread</button>
+      </div>
       <div class="chatgpt-bubble-content">Thinking…</div>
     </div>
   `;
   container.appendChild(card);
-  container.scrollTop = container.scrollHeight;
+  const clearBtn = card.querySelector('[data-action="clear-btw-thread"]');
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      btwSideThreads.delete(currentSessionId);
+      showToast('Side thread cleared', 'info');
+    });
+  }
+  scrollChatToBottom(true);
 
   if (!question) {
     card.querySelector('.chatgpt-bubble-content').innerHTML =
-      `<p style="color: #94a3b8;">Usage: <code>/btw &lt;your quick question&gt;</code> — asks a side question without disturbing the current conversation.</p>`;
+      `<p style="color: #94a3b8;">Usage: <code>/btw &lt;your quick question&gt;</code> — keeps a side thread with live task context without disturbing the main conversation.</p>`;
     return;
   }
+
+  const sideHistory = btwSideThreads.get(currentSessionId) || [];
+  const contextSummary = (Array.isArray(chatHistory) ? chatHistory.slice(-4) : [])
+    .map(m => `${m.role}: ${String(m.content || '').slice(0, 220)}`)
+    .join('\n');
 
   try {
     const res = await fetch('/api/chat/quick', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: question }),
+      body: JSON.stringify({ prompt: question, sideHistory, contextSummary }),
     });
     const data = await res.json();
     const bodyEl = card.querySelector('.chatgpt-bubble-content');
     if (data.ok) {
+      sideHistory.push({ role: 'user', content: question }, { role: 'assistant', content: data.text || '' });
+      btwSideThreads.set(currentSessionId, sideHistory.slice(-12));
       bodyEl.innerHTML = `
         <div style="margin-bottom: 6px; font-size: 11px; color: #94a3b8;">
-          ⚡ answered via ${escapeHtml(data.provider || 'fallback')}
+          ⚡ answered via ${escapeHtml(data.provider || 'fallback')} · turn ${Math.ceil(sideHistory.length / 2)}
         </div>
         ${renderMarkdown(data.text || '')}
       `;
@@ -446,15 +541,13 @@ async function runQuickSideQuestion(question, renderQuestion = false) {
     card.querySelector('.chatgpt-bubble-content').innerHTML =
       `<p style="color: #ef4444;">Error: ${escapeHtml(err.message)}</p>`;
   }
-  container.scrollTop = container.scrollHeight;
+  scrollChatToBottom(false);
 }
 window.runQuickSideQuestion = runQuickSideQuestion;
 
 function handleStopAgent(targetSessionId = null) {
   const sessionId =
-    typeof targetSessionId === 'string' && targetSessionId.trim()
-      ? targetSessionId.trim()
-      : currentSessionId;
+    typeof targetSessionId === 'string' && targetSessionId.trim() ? targetSessionId.trim() : currentSessionId;
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'cancel_run', payload: { sessionId } }));
   }
@@ -470,9 +563,7 @@ window.handleStopAgent = handleStopAgent;
 
 function setAgentDone(targetSessionId = null) {
   const sessionId =
-    typeof targetSessionId === 'string' && targetSessionId.trim()
-      ? targetSessionId.trim()
-      : currentSessionId;
+    typeof targetSessionId === 'string' && targetSessionId.trim() ? targetSessionId.trim() : currentSessionId;
   runningSessionIds.delete(sessionId);
   if (window.convTabs && typeof window.convTabs.renderTabBar === 'function') {
     window.convTabs.renderTabBar();
@@ -481,6 +572,8 @@ function setAgentDone(targetSessionId = null) {
   if (sessionId !== currentSessionId) {
     return;
   }
+
+  flushAssistantStreamRender();
 
   isAgentRunning = false;
   const sendBtn = document.getElementById('sendBtn');
@@ -550,7 +643,7 @@ function setAgentDone(targetSessionId = null) {
 
       const disclaimer = document.createElement('div');
       disclaimer.className = 'chatgpt-disclaimer';
-      disclaimer.textContent = 'ChatGPT can make mistakes. Check important info.';
+      disclaimer.textContent = 'Windows Harness can make mistakes. Verify important code and commands.';
       currentAssistantBubble.parentElement.insertBefore(disclaimer, currentAssistantBubble.nextSibling);
 
       // Add timestamp meta to bubble
@@ -567,6 +660,14 @@ function setAgentDone(targetSessionId = null) {
     currentAssistantRow.remove();
   }
 
+  // Persist any in-flight streamed assistant text into chatHistory BEFORE saving.
+  // During streaming the assistant text only lives in the DOM bubble; it is
+  // otherwise only committed via a `run_finished` payload. On stop/cancel the
+  // server sends no messages, so without this the final turn would be lost
+  // after a refresh.
+  cancelAutosave();
+  commitStreamedAssistantText();
+
   currentAssistantRow = null;
   currentBubbleBody = null;
   currentAssistantBubble = null;
@@ -575,6 +676,11 @@ function setAgentDone(targetSessionId = null) {
   currentToolCard = null;
   saveHistory();
   updateContextStats();
+  if (typeof window.refreshGalleryBadge === 'function') {
+    Promise.resolve(window.refreshGalleryBadge()).catch(() => {});
+  }
+  window.__harnessCockpit?.onLifecycle?.('done', { sessionId });
+  window.__harnessCockpit?.refresh?.();
 
   // If there are queued messages waiting, automatically trigger the next run!
   if (messageQueue.length > 0) {
@@ -593,12 +699,11 @@ function appendUserMessage(text) {
   row.className = 'chatgpt-message user';
   const now = new Date();
   const ts = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  row.innerHTML = `<div class="chatgpt-bubble"><button class="chatgpt-bubble-copy" onclick="copyBubbleText(this)" title="Copy message">Copy</button><div class="chatgpt-bubble-content">${escapeHtml(text)}</div><div class="chatgpt-bubble-meta">${ts}</div></div>`;
+  row.innerHTML = `<div class="chatgpt-bubble"><button class="chatgpt-bubble-copy" data-action="copy-bubble-text" title="Copy message">Copy</button><div class="chatgpt-bubble-content">${escapeHtml(text)}</div><div class="chatgpt-bubble-meta">${ts}</div></div>`;
   container.appendChild(row);
   chatHistory.push({ role: 'user', content: text });
-  container.scrollTop = container.scrollHeight;
+  scrollChatToBottom(true);
 }
-
 
 function ensureAssistantBody() {
   if (!currentBubbleBody) {
@@ -609,7 +714,7 @@ function ensureAssistantBody() {
     currentBubbleBody.className = 'chatgpt-bubble';
     currentAssistantRow.appendChild(currentBubbleBody);
     container.appendChild(currentAssistantRow);
-    container.scrollTop = container.scrollHeight;
+    scrollChatToBottom(false);
   }
   return currentBubbleBody;
 }
@@ -690,8 +795,129 @@ function appendThinkingText(delta) {
   }
 
   currentThinkingContent.textContent += delta;
-  const container = document.getElementById('chatMessages');
-  container.scrollTop = container.scrollHeight;
+  scrollChatToBottom(false);
+}
+
+let _streamRenderRafId = null;
+
+// Commit any streamed-but-not-yet-persisted assistant text into chatHistory.
+// Called right before a run is finalized (stop/cancel/error) so the final turn
+// is not lost from history — the server only sends the authoritative messages
+// array on clean `run_finished`; cancellations carry no messages.
+function commitStreamedAssistantText() {
+  if (!currentAssistantBubble) return;
+  const raw = currentAssistantBubble.dataset.raw;
+  if (typeof raw !== 'string' || !raw.trim()) return;
+  const list = Array.isArray(chatHistory) ? chatHistory : [];
+  const last = list[list.length - 1];
+  // Avoid duplicating a turn the server already committed via run_finished.
+  if (last && last.role === 'assistant' && last.content === raw) return;
+  list.push({ role: 'assistant', content: raw });
+  chatHistory = list;
+}
+
+// ── In-flight autosave ────────────────────────────────────────────────
+// While an agent turn is streaming, the partial assistant text lives only in
+// the DOM bubble. If the page is refreshed or the run is interrupted, that tail
+// would be lost because nothing commits it to history or persists it. We keep a
+// debounced autosave that (1) mirrors the live stream into chatHistory and (2)
+// persists it to both the session archive and chat-history.json, so a refresh
+// mid-run preserves everything up to the last tick.
+let _autosaveTimer = null;
+let _autosaveDirty = false;
+
+function syncLiveAssistantToHistory() {
+  if (!currentAssistantBubble) return;
+  const raw = currentAssistantBubble.dataset.raw;
+  if (typeof raw !== 'string' || !raw.trim()) return;
+  const list = Array.isArray(chatHistory) ? chatHistory : [];
+  const last = list[list.length - 1];
+  if (last && last.role === 'assistant') {
+    // Update in place so we never accumulate duplicate turns while streaming.
+    last.content = raw;
+  } else {
+    list.push({ role: 'assistant', content: raw });
+  }
+  chatHistory = list;
+}
+
+function scheduleAutosave() {
+  _autosaveDirty = true;
+  if (_autosaveTimer) return;
+  _autosaveTimer = setTimeout(() => {
+    _autosaveTimer = null;
+    if (!_autosaveDirty) return;
+    _autosaveDirty = false;
+    // Only autosave while the run is actually in flight.
+    if (!runningSessionIds.has(currentSessionId)) return;
+    syncLiveAssistantToHistory();
+    saveHistory().catch(() => {});
+  }, 1200);
+}
+
+function cancelAutosave() {
+  if (_autosaveTimer) {
+    clearTimeout(_autosaveTimer);
+    _autosaveTimer = null;
+  }
+  _autosaveDirty = false;
+}
+
+// Flush the in-flight conversation when the page is being hidden/refreshed so
+// the latest partial text survives even on a hard reload. sendBeacon is used
+// because it is not cancelled by navigation.
+function flushSessionOnLeave() {
+  try {
+    syncLiveAssistantToHistory();
+    if (!currentSessionId || !chatHistory || !chatHistory.length) return;
+    const firstUserMsg = chatHistory.find(m => m.role === 'user');
+    let title = firstUserMsg ? firstUserMsg.content.slice(0, 48) : 'Conversation';
+    if (firstUserMsg && firstUserMsg.content.length > 48) title += '...';
+    const body = JSON.stringify({
+      id: currentSessionId,
+      title,
+      workspace: currentSettings?.currentWorkspace,
+      messages: chatHistory,
+    });
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      navigator.sendBeacon('/api/sessions', new Blob([body], { type: 'application/json' }));
+    } else {
+      fetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      }).catch(() => {});
+    }
+  } catch (e) {}
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushSessionOnLeave);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushSessionOnLeave();
+  });
+}
+
+function flushAssistantStreamRender() {
+  if (_streamRenderRafId !== null) {
+    cancelAnimationFrame(_streamRenderRafId);
+    _streamRenderRafId = null;
+  }
+  if (currentAssistantBubble && currentAssistantBubble.dataset.raw !== undefined) {
+    currentAssistantBubble.innerHTML = renderMarkdown(currentAssistantBubble.dataset.raw);
+    scrollChatToBottom(false);
+  }
+}
+
+function scheduleAssistantStreamRender() {
+  if (_streamRenderRafId !== null) return;
+  _streamRenderRafId = requestAnimationFrame(() => {
+    _streamRenderRafId = null;
+    if (currentAssistantBubble && currentAssistantBubble.dataset.raw !== undefined) {
+      currentAssistantBubble.innerHTML = renderMarkdown(currentAssistantBubble.dataset.raw);
+      scrollChatToBottom(false);
+    }
+  });
 }
 
 function appendAssistantText(delta) {
@@ -728,9 +954,8 @@ function appendAssistantText(delta) {
   }
 
   currentAssistantBubble.dataset.raw = (currentAssistantBubble.dataset.raw || '') + delta;
-  currentAssistantBubble.innerHTML = renderMarkdown(currentAssistantBubble.dataset.raw);
-  const container = document.getElementById('chatMessages');
-  container.scrollTop = container.scrollHeight;
+  scheduleAutosave();
+  scheduleAssistantStreamRender();
 }
 
 function formatToolCallParams(name, args) {
@@ -741,8 +966,24 @@ function formatToolCallParams(name, args) {
   switch (name) {
     case 'browser_navigate':
       return `🌐 Navigate to <span class="highlight-param">${escapeHtml(args.url || '')}</span>`;
-    case 'browser_click':
-      return `🖱️ Click on element <em>[${escapeHtml(args.id !== undefined ? args.id : '')}]</em>${args.selector ? ` <em>(${escapeHtml(args.selector)})</em>` : ''}`;
+    case 'browser_click': {
+      const btnTag = args.button && args.button !== 'left' ? `${args.button}-click` : args.click_count === 2 ? 'Double-click' : 'Click';
+      return `🖱️ ${btnTag} on element <em>[${escapeHtml(args.id !== undefined ? args.id : '')}]</em>${args.selector ? ` <em>(${escapeHtml(args.selector)})</em>` : ''}`;
+    }
+    case 'browser_click_coords': {
+      const btnTag = args.button && args.button !== 'left' ? `${args.button}-click` : args.click_count === 2 ? 'Double-click' : 'Click';
+      return `🖱️ ${btnTag} at (<em>${escapeHtml(args.x)}, ${escapeHtml(args.y)}</em>)`;
+    }
+    case 'browser_hover':
+      return `🖱️ Hover over ${args.id !== undefined ? `<em>[${escapeHtml(args.id)}]</em>` : args.selector ? `<em>${escapeHtml(args.selector)}</em>` : `(<em>${escapeHtml(args.x)}, ${escapeHtml(args.y)}</em>)`}`;
+    case 'browser_mouse_move':
+      return `🖱️ Move cursor to ${args.id !== undefined ? `<em>[${escapeHtml(args.id)}]</em>` : args.selector ? `<em>${escapeHtml(args.selector)}</em>` : `(<em>${escapeHtml(args.x)}, ${escapeHtml(args.y)}</em>)`}`;
+    case 'browser_mouse_drag':
+      return `🖱️ Drag from ${args.from_id !== undefined ? `[${escapeHtml(args.from_id)}]` : `(${escapeHtml(args.from_x)}, ${escapeHtml(args.from_y)})`} to ${args.to_id !== undefined ? `[${escapeHtml(args.to_id)}]` : `(${escapeHtml(args.to_x)}, ${escapeHtml(args.to_y)})`}`;
+    case 'browser_mouse_wheel':
+      return `🖱️ Mouse wheel (dx: ${escapeHtml(args.delta_x ?? 0)}, dy: ${escapeHtml(args.delta_y ?? 300)})`;
+    case 'browser_mouse_button':
+      return `🖱️ Mouse ${escapeHtml(args.action || 'down')} (${escapeHtml(args.button || 'left')})`;
     case 'browser_type':
       return `⌨️ Type "<span class="highlight-param">${escapeHtml(args.text || '')}</span>" into <em>[${escapeHtml(args.id !== undefined ? args.id : '')}]</em>${args.selector ? ` <em>(${escapeHtml(args.selector)})</em>` : ''}${args.press_enter ? ' (Enter)' : ''}`;
     case 'browser_get_text':
@@ -752,19 +993,26 @@ function formatToolCallParams(name, args) {
     case 'browser_scroll':
       return `📜 Scroll browser (${escapeHtml(args.direction || 'down')} ${escapeHtml(args.amount || 500)}px)`;
     case 'powershell_execute':
+    case 'shell':
       return `⚡ Run PowerShell: <span class="highlight-param">${escapeHtml(args.command || '')}</span>`;
     case 'file_read':
+    case 'read_file':
       return `📖 Read file <span class="highlight-param">${escapeHtml(args.path || '')}</span>`;
     case 'file_write':
+    case 'write_file':
       return `📝 Write file <span class="highlight-param">${escapeHtml(args.path || '')}</span>`;
     case 'file_edit':
+    case 'edit_file':
       return `✏️ Edit file <span class="highlight-param">${escapeHtml(args.path || '')}</span>`;
     case 'list_directory':
+    case 'list_dir':
       return `📂 List directory <span class="highlight-param">${escapeHtml(args.path || '.')}</span>`;
     case 'grep_search':
-      return `🔍 Search workspace for "<span class="highlight-param">${escapeHtml(args.query || '')}</span>"`;
+    case 'grep':
+      return `🔍 Search workspace for "<span class="highlight-param">${escapeHtml(args.query || args.pattern || '')}</span>"`;
     case 'find_files':
-      return `🔎 Find files matching "<span class="highlight-param">${escapeHtml(args.pattern || '')}</span>"`;
+    case 'search_files':
+      return `🔎 Find files matching "<span class="highlight-param">${escapeHtml(args.pattern || args.query || '')}</span>"`;
     case 'web_search':
       return `🌐 Search web for "<span class="highlight-param">${escapeHtml(args.query || '')}</span>"`;
     case 'fetch_web_page':
@@ -861,10 +1109,10 @@ function formatToolOutputContent(name, result) {
     const mediaIcon = isVideoMedia ? '🎬' : '📸';
     const previewElement = isVideoMedia
       ? `<video src="${escapeHtml(resolvedUrl)}" controls class="chat-image-element" style="max-width:100%;border-radius:10px;background:#000;display:block;margin:0 auto;"></video>`
-      : `<img src="${escapeHtml(resolvedUrl)}" alt="${escapeHtml(displayTitle)}" data-original-src="${escapeHtml(mediaCandidatePath)}" class="chat-image-element" onclick="openImageLightbox(this.src, '${escapeJs(fileName)}')" onerror="handleChatImageError(this, '${escapeJs(fileName)}')" />`;
+      : `<img src="${escapeHtml(resolvedUrl)}" alt="${escapeHtml(displayTitle)}" data-original-src="${escapeHtml(mediaCandidatePath)}" class="chat-image-element" data-action="open-image-lightbox" data-alt="${escapeHtml(fileName)}" />`;
     const actionBtn = isVideoMedia
       ? ''
-      : `<button class="table-action-btn" onclick="openImageLightbox('${escapeJs(resolvedUrl)}', '${escapeJs(fileName)}')">
+      : `<button class="table-action-btn" data-action="open-image-lightbox" data-src="${escapeHtml(resolvedUrl)}" data-alt="${escapeHtml(fileName)}">
           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
           <span>Zoom</span>
         </button>`;
@@ -897,7 +1145,7 @@ function formatToolOutputContent(name, result) {
   }
 
   // Specific tool output formatting
-  if (name === 'powershell_execute') {
+  if (name === 'powershell_execute' || name === 'shell') {
     const text =
       result.stdout || result.output || result.stderr || (result.exitCode === 0 ? 'Success (Exit Code 0)' : '');
     return `<div class="tool-output-text">${escapeHtml(text || 'Command executed')}</div>`;
@@ -917,17 +1165,34 @@ function formatToolOutputContent(name, result) {
     `;
   }
 
-  if (name === 'browser_click' || name === 'browser_type' || name === 'browser_scroll') {
+  if (
+    name === 'browser_click' ||
+    name === 'browser_click_coords' ||
+    name === 'browser_hover' ||
+    name === 'browser_mouse_move' ||
+    name === 'browser_mouse_drag' ||
+    name === 'browser_mouse_wheel' ||
+    name === 'browser_mouse_button' ||
+    name === 'browser_type' ||
+    name === 'browser_scroll'
+  ) {
     return `<div class="tool-output-text">✅ ${escapeHtml(result.message || 'Action executed successfully')}</div>`;
   }
 
-  if (name === 'file_read') {
+  if (name === 'file_read' || name === 'read_file') {
     const content = result.content || '';
     const preview = content.length > 800 ? content.substring(0, 800) + '...\n(truncated)' : content;
     return `<div class="tool-output-text" style="max-height: 250px; overflow-y: auto;">${escapeHtml(preview)}</div>`;
   }
 
-  if (name === 'grep_search' || name === 'find_files' || name === 'list_directory') {
+  if (
+    name === 'grep_search' ||
+    name === 'grep' ||
+    name === 'find_files' ||
+    name === 'search_files' ||
+    name === 'list_directory' ||
+    name === 'list_dir'
+  ) {
     if (result.matches && Array.isArray(result.matches)) {
       const summary =
         `Found ${result.matches.length} matches:\n` +
@@ -968,6 +1233,9 @@ function formatToolOutputContent(name, result) {
 
 function handleToolStart(call) {
   if (typeof audioEngine !== 'undefined' && audioEngine) audioEngine.playTool();
+  flushAssistantStreamRender();
+  window.__harnessCockpit?.onLifecycle?.('running', { sessionId: currentSessionId });
+  window.__harnessCockpit?.refresh?.();
   const parent = ensureAssistantBody();
   // Any text generated after this tool execution will be placed below it
   currentAssistantBubble = null;
@@ -987,8 +1255,7 @@ function handleToolStart(call) {
     </div>
   `;
   parent.appendChild(card);
-  const container = document.getElementById('chatMessages');
-  container.scrollTop = container.scrollHeight;
+  scrollChatToBottom(false);
 
   // Auto-activate side-by-side split screen when browser actions run so user watches in real-time
   if (call.name && call.name.startsWith('browser_')) {
@@ -1028,6 +1295,24 @@ function handleToolFinish(callId, result) {
 function handleServerEvent(type, payload) {
   const eventSessionId = payload?.sessionId;
 
+  const agentEventTypes = new Set([
+    'agent_text',
+    'agent_thinking',
+    'agent_tool_start',
+    'agent_tool_finish',
+    'agent_approval_needed',
+    'agent_question_needed',
+    'agent_question_auto_continued',
+    'agent_run_finished',
+    'agent_error',
+    'cancelled',
+  ]);
+
+  if (agentEventTypes.has(type) && !eventSessionId) {
+    console.warn('[agent] Dropped unscoped agent event without sessionId:', type);
+    return;
+  }
+
   // Background session handling (different chat running in parallel)
   if (eventSessionId && eventSessionId !== currentSessionId) {
     if (type === 'agent_text') {
@@ -1045,15 +1330,36 @@ function handleServerEvent(type, payload) {
     } else if (type === 'agent_run_finished') {
       runningSessionIds.delete(eventSessionId);
       const cached = allCachedSessions.find(s => s.id === eventSessionId);
-      if (cached) {
-        cached.messages = payload.messages || cached.messages;
-        fetch('/api/sessions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(cached),
-        }).catch(() => {});
-      }
-      if (window.convTabs) window.convTabs.setBackgroundMessages(eventSessionId, payload.messages);
+      const tabInfo = window.convTabs?.openTabs?.get?.(eventSessionId);
+      const messages = Array.isArray(payload.messages) && payload.messages.length
+        ? payload.messages
+        : (tabInfo?.messages || cached?.messages || []);
+      // Build the session object regardless of whether it already exists in the
+      // (possibly stale) client cache. A freshly-minted conversation that was
+      // never archived before would otherwise be dropped from history entirely.
+      const cachedTitle = (cached && cached.title) || tabInfo?.title || '';
+      const firstUser = messages.find(m => m && m.role === 'user');
+      const title =
+        cachedTitle && cachedTitle !== 'New Conversation' && cachedTitle !== 'Conversation'
+          ? cachedTitle
+          : (firstUser && firstUser.content ? (firstUser.content).slice(0, 48) : 'Conversation');
+      fetch('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: eventSessionId,
+          title,
+          workspace: cached?.workspace || currentSettings.currentWorkspace,
+          messages,
+        }),
+      }).catch(() => {});
+      // Keep the local cache in sync so the session appears in the history list
+      // even before the next full refetch.
+      const idx = allCachedSessions.findIndex(s => s.id === eventSessionId);
+      const fresh = { id: eventSessionId, title, workspace: cached?.workspace || currentSettings.currentWorkspace, messages, updatedAt: new Date().toISOString() };
+      if (idx >= 0) allCachedSessions[idx] = fresh;
+      else allCachedSessions.unshift(fresh);
+      if (window.convTabs) window.convTabs.setBackgroundMessages(eventSessionId, messages);
       showToast(`Background chat finished`, 'info');
       updateHistoryCountBadge();
     } else if (type === 'agent_error') {
@@ -1127,6 +1433,12 @@ function handleServerEvent(type, payload) {
       runningSessionIds.delete(currentSessionId);
       setAgentDone(currentSessionId);
       break;
+    case 'run_not_active':
+      if (isAgentRunning) {
+        runningSessionIds.delete(currentSessionId);
+        setAgentDone(currentSessionId);
+      }
+      break;
     case 'agent_error':
       runningSessionIds.delete(currentSessionId);
       if (typeof audioEngine !== 'undefined' && audioEngine) audioEngine.playError();
@@ -1153,8 +1465,161 @@ function handleServerEvent(type, payload) {
         applyContextUsageUpdate(payload);
       }
       break;
+    case 'context_notice':
+      if (payload?.message) showToast(payload.message, 'info', 7000);
+      break;
+    case 'goal_progress':
+      if (payload?.goal) updateGoalProgressUI(payload.goal);
+      break;
+    case 'turn_stats':
+      if (payload && currentAssistantBubble) {
+        const prevMeta = currentAssistantBubble.querySelector('.turn-stats-chip');
+        if (prevMeta) prevMeta.remove();
+        const chip = document.createElement('div');
+        chip.className = 'turn-stats-chip';
+        chip.style.cssText = 'font-size:11px; color:var(--text-muted); margin-top:6px;';
+        const sec = ((Number(payload.latencyMs) || 0) / 1000).toFixed(1);
+        chip.textContent = `⏱ ${sec}s · ↑${payload.inputTokens || 0} ↓${payload.outputTokens || 0} tok`;
+        currentAssistantBubble.appendChild(chip);
+      }
+      break;
   }
 }
+
+// ── Goal Mode UI (/goal) ───────────────────────────────────────────────────
+let activeGoalState = null;
+
+function updateGoalProgressUI(goal) {
+  activeGoalState = goal;
+  const bar = document.getElementById('goalProgressBar');
+  const badge = document.getElementById('goalStatusBadge');
+  const titleEl = document.getElementById('goalTitleText');
+  const metaEl = document.getElementById('goalMetaText');
+  const resumeBtn = document.getElementById('goalResumeBtn');
+  if (!bar) return;
+
+  bar.classList.remove('hidden');
+  if (badge) badge.textContent = String(goal.status || 'active').toUpperCase();
+  if (titleEl) titleEl.textContent = goal.text || '';
+  const parts = Array.isArray(goal.parts) ? goal.parts : [];
+  const doneParts = parts.filter(p => p.done).length;
+  const partsLabel = parts.length ? ` · ${doneParts}/${parts.length} parts` : '';
+  if (metaEl) metaEl.textContent = `Turn ${Math.min((goal.turns || 0) + 1, goal.turnLimit || 20)}/${goal.turnLimit || 20}${partsLabel}`;
+  if (resumeBtn) {
+    const canResume = goal.status === 'stopped' || goal.status === 'paused' || goal.status === 'limit';
+    resumeBtn.classList.toggle('hidden', !canResume);
+  }
+}
+
+function openGoalModal(inspectExisting = false) {
+  const modal = document.getElementById('goalModal');
+  if (!modal) return;
+  const promptIn = document.getElementById('goalPromptInput');
+  const limitIn = document.getElementById('goalTurnLimitInput');
+  const checkIn = document.getElementById('goalCheckCmdInput');
+  const improveCheck = document.getElementById('goalKeepImprovingCheck');
+  const focusIn = document.getElementById('goalImproveFocusInput');
+  const histView = document.getElementById('goalHistoryView');
+  const partsEl = document.getElementById('goalPartsContainer');
+  const checksEl = document.getElementById('goalChecksContainer');
+
+  if (inspectExisting && activeGoalState) {
+    if (promptIn) promptIn.value = activeGoalState.text || '';
+    if (limitIn) limitIn.value = String(activeGoalState.turnLimit || 20);
+    if (checkIn) checkIn.value = activeGoalState.checkCommand || '';
+    if (improveCheck) improveCheck.checked = Boolean(activeGoalState.keepImproving);
+    if (focusIn) focusIn.value = (activeGoalState.improveFocus || []).join(', ');
+    if (histView) histView.classList.remove('hidden');
+    if (partsEl) {
+      partsEl.innerHTML = (activeGoalState.parts || [])
+        .map(p => `<span class="memory-trigger-pill">${p.done ? '✓' : '○'} ${escapeHtml(p.name)}</span>`)
+        .join('') || '<span style="color:var(--text-muted); font-size:12px;">No parts recorded yet.</span>';
+    }
+    if (checksEl) {
+      checksEl.innerHTML = [...(activeGoalState.history || [])]
+        .reverse()
+        .map(
+          h => `<div style="border-bottom:1px solid var(--border-color); padding:4px 0; font-size:12px;">
+            <strong>Turn ${h.turn} [${escapeHtml(h.outcome)}]</strong>: ${escapeHtml(h.changed || h.reason || '')}
+          </div>`,
+        )
+        .join('');
+    }
+  } else {
+    if (histView) histView.classList.add('hidden');
+  }
+
+  modal.classList.remove('hidden');
+  promptIn?.focus();
+}
+
+(function bindGoalModalEvents() {
+  const close = () => document.getElementById('goalModal')?.classList.add('hidden');
+  document.getElementById('goalModalClose')?.addEventListener('click', close);
+  document.getElementById('goalCancelBtn')?.addEventListener('click', close);
+  document.getElementById('goalInspectBtn')?.addEventListener('click', () => openGoalModal(true));
+  document.getElementById('goalResumeBtn')?.addEventListener('click', () => {
+    if (!activeGoalState || !ws || ws.readyState !== WebSocket.OPEN) return;
+    appendUserMessage(`Resuming goal: ${activeGoalState.text}`);
+    isAgentRunning = true;
+    runningSessionIds.add(currentSessionId);
+    scheduleAutosave();
+    ws.send(
+      JSON.stringify({
+        type: 'start_run',
+        payload: {
+          sessionId: currentSessionId,
+          prompt: `/goal ${activeGoalState.text}`,
+          existingGoalState: { ...activeGoalState, status: 'active' },
+          history: chatHistory,
+          permissionMode: currentSettings.permissionMode,
+          agentMode: currentSettings.agentMode,
+          activeModel: currentSettings.activeModel,
+          activeProvider: currentSettings.activeProvider,
+          workspaceRoot: currentSettings.currentWorkspace,
+        },
+      }),
+    );
+  });
+  document.getElementById('goalStartBtn')?.addEventListener('click', () => {
+    const goalText = document.getElementById('goalPromptInput')?.value.trim();
+    if (!goalText) {
+      showToast('Enter a goal description first', 'warning');
+      return;
+    }
+    const turnLimit = parseInt(document.getElementById('goalTurnLimitInput')?.value || '20', 10) || 20;
+    const checkCommand = document.getElementById('goalCheckCmdInput')?.value.trim() || null;
+    const keepImproving = document.getElementById('goalKeepImprovingCheck')?.checked === true;
+    const improveFocus = (document.getElementById('goalImproveFocusInput')?.value || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    close();
+    appendUserMessage(`/goal ${goalText}`);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      isAgentRunning = true;
+      runningSessionIds.add(currentSessionId);
+      scheduleAutosave();
+      document.getElementById('stopAgentBtn')?.classList.remove('hidden');
+      ws.send(
+        JSON.stringify({
+          type: 'start_run',
+          payload: {
+            sessionId: currentSessionId,
+            prompt: `/goal ${goalText}`,
+            goalConfig: { text: goalText, turnLimit, checkCommand, keepImproving, improveFocus },
+            history: chatHistory,
+            permissionMode: currentSettings.permissionMode,
+            agentMode: currentSettings.agentMode,
+            activeModel: currentSettings.activeModel,
+            activeProvider: currentSettings.activeProvider,
+            workspaceRoot: currentSettings.currentWorkspace,
+          },
+        }),
+      );
+    }
+  });
+})();
 
 // Live auto-compaction feedback from the Tiered Sieve Memory engine.
 function handleContextCompacted(payload) {
@@ -1193,11 +1658,23 @@ function showApprovalBox(req) {
 
   document.getElementById('btnApproveAction').onclick = () => {
     box.classList.add('hidden');
-    if (ws) ws.send(JSON.stringify({ type: 'resolve_approval', payload: { approved: true } }));
+    if (ws)
+      ws.send(
+        JSON.stringify({
+          type: 'resolve_approval',
+          payload: { approved: true, sessionId: req.sessionId || currentSessionId },
+        }),
+      );
   };
   document.getElementById('btnDenyAction').onclick = () => {
     box.classList.add('hidden');
-    if (ws) ws.send(JSON.stringify({ type: 'resolve_approval', payload: { approved: false } }));
+    if (ws)
+      ws.send(
+        JSON.stringify({
+          type: 'resolve_approval',
+          payload: { approved: false, sessionId: req.sessionId || currentSessionId },
+        }),
+      );
   };
 }
 
@@ -1278,7 +1755,13 @@ function showQuestionBox(req) {
     btn.onclick = () => {
       clearQuestionCountdown();
       box.classList.add('hidden');
-      if (ws) ws.send(JSON.stringify({ type: 'resolve_question', payload: { answer: btn.dataset.ans } }));
+      if (ws)
+        ws.send(
+          JSON.stringify({
+            type: 'resolve_question',
+            payload: { answer: btn.dataset.ans, sessionId: req.sessionId || currentSessionId },
+          }),
+        );
     };
   });
 
@@ -1286,7 +1769,13 @@ function showQuestionBox(req) {
     clearQuestionCountdown();
     const val = document.getElementById('questionAnswerInput').value;
     box.classList.add('hidden');
-    if (ws) ws.send(JSON.stringify({ type: 'resolve_question', payload: { answer: val } }));
+    if (ws)
+      ws.send(
+        JSON.stringify({
+          type: 'resolve_question',
+          payload: { answer: val, sessionId: req.sessionId || currentSessionId },
+        }),
+      );
   };
 }
 
@@ -1488,4 +1977,3 @@ function appendTerminalOutput(text) {
 // Files & Editor Tab
 window.handleStopAgent = handleStopAgent;
 window.setAgentDone = setAgentDone;
-

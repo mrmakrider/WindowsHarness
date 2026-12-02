@@ -45,9 +45,7 @@ test('start_run message parses (canonical shape)', () => {
 });
 
 test('start_run requires a sessionId and prompt', () => {
-  assert.throws(() =>
-    parseClientToServerMessage(JSON.stringify({ type: 'start_run', payload: { prompt: '' } })),
-  );
+  assert.throws(() => parseClientToServerMessage(JSON.stringify({ type: 'start_run', payload: { prompt: '' } })));
 });
 
 test('inject_message and cancel_run parse', () => {
@@ -56,30 +54,22 @@ test('inject_message and cancel_run parse', () => {
   );
   assert.equal(inj.type, 'inject_message');
 
-  const cancel = parseClientToServerMessage(
-    JSON.stringify({ type: 'cancel_run', payload: { sessionId: 's1' } }),
-  );
+  const cancel = parseClientToServerMessage(JSON.stringify({ type: 'cancel_run', payload: { sessionId: 's1' } }));
   assert.equal(cancel.type, 'cancel_run');
 });
 
 test('unknown client message type is rejected', () => {
-  assert.throws(() =>
-    parseClientToServerMessage(JSON.stringify({ type: 'not_a_thing', payload: {} })),
-  );
+  assert.throws(() => parseClientToServerMessage(JSON.stringify({ type: 'not_a_thing', payload: {} })));
 });
 
 test('agent_text event parses', () => {
-  const evt = parseServerToClientEvent(
-    JSON.stringify({ type: 'agent_text', payload: { delta: 'Hello' } }),
-  );
+  const evt = parseServerToClientEvent(JSON.stringify({ type: 'agent_text', payload: { delta: 'Hello' } }));
   assert.equal(evt.type, 'agent_text');
   assert.equal(evt.payload.delta, 'Hello');
 });
 
 test('agent_error event parses', () => {
-  const evt = parseServerToClientEvent(
-    JSON.stringify({ type: 'agent_error', payload: { message: 'boom' } }),
-  );
+  const evt = parseServerToClientEvent(JSON.stringify({ type: 'agent_error', payload: { message: 'boom' } }));
   assert.equal(evt.type, 'agent_error');
 });
 
@@ -99,23 +89,17 @@ test('browser_viewport_ack requires numeric width/height', () => {
   );
   assert.equal(ok.payload.width, 1280);
   assert.throws(() =>
-    parseServerToClientEvent(
-      JSON.stringify({ type: 'browser_viewport_ack', payload: { width: 'big', height: 800 } }),
-    ),
+    parseServerToClientEvent(JSON.stringify({ type: 'browser_viewport_ack', payload: { width: 'big', height: 800 } })),
   );
 });
 
 test('term_output parses', () => {
-  const evt = parseServerToClientEvent(
-    JSON.stringify({ type: 'term_output', payload: { data: '\r\n$ ' } }),
-  );
+  const evt = parseServerToClientEvent(JSON.stringify({ type: 'term_output', payload: { data: '\r\n$ ' } }));
   assert.equal(evt.type, 'term_output');
 });
 
 test('unknown server event type is rejected', () => {
-  assert.throws(() =>
-    parseServerToClientEvent(JSON.stringify({ type: 'mystery', payload: {} })),
-  );
+  assert.throws(() => parseServerToClientEvent(JSON.stringify({ type: 'mystery', payload: {} })));
 });
 
 // ── binary frames ────────────────────────────────────────────────────────────
@@ -146,9 +130,16 @@ test('known channel guard', () => {
 });
 
 test('schema helpers re-exported from barrel', () => {
-  for (const schema of [startRunSchema, injectMessageSchema, cancelRunSchema,
-    agentTextSchema, agentErrorSchema, contextCompactedSchema,
-    browserViewportAckSchema, termOutputSchema]) {
+  for (const schema of [
+    startRunSchema,
+    injectMessageSchema,
+    cancelRunSchema,
+    agentTextSchema,
+    agentErrorSchema,
+    contextCompactedSchema,
+    browserViewportAckSchema,
+    termOutputSchema,
+  ]) {
     assert.equal(typeof schema.parse, 'function');
   }
 });

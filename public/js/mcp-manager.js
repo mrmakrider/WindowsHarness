@@ -7,6 +7,13 @@
 
   let servers = [];
   let allTools = [];
+  let presets = [];
+  let workspaceBannerHtml = '';
+
+  function activeWorkspacePath() {
+    const pill = document.getElementById('workspacePathLabel');
+    return (typeof currentSettings !== 'undefined' && currentSettings?.currentWorkspace) || (pill && pill.title) || '';
+  }
 
   function escapeHtml(s) {
     if (window.__harnessEscapeHtml) return window.__harnessEscapeHtml(s);
@@ -66,6 +73,11 @@
       } catch {
         allTools = [];
       }
+      try {
+        presets = await api('/api/mcp/presets');
+      } catch {
+        presets = [];
+      }
       await renderWorkspaceBanner();
       renderList();
     } catch (e) {
@@ -74,28 +86,66 @@
   }
 
   async function renderWorkspaceBanner() {
-    const listEl = LIST_EL();
-    if (!listEl) return;
+    workspaceBannerHtml = '';
+    const wsPath = activeWorkspacePath();
     let ws;
     try {
-      ws = await api('/api/mcp/workspace');
+      const q = wsPath ? `?path=${encodeURIComponent(wsPath)}` : '';
+      ws = await api('/api/mcp/workspace' + q);
     } catch {
       return;
     }
-    if (!ws || !ws.hasConfig || ws.approved) return;
-    const names = (ws.servers || []).map(s => s.name).join(', ');
-    const banner =
-      '<div class="mcp-workspace-banner" data-workspace-banner>' +
+    if (!ws || !ws.hasConfig) return;
+    const items = Array.isArray(ws.trustItems) ? ws.trustItems : [];
+    const pendingCount = items.filter(it => it.state === 'new' || it.state === 'changed').length;
+    if (ws.approved && pendingCount === 0 && ws.mode !== 'block_all') return;
+
+    const rowsHtml = items
+      .map(it => {
+        const checked = it.approved || it.state === 'new' || it.state === 'changed' ? 'checked' : '';
+        return (
+          '<label class="mcp-trust-item-row">' +
+          '<span><input type="checkbox" class="mcp-trust-cb" value="' +
+          escapeHtml(it.key) +
+          '" ' +
+          checked +
+          ' /> <strong>' +
+          escapeHtml(it.name) +
+          '</strong> <span class="mcp-type-badge">' +
+          escapeHtml(it.state) +
+          '</span></span>' +
+          '<span style="color:var(--text-muted); font-size:11px;">' +
+          escapeHtml(it.summary || '') +
+          '</span></label>'
+        );
+      })
+      .join('');
+
+    workspaceBannerHtml =
+      '<div class="mcp-workspace-banner" data-workspace-banner style="flex-direction:column; align-items:stretch; gap:8px;">' +
       '<div class="mcp-ws-text">' +
-      '<strong>Project MCP servers need approval</strong><br>' +
-      '<span>This workspace defines MCP servers: ' +
-      escapeHtml(names) +
-      '. ' +
-      'Approve to let them run, or leave them blocked. Approving is remembered per file content.</span>' +
+      '<strong>Allow this workspace’s tools? (Per-item trust)</strong>' +
+      '<div style="font-size:12px; color:var(--text-muted);">Choose which servers may run. Editing instructions never re-prompts.</div>' +
       '</div>' +
-      '<button class="btn-primary btn-sm" data-action="approve-workspace">Approve</button>' +
-      '</div>';
-    listEl.insertAdjacentHTML('afterbegin', banner);
+      rowsHtml +
+      '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+      '<select id="mcpTrustModeSelect" class="btn-secondary btn-sm">' +
+      '<option value="ask_changes"' +
+      (ws.mode === 'ask_changes' ? ' selected' : '') +
+      '>Ask new &amp; changed</option>' +
+      '<option value="ask_new"' +
+      (ws.mode === 'ask_new' ? ' selected' : '') +
+      '>Ask new only</option>' +
+      '<option value="trust_all"' +
+      (ws.mode === 'trust_all' ? ' selected' : '') +
+      '>Trust everything</option>' +
+      '<option value="block_all"' +
+      (ws.mode === 'block_all' ? ' selected' : '') +
+      '>Never run them</option>' +
+      '</select>' +
+      '<button class="btn-primary btn-sm" data-action="save-workspace-trust">Save Trust Choices</button>' +
+      '<button class="btn-secondary btn-sm" data-action="approve-workspace">Approve All</button>' +
+      '</div></div>';
   }
 
   function toolNames(serverId) {
@@ -108,21 +158,66 @@
   function renderList() {
     const listEl = LIST_EL();
     if (!listEl) return;
+    const existingNames = new Set(servers.map(s => String(s.id || s.name || '').toLowerCase()));
+    const availablePresets = (Array.isArray(presets) ? presets : []).filter(
+      p => !existingNames.has(String(p.id || p.name || '').toLowerCase()),
+    );
+    const presetsHtml = availablePresets.length
+      ? '<div class="mcp-presets-section" style="margin-top:16px;">' +
+        '<div style="font-size:12px; font-weight:600; color:var(--text-muted); margin-bottom:8px;">Recommended Presets</div>' +
+        availablePresets
+          .map(
+            p =>
+              '<div class="mcp-server-row">' +
+              '<div class="mcp-server-main">' +
+              '<span class="mcp-dot idle" title="preset"></span>' +
+              '<div class="mcp-server-info">' +
+              '<div class="mcp-server-name">' +
+              escapeHtml(p.name) +
+              ' <span class="mcp-type-badge">' +
+              escapeHtml(p.type || 'stdio') +
+              '</span></div>' +
+              '<div class="mcp-server-desc">' +
+              escapeHtml(p.description || '') +
+              '</div></div>' +
+              '<div class="mcp-server-actions">' +
+              '<button class="btn-secondary btn-sm" data-action="add-preset" data-id="' +
+              escapeHtml(p.id) +
+              '">+ Add Preset</button>' +
+              '</div></div></div>',
+          )
+          .join('') +
+        '</div>'
+      : '';
+
     if (!servers.length) {
-      listEl.innerHTML = '<div class="mcp-empty">No MCP servers registered yet. Use “+ Add Server”.</div>';
+      listEl.innerHTML =
+        workspaceBannerHtml +
+        '<div class="mcp-empty">No MCP servers registered yet. Use “+ Add Server”.</div>' +
+        presetsHtml;
       return;
     }
-    listEl.innerHTML = servers
+    const serversHtml = servers
       .map(s => {
         const meta = statusMeta(s);
         const isBuiltin = s.type === 'builtin';
         const isConnected = meta.st === 'connected';
         const tools = toolNames(s.id);
+        const toolCount = s.toolsCount ?? tools.length;
         const chips = tools.length
           ? tools.map(t => '<span class="mcp-tool-chip">' + escapeHtml(t) + '</span>').join('')
           : '<span class="mcp-no-tools">no tools listed</span>';
 
         const actions = [];
+        if (toolCount > 0 || tools.length > 0) {
+          actions.push(
+            '<button class="btn-secondary btn-sm" data-action="toggle-tools" data-id="' +
+              escapeHtml(s.id) +
+              '">Tools (' +
+              toolCount +
+              ')</button>',
+          );
+        }
         if (!isBuiltin) {
           actions.push(
             isConnected
@@ -156,7 +251,7 @@
           '<div class="mcp-server-row">' +
           '<div class="mcp-server-main">' +
           '<span class="mcp-dot ' +
-          meta.cl +
+          meta.cls +
           '" title="' +
           meta.st +
           '"></span>' +
@@ -174,7 +269,7 @@
           ' ' +
           meta.st +
           ' · ' +
-          (s.toolsCount ?? tools.length) +
+          toolCount +
           ' tools</div>' +
           '</div>' +
           '<div class="mcp-server-actions">' +
@@ -188,11 +283,26 @@
         );
       })
       .join('');
+    listEl.innerHTML = workspaceBannerHtml + serversHtml + presetsHtml;
   }
 
-  async function act(action, id) {
+  async function act(action, id, btnEl) {
     try {
-      if (action === 'connect') {
+      if (action === 'toggle-tools') {
+        const row = btnEl && btnEl.closest('.mcp-server-row');
+        const toolsEl = row && row.querySelector('.mcp-tools');
+        if (toolsEl) toolsEl.classList.toggle('hidden');
+        return;
+      } else if (action === 'add-preset') {
+        const preset = (Array.isArray(presets) ? presets : []).find(p => p.id === id);
+        if (!preset) return;
+        await api('/api/mcp/servers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(preset),
+        });
+        showStatus('Added preset: ' + preset.name, 'success');
+      } else if (action === 'connect') {
         await api('/api/mcp/connect/' + encodeURIComponent(id), { method: 'POST' });
       } else if (action === 'disconnect') {
         await api('/api/mcp/disconnect/' + encodeURIComponent(id), { method: 'POST' });
@@ -225,15 +335,36 @@
         });
       } else if (action === 'delete') {
         const s = servers.find(x => x.id === id);
-        if (!confirm('Delete MCP server "' + (s?.name || id) + '"? This cannot be undone.')) return;
+        const msg = 'Delete MCP server "' + (s?.name || id) + '"? This cannot be undone.';
+        const ok =
+          typeof showConfirm === 'function'
+            ? await showConfirm(msg, { title: 'Delete MCP Server', okText: 'Delete', danger: true })
+            : confirm(msg);
+        if (!ok) return;
         await api('/api/mcp/servers/' + encodeURIComponent(id), { method: 'DELETE' });
       } else if (action === 'approve-workspace') {
         await api('/api/mcp/workspace/approve', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
+          body: JSON.stringify({ path: activeWorkspacePath() || undefined }),
         });
         showStatus('Project MCP servers approved.', 'success');
+      } else if (action === 'save-workspace-trust') {
+        const cbs = Array.from(document.querySelectorAll('.mcp-trust-cb'));
+        const approveKeys = cbs.filter(c => c.checked).map(c => c.value);
+        const declineKeys = cbs.filter(c => !c.checked).map(c => c.value);
+        const mode = document.getElementById('mcpTrustModeSelect')?.value || 'ask_changes';
+        await api('/api/mcp/workspace/trust-mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: activeWorkspacePath() || undefined, mode }),
+        });
+        await api('/api/mcp/workspace/trust-items', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: activeWorkspacePath() || undefined, approveKeys, declineKeys }),
+        });
+        showStatus('Workspace per-item trust updated.', 'success');
       }
       await loadMcpServers();
     } catch (e) {
@@ -396,7 +527,7 @@
       const btn = ev.target.closest('button[data-action]');
       if (!btn) return;
       ev.preventDefault();
-      await act(btn.dataset.action, btn.dataset.id);
+      await act(btn.dataset.action, btn.dataset.id, btn);
     });
 
     // OAuth callback: the authorization server redirects to

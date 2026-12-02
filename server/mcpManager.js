@@ -9,6 +9,16 @@ import { sanitizeComponent, toolName, resolveRawToolName } from './lib/mcpNames.
 import { parse } from './lib/mcpConfigParser.js';
 import { secureStore, secureLoad } from './lib/dpapi.js';
 import { KeyedLock } from './lib/keyedLock.js';
+import {
+  TRUST_MODE,
+  collectTrustItems,
+  createEmptyTrustRecord,
+  getTrustItemState,
+  isTrustItemApproved,
+  approveTrustItems,
+  declineTrustItems,
+  forgetTrustItems,
+} from './lib/workspaceTrust.js';
 
 export { sanitizeComponent, toolName, resolveRawToolName };
 
@@ -35,6 +45,7 @@ const MCP_FILE = path.join(DATA_DIR, 'mcp_servers.json');
 const HMAC_KEY_FILE = path.join(DATA_DIR, 'mcp-hmac.key');
 const OAUTH_FILE = path.join(DATA_DIR, 'mcp-oauth.json');
 const APPROVALS_FILE = path.join(DATA_DIR, 'mcp-approvals.json');
+const WORKSPACE_TRUST_FILE = path.join(DATA_DIR, 'workspace-trust.json');
 const WORKSPACE_CONFIG_REL = path.join('.harness', 'mcp.json');
 
 const DEFAULT_MCP_SERVERS = [
@@ -545,17 +556,14 @@ export class McpManager {
     for (const s of servers) {
       if (!s.enabled) continue;
       if (s.source === 'workspace' && !this.isWorkspaceApproved(workspaceRoot)) {
-        tasks.push(
-          Promise.resolve({ serverId: s.id, ok: false, blocked: true, error: s.blockedReason }),
-        );
+        tasks.push(Promise.resolve({ serverId: s.id, ok: false, blocked: true, error: s.blockedReason }));
         continue;
       }
       if (s.type === 'builtin') continue;
       // Run connects concurrently (each guarded by its own keyed lock + timeout)
       // so a hung server cannot block the connects of every other server.
       tasks.push(
-        this
-          .connectServer(s.id)
+        this.connectServer(s.id)
           .then(r => ({ serverId: s.id, ok: true, ...r }))
           .catch(err => ({
             serverId: s.id,
@@ -626,11 +634,28 @@ export class McpManager {
     return `${path.resolve(workspaceRoot)}:${sha256(text)}`;
   }
 
+  /**
+   * Workspace servers defined in `<workspace>/.harness/mcp.json`, filtering out
+   * servers on name collisions (case-insensitive) with globals.
+   */
+  workspaceConfigs(workspaceRoot = process.cwd()) {
+    const node = this._workspaceConfigPath(workspaceRoot);
+    if (!fs.existsSync(node) || !fs.statSync(node).isFile()) return [];
+    const parsed = parse(fs.readFileSync(node, 'utf-8'));
+    const globals = this.getServers().filter(s => s.type !== 'builtin');
+    const globalNames = new Set(globals.map(s => String(s.name).toLowerCase()));
+    return parsed.filter(s => !globalNames.has(String(s.name || '').toLowerCase()));
+  }
+
   /** True when this exact workspace config was approved by the user. */
   isWorkspaceApproved(workspaceRoot = process.cwd()) {
     const key = this.approvalKey(workspaceRoot);
     if (key == null) return true; // no workspace config -> nothing to gate
-    return Object.prototype.hasOwnProperty.call(this._workspaceApprovals, key);
+    if (Object.prototype.hasOwnProperty.call(this._workspaceApprovals, key)) return true;
+    const snap = this.getWorkspaceTrustSnapshot(workspaceRoot);
+    if (snap.mode === TRUST_MODE.TRUST_ALL) return true;
+    if (snap.mode === TRUST_MODE.BLOCK_ALL) return false;
+    return snap.items.length > 0 && snap.items.every(it => it.state === 'approved');
   }
 
   approvalFingerprint(workspaceRoot = process.cwd()) {
@@ -643,6 +668,12 @@ export class McpManager {
     if (key == null) return;
     this._workspaceApprovals[key] = Date.now();
     this._saveApprovals();
+    // Also mark current workspace servers approved per-item (#136)
+    const items = collectTrustItems({ servers: this.workspaceConfigs(workspaceRoot) });
+    const records = this._loadWorkspaceTrustRecords();
+    const wsKey = path.resolve(workspaceRoot);
+    records[wsKey] = approveTrustItems(records[wsKey], items);
+    this._saveWorkspaceTrustRecords(records);
   }
 
   revokeWorkspaceApproval(workspaceRoot = process.cwd()) {
@@ -651,47 +682,117 @@ export class McpManager {
       delete this._workspaceApprovals[key];
       this._saveApprovals();
     }
+    const records = this._loadWorkspaceTrustRecords();
+    const wsKey = path.resolve(workspaceRoot);
+    if (records[wsKey]) {
+      records[wsKey] = forgetTrustItems(records[wsKey], null);
+      this._saveWorkspaceTrustRecords(records);
+    }
   }
 
-  /**
-   * Workspace-level MCP servers (.harness/mcp.json), parsed via the
-   * ecosystem-standard McpConfigParser. Workspace entries win over global
-   * servers on name collisions (case-insensitive), mirroring upstream.
-   */
-  workspaceConfigs(workspaceRoot = process.cwd()) {
-    const node = this._workspaceConfigPath(workspaceRoot);
-    if (!fs.existsSync(node) || !fs.statSync(node).isFile()) return [];
-    const parsed = parse(fs.readFileSync(node, 'utf-8'));
-    const globals = this.getServers().filter(s => s.type !== 'builtin');
-    const globalNames = new Set(globals.map(s => String(s.name).toLowerCase()));
-    return parsed.filter(s => !globalNames.has(String(s.name || '').toLowerCase()));
+  _loadWorkspaceTrustRecords() {
+    try {
+      if (!fs.existsSync(WORKSPACE_TRUST_FILE)) return {};
+      const parsed = JSON.parse(fs.readFileSync(WORKSPACE_TRUST_FILE, 'utf-8'));
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  _saveWorkspaceTrustRecords(records) {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(WORKSPACE_TRUST_FILE, JSON.stringify(records, null, 2), 'utf-8');
+    } catch {}
+  }
+
+  getWorkspaceTrustSnapshot(workspaceRoot = process.cwd()) {
+    const wsKey = path.resolve(workspaceRoot);
+    const records = this._loadWorkspaceTrustRecords();
+    const record = records[wsKey] || createEmptyTrustRecord(TRUST_MODE.ASK_CHANGES);
+    const rawItems = collectTrustItems({ servers: this.workspaceConfigs(workspaceRoot) });
+    const legacyApproved = (() => {
+      const k = this.approvalKey(workspaceRoot);
+      return k ? Object.prototype.hasOwnProperty.call(this._workspaceApprovals, k) : false;
+    })();
+    const effectiveRecord = legacyApproved && Object.keys(record.items || {}).length === 0
+      ? approveTrustItems(record, rawItems)
+      : record;
+    const items = rawItems.map(it => ({
+      ...it,
+      state: getTrustItemState(it, effectiveRecord),
+      approved: isTrustItemApproved(it, effectiveRecord),
+    }));
+    return {
+      workspaceRoot: wsKey,
+      mode: effectiveRecord.mode || TRUST_MODE.ASK_CHANGES,
+      items,
+      updatedAt: effectiveRecord.updatedAt || null,
+    };
+  }
+
+  setWorkspaceTrustMode(workspaceRoot = process.cwd(), mode = TRUST_MODE.ASK_CHANGES) {
+    const wsKey = path.resolve(workspaceRoot);
+    const records = this._loadWorkspaceTrustRecords();
+    const cur = records[wsKey] || createEmptyTrustRecord();
+    records[wsKey] = {
+      ...cur,
+      mode: Object.values(TRUST_MODE).includes(mode) ? mode : TRUST_MODE.ASK_CHANGES,
+      updatedAt: Date.now(),
+    };
+    this._saveWorkspaceTrustRecords(records);
+    return this.getWorkspaceTrustSnapshot(workspaceRoot);
+  }
+
+  updateWorkspaceTrustItems(workspaceRoot = process.cwd(), { approveKeys = [], declineKeys = [], forgetKeys = [] } = {}) {
+    const wsKey = path.resolve(workspaceRoot);
+    const records = this._loadWorkspaceTrustRecords();
+    let rec = records[wsKey] || createEmptyTrustRecord();
+    const allItems = collectTrustItems({ servers: this.workspaceConfigs(workspaceRoot) });
+    const byKey = new Map(allItems.map(i => [i.key, i]));
+
+    const toApprove = approveKeys.map(k => byKey.get(k)).filter(Boolean);
+    const toDecline = declineKeys.map(k => byKey.get(k)).filter(Boolean);
+    if (toApprove.length) rec = approveTrustItems(rec, toApprove);
+    if (toDecline.length) rec = declineTrustItems(rec, toDecline);
+    if (Array.isArray(forgetKeys) && forgetKeys.length) rec = forgetTrustItems(rec, forgetKeys);
+
+    records[wsKey] = rec;
+    this._saveWorkspaceTrustRecords(records);
+    return this.getWorkspaceTrustSnapshot(workspaceRoot);
   }
 
   /** Workspace servers that would run but have not been approved yet. */
   unapprovedWorkspaceServers(workspaceRoot = process.cwd()) {
-    if (this.isWorkspaceApproved(workspaceRoot)) return [];
-    return this.workspaceConfigs(workspaceRoot).filter(s => s.enabled);
+    const snap = this.getWorkspaceTrustSnapshot(workspaceRoot);
+    const approvedNames = new Set(snap.items.filter(i => i.approved).map(i => i.name.toLowerCase()));
+    return this.workspaceConfigs(workspaceRoot).filter(s => s.enabled && !approvedNames.has(String(s.name).toLowerCase()));
   }
 
   /**
    * Full merged server list (global + approved workspace). Workspace servers
-   * are gated: unapproved ones are reported but never offered for connect.
+   * are gated per item (#136): unapproved ones are reported but never offered for connect.
    */
   mergedServers(workspaceRoot = process.cwd()) {
     const globals = this.getServers().filter(s => s.type !== 'builtin');
-    const workspaceApproved = this.isWorkspaceApproved(workspaceRoot);
+    const snap = this.getWorkspaceTrustSnapshot(workspaceRoot);
+    const stateByName = new Map(snap.items.map(i => [i.name.toLowerCase(), i]));
     const ws = this.workspaceConfigs(workspaceRoot);
     const out = [...globals];
     for (const w of ws) {
+      const trust = stateByName.get(String(w.name).toLowerCase());
+      const itemApproved = trust ? trust.approved : this.isWorkspaceApproved(workspaceRoot);
       out.push({
         ...w,
         id: w.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
         source: 'workspace',
-        status: workspaceApproved ? (w.enabled ? 'idle' : 'disabled') : 'blocked',
-        blockedReason: workspaceApproved
+        trustState: trust?.state || (itemApproved ? 'approved' : 'new'),
+        status: itemApproved ? (w.enabled ? 'idle' : 'disabled') : 'blocked',
+        blockedReason: itemApproved
           ? undefined
-          : 'Project tools need approval in chat or Configuration settings before they can run.',
-        needsApproval: !workspaceApproved,
+          : 'Project tools need per-item approval in chat or MCP settings before they can run.',
+        needsApproval: !itemApproved,
       });
     }
     return out;

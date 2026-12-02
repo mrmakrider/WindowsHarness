@@ -1,10 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import {
-  isProtocolValidationEnabled,
-  guardClientToServerMessage,
-} from '../server/lib/protocolGuard.js';
+import { isProtocolValidationEnabled, guardClientToServerMessage } from '../server/lib/protocolGuard.js';
 
 const validStartRun = {
   type: 'start_run',
@@ -44,10 +41,13 @@ test('violated frozen type is flagged and logged', () => {
 test('not-yet-contracted types are skipped silently', () => {
   const logs = [];
   for (const type of ['steer_run', 'browser_mouse_move', 'browser_drag', 'browser_oauth_approve']) {
-    const res = guardClientToServerMessage({ type, payload: {} }, {
-      enabled: true,
-      log: m => logs.push(m),
-    });
+    const res = guardClientToServerMessage(
+      { type, payload: {} },
+      {
+        enabled: true,
+        log: m => logs.push(m),
+      },
+    );
     assert.deepEqual(res, { ok: true, skipped: true, reason: 'type-not-yet-contracted' });
   }
   assert.equal(logs.length, 0);

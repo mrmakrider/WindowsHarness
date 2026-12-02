@@ -1,0 +1,149 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media Studio — Calm Flow Concept</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f4f5f7; --fg:#1c1f24; --muted:#6b7380; --surface:#fff; --surface2:#eef0f3; --border:#dfe3e8; --accent:#5b5bd6; --accent-fg:#fff; --accent-soft:#ececfb; --success:#2e9e63; --mono:ui-monospace,monospace; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111317; --fg:#eceff3; --muted:#98a1ae; --surface:#1a1d23; --surface2:#23262e; --border:#2e323c; --accent:#7b7bf0; --accent-fg:#0d0d16; --accent-soft:#23233a; } }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--fg); font-family:system-ui,sans-serif; padding:24px; }
+  .root { max-width:1120px; margin:0 auto; }
+  .bar { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:16px; }
+  .brand { display:flex; align-items:center; gap:10px; font-size:15px; font-weight:650; letter-spacing:-0.02em; }
+  .brand .dot { width:24px; height:24px; border-radius:8px; background:var(--accent); color:var(--accent-fg); display:flex; align-items:center; justify-content:center; }
+  .tabs { display:flex; gap:4px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:3px; }
+  .tabs button { border:0; background:transparent; color:var(--muted); font-size:12.5px; font-weight:500; font-family:inherit; padding:6px 14px; border-radius:8px; cursor:pointer; }
+  .tabs button.on { background:var(--accent); color:var(--accent-fg); }
+  .act { display:flex; gap:8px; margin-left:auto; }
+  .act button { font-family:inherit; border:1px solid var(--border); background:var(--surface); color:var(--fg); font-size:12.5px; font-weight:600; padding:8px 14px; border-radius:10px; cursor:pointer; }
+  .act button.pri { background:var(--accent); color:var(--accent-fg); border-color:transparent; }
+  .wb { display:grid; grid-template-columns:220px minmax(360px,1fr) 320px; gap:14px; align-items:start; }
+  .pane { background:var(--surface); border:1px solid var(--border); border-radius:16px; padding:14px; }
+  .rail { display:flex; flex-direction:column; gap:2px; }
+  .rail div { display:flex; align-items:center; gap:10px; padding:9px 10px; border-radius:9px; cursor:pointer; font-size:13px; color:var(--muted); font-weight:500; }
+  .rail div.on { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+  .rail .b { margin-left:auto; font-size:10.5px; background:var(--surface2); border-radius:20px; padding:2px 8px; }
+  .sec { margin-top:16px; border-top:1px solid var(--border); padding-top:12px; }
+  .sec h4 { font-size:10.5px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); font-weight:600; margin-bottom:9px; }
+  .sel { width:100%; border:1px solid var(--border); background:var(--surface2); border-radius:8px; padding:7px 9px; font-size:12.5px; font-family:inherit; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { font-size:11.5px; padding:5px 10px; border-radius:20px; border:1px solid var(--border); background:var(--surface2); color:var(--muted); }
+  .chip.act { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
+  .center { background:var(--surface); border:1px solid var(--border); border-radius:16px; overflow:hidden; }
+  .ctop { display:flex; align-items:center; gap:4px; padding:10px 12px; border-bottom:1px solid var(--border); }
+  .ctop button { border:0; background:transparent; color:var(--muted); font-size:12.5px; font-weight:600; font-family:inherit; padding:6px 12px; border-radius:8px; cursor:pointer; }
+  .ctop button.on { background:var(--accent-soft); color:var(--accent); }
+  .stage { aspect-ratio:4/3; margin:12px; border-radius:12px; background:radial-gradient(120% 120% at 50% 0%, var(--accent-soft), var(--surface2)); position:relative; border:1px solid var(--border); }
+  .stage .cam { position:absolute; left:12px; bottom:12px; font-size:10.5px; color:var(--muted); font-family:var(--mono); background:var(--surface); border:1px solid var(--border); padding:5px 9px; border-radius:8px; }
+  .stage .tool { position:absolute; top:12px; left:12px; display:flex; gap:3px; }
+  .stage .tool button { border:1px solid var(--border); background:var(--surface); border-radius:7px; width:30px; height:30px; cursor:pointer; color:var(--muted); }
+  .stage .tool button.on { background:var(--accent); color:var(--accent-fg); border-color:transparent; }
+  .stage .subj { position:absolute; right:14px; bottom:14px; font-size:11.5px; color:var(--accent); background:var(--accent-soft); padding:5px 10px; border-radius:20px; font-weight:600; }
+  .grp { border:1px solid var(--border); border-radius:12px; margin-bottom:10px; overflow:hidden; }
+  .grp summary { list-style:none; display:flex; align-items:center; gap:8px; cursor:pointer; padding:11px 12px; font-size:12.5px; font-weight:650; font-family:inherit; }
+  .grp summary::-webkit-details-marker { display:none; }
+  .grp .bd { padding:0 12px 12px; }
+  .fld { margin-bottom:11px; }
+  .fld > span { display:block; font-size:11.5px; color:var(--muted); margin-bottom:5px; }
+  .inp { width:100%; border:1px solid var(--border); background:var(--surface2); border-radius:8px; padding:8px 10px; font-size:12.5px; font-family:inherit; }
+  .pp { width:100%; min-height:64px; border:1px solid var(--border); background:var(--surface2); border-radius:8px; padding:8px 10px; font-size:12px; resize:vertical; font-family:var(--mono); line-height:1.45; }
+  .pbar { display:flex; align-items:center; gap:10px; margin-top:14px; padding:12px; background:var(--surface); border:1px solid var(--border); border-radius:16px; }
+  .pbar .live { font-size:11px; color:var(--success); font-weight:600; }
+  .note { margin-top:14px; font-size:11px; color:var(--muted); line-height:1.5; }
+</style>
+</head>
+<body>
+<div class="root">
+  <div class="bar">
+    <div class="brand"><span class="dot">◆</span><span>Media Studio</span></div>
+    <div class="tabs">
+      <button class="on">Studio</button><button>Prompts</button><button>Gallery</button><button>Projects</button><button>Analytics</button>
+    </div>
+    <div class="act">
+      <button>⟳ Refine</button>
+      <button class="pri">⚡ Generate</button>
+    </div>
+  </div>
+
+  <div class="wb">
+    <!-- LEFT -->
+    <div class="pane">
+      <div class="rail">
+        <div>◎ Scene</div>
+        <div class="on">▣ Objects <span class="b">3</span></div>
+        <div>◉ Camera</div>
+        <div>◍ Material</div>
+        <div>☀ Light</div>
+      </div>
+      <div class="sec">
+        <h4>Presets</h4>
+        <div class="fld"><select class="sel"><option>Studio Cyclorama</option><option>Luxury Product</option><option>Editorial Portrait</option></select></div>
+        <div class="chips"><span class="chip act">Ground</span><span class="chip">Grid</span><span class="chip">Axes</span><span class="chip">Wire</span></div>
+        <div style="margin-top:12px"><span class="chip">↺ Reset scene</span></div>
+      </div>
+    </div>
+
+    <!-- CENTER -->
+    <div class="center">
+      <div class="ctop">
+        <button class="on">▣ 3D Stage</button>
+        <button>▦ Render</button>
+        <button>▥ A/B</button>
+      </div>
+      <div class="stage">
+        <div class="tool">
+          <button class="on">◎</button><button>▶</button><button>⤢</button>
+        </div>
+        <span class="cam">(7.5, 4.2, 7.5) · 50mm · eye-level</span>
+        <span class="subj">● Cyber-samurai</span>
+      </div>
+    </div>
+
+    <!-- RIGHT -->
+    <div class="pane">
+      <details class="grp" open>
+        <summary>Subject ▸</summary>
+        <div class="bd">
+          <div class="fld"><span>Main personality</span><input class="inp" value="Futuristic cyber-samurai warrior"></div>
+          <div class="chips"><span class="chip act">Samurai</span><span class="chip">Athlete</span><span class="chip">Fashion</span><span class="chip">Watch</span></div>
+          <div class="fld" style="margin-top:10px"><span>Details</span><input class="inp" value="Neon visor, dark tactical streetwear"></div>
+          <div class="fld"><span>Environment</span><input class="inp" value="Rain-slicked neon-lit Tokyo street"></div>
+        </div>
+      </details>
+      <details class="grp" open>
+        <summary>Prompt ▸</summary>
+        <div class="bd">
+          <div class="fld"><span>Compiled prompt</span><textarea class="pp">[STYLE + CAMERA + ATMOSPHERE]
+Futuristic cyber-samurai warrior, dark tactical streetwear, neon visor.
+Rain-slicked neon-lit Tokyo street, sidelight, 50mm, 3:4.</textarea></div>
+        </div>
+      </details>
+      <details class="grp">
+        <summary>Params ▸</summary>
+        <div class="bd">
+          <div class="fld"><span>Style</span><input class="inp" value="Cinematic filmic"></div>
+          <div class="fld"><span>Quality</span><input class="inp" value="Masterpiece"></div>
+          <div class="fld"><span>Composition</span><input class="inp" value="Rule of thirds"></div>
+        </div>
+      </details>
+      <details class="grp">
+        <summary>History ▸</summary>
+        <div class="bd"><div class="note">Past renders appear here as a timeline.</div></div>
+      </details>
+    </div>
+  </div>
+
+  <div class="pbar">
+    <span class="live"><span class="p"></span>Live</span>
+    <span class="compile">3 prompts queued · 0 rendered</span>
+    <button class="pri" style="border:0;background:var(--accent);color:var(--accent-fg);font-weight:600;padding:8px 14px;border-radius:10px;font-size:12.5px">⚡ Generate</button>
+  </div>
+
+  <div class="note">
+    Concept: uncluttered 3-column studio — real SVG glyph icons, one accent, collapsible
+    prompt groups, the viewport as the calm focal point, and a persistent live compile bar.
+  </div>
+</div>
+</body>
+</html>

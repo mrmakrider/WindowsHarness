@@ -32,16 +32,12 @@ export const agentToolStartSchema = z.object({
 
 export const agentToolFinishSchema = z.object({
   type: z.literal('agent_tool_finish'),
-  payload: z
-    .object({ callId: z.string(), result: z.unknown(), sessionId })
-    .catchall(z.unknown()),
+  payload: z.object({ callId: z.string(), result: z.unknown(), sessionId }).catchall(z.unknown()),
 });
 
 export const agentRunFinishedSchema = z.object({
   type: z.literal('agent_run_finished'),
-  payload: z
-    .object({ messages: z.array(z.unknown()), sessionId })
-    .catchall(z.unknown()),
+  payload: z.object({ messages: z.array(z.unknown()), sessionId }).catchall(z.unknown()),
 });
 
 export const agentErrorSchema = z.object({
@@ -90,6 +86,21 @@ export const contextUsageSchema = z.object({
   payload: lenientPayload,
 });
 
+export const contextNoticeSchema = z.object({
+  type: z.literal('context_notice'),
+  payload: lenientPayload,
+});
+
+export const goalProgressSchema = z.object({
+  type: z.literal('goal_progress'),
+  payload: lenientPayload,
+});
+
+export const turnStatsSchema = z.object({
+  type: z.literal('turn_stats'),
+  payload: lenientPayload,
+});
+
 // ── browser events ───────────────────────────────────────────────────────────
 export const browserFrameSchema = z.object({
   type: z.literal('browser_frame'),
@@ -108,17 +119,11 @@ export const browserConsoleLogSchema = z.object({
 
 export const browserViewportAckSchema = z.object({
   type: z.literal('browser_viewport_ack'),
-  payload: z
-    .object({ width: z.number().int(), height: z.number().int() })
-    .catchall(z.unknown()),
+  payload: z.object({ width: z.number().int(), height: z.number().int() }).catchall(z.unknown()),
 });
 
 export const browserTabLifecycleSchema = z.object({
-  type: z.enum([
-    'browser_tab_switched',
-    'browser_tab_opened',
-    'browser_tab_closed',
-  ]),
+  type: z.enum(['browser_tab_switched', 'browser_tab_opened', 'browser_tab_closed']),
   payload: lenientPayload,
 });
 
@@ -148,6 +153,9 @@ export const ServerToClientEvent = z.discriminatedUnion('type', [
   messageInjectedSchema,
   contextCompactedSchema,
   contextUsageSchema,
+  contextNoticeSchema,
+  goalProgressSchema,
+  turnStatsSchema,
   browserFrameSchema,
   browserStateChangedSchema,
   browserConsoleLogSchema,

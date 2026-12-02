@@ -8,12 +8,14 @@
 /** Known inbound message types the gateway handles. */
 export const KNOWN_INBOUND_TYPES = new Set([
   'start_run',
+  'reattach_run',
   'inject_message',
   'steer_run',
   'cancel_run',
   'resolve_approval',
   'resolve_question',
   'term_input',
+  'term_resize',
   'browser_start_screencast',
   'browser_stop_screencast',
   'browser_mouse_event',

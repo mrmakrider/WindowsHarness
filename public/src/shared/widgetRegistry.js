@@ -34,7 +34,9 @@ export function createWidgetRegistry() {
     search(tag) {
       if (!tag) return this.list();
       const t = String(tag).toLowerCase();
-      return this.list().filter(w => w.tags.some(x => String(x).toLowerCase().includes(t)) || w.name.toLowerCase().includes(t));
+      return this.list().filter(
+        w => w.tags.some(x => String(x).toLowerCase().includes(t)) || w.name.toLowerCase().includes(t),
+      );
     },
     count() {
       return widgets.size;

@@ -3,13 +3,21 @@ import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import fs from 'fs';
 
-// Try loading node-pty dynamically for native Windows ConPTY support
+// Try loading node-pty dynamically for native Windows ConPTY support.
+// In headless / non-interactive contexts (CI, detached services) node-pty's
+// ConPTY helper agent can fail to AttachConsole, which wedges the Node event
+// loop. Honor HARNESS_TERMINAL_BACKEND=pipe to force the standard child_process
+// pipe backend and avoid that path entirely.
+const HARNESS_TERMINAL_BACKEND = (process.env.HARNESS_TERMINAL_BACKEND || '').toLowerCase();
+
 let ptyModule = null;
-try {
-  const mod = await import('node-pty');
-  ptyModule = mod.default || mod;
-} catch {
-  // Graceful fallback to standard child_process when native addon is unavailable
+if (HARNESS_TERMINAL_BACKEND !== 'pipe') {
+  try {
+    const mod = await import('node-pty');
+    ptyModule = mod.default || mod;
+  } catch {
+    // Graceful fallback to standard child_process when native addon is unavailable
+  }
 }
 
 export class TerminalSession extends EventEmitter {

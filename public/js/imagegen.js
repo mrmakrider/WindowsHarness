@@ -25,7 +25,16 @@ async function fetchImageModels(force, provider, extraParams) {
   }
 }
 
-function populateModelPresetDropdown(selectEl, datalistEl, models, currentVal, inputEl, defaultPlaceholder) {
+function populateModelPresetDropdown(
+  selectEl,
+  datalistEl,
+  models,
+  currentVal,
+  inputEl,
+  defaultPlaceholder,
+  opts = {},
+) {
+  const selectFirstIfUnmatched = Boolean(opts && opts.selectFirstIfUnmatched);
   if (selectEl) {
     selectEl.innerHTML = '';
     const placeholder =
@@ -52,7 +61,7 @@ function populateModelPresetDropdown(selectEl, datalistEl, models, currentVal, i
       selectEl.appendChild(opt);
     }
 
-    if (!matched && models && models.length > 0 && inputEl) {
+    if (!matched && models && models.length > 0 && inputEl && (!currentVal || !currentVal.trim() || selectFirstIfUnmatched)) {
       inputEl.value = models[0].id || models[0].name;
       selectEl.value = inputEl.value;
       inputEl.dispatchEvent(new Event('input', { bubbles: true }));
@@ -62,6 +71,7 @@ function populateModelPresetDropdown(selectEl, datalistEl, models, currentVal, i
       if (selectEl.value && inputEl) {
         inputEl.value = selectEl.value;
         inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+        inputEl.dispatchEvent(new Event('change', { bubbles: true }));
       }
     };
   }
@@ -104,7 +114,23 @@ function populateImgDatalist(dlId, models) {
   }
 }
 
-async function refreshImgModels(targetDl, btnEl, specificProvider) {
+/**
+ * Resolve a custom provider's own saved models (from its provider config).
+ * Used as a fallback when live discovery returns nothing — so a custom provider
+ * still shows ONLY its own models, never the global built-in catalog.
+ */
+function getCustomSavedModels(provider) {
+  if (!provider) return [];
+  const providers =
+    (typeof modalDraftSettings !== 'undefined' && modalDraftSettings && modalDraftSettings.providers) ||
+    (typeof currentSettings !== 'undefined' && currentSettings && currentSettings.providers) ||
+    {};
+  const p = providers[provider];
+  if (!p) return [];
+  return (Array.isArray(p.models) ? p.models : []).filter(m => m && m.id);
+}
+
+async function refreshImgModels(targetDl, btnEl, specificProvider, opts = {}) {
   const isPicker = targetDl === 'imgPickerDatalist' || (!targetDl && btnEl && btnEl.id === 'imgPickerRefreshBtn');
   const btn =
     btnEl || (isPicker ? document.getElementById('imgPickerRefreshBtn') : document.getElementById('imgRefreshBtn'));
@@ -142,21 +168,30 @@ async function refreshImgModels(targetDl, btnEl, specificProvider) {
       if (customHeaders) extra.customHeaders = customHeaders;
     }
 
-    const models = await fetchImageModels(true, provider, extra);
+    let models = await fetchImageModels(true, provider, extra);
+
+    // Custom providers show only their own models. If live discovery returns
+    // nothing (e.g. endpoint doesn't expose /v1/models), fall back to the
+    // provider's saved models — never the global built-in catalog.
+    if (!models || models.length === 0) {
+      models = getCustomSavedModels(provider);
+    }
+    const populated = models || [];
 
     populateModelPresetDropdown(
       selectEl,
       datalistEl,
-      models,
+      populated,
       inputEl?.value?.trim(),
       inputEl,
-      `-- Discovered ${models.length} Image Models (${provider}) --`,
+      populated.length ? `-- ${populated.length} Model(s) (${provider}) --` : `-- No Models for ${provider} --`,
+      opts,
     );
 
     if (btn) {
-      btn.textContent = models && models.length ? `✓ Refreshed (${models.length})` : '✓ Refreshed';
+      btn.textContent = populated.length ? `✓ Refreshed (${populated.length})` : '✓ Refreshed';
     }
-    return models;
+    return populated;
   } catch (err) {
     if (btn) btn.textContent = '⚠️ Refresh Failed';
     console.error('refreshImgModels error:', err);
@@ -219,19 +254,24 @@ async function refreshVideoModels(btnEl, specificProvider) {
     if (apiKey) extra.apiKey = apiKey;
     if (customHeaders) extra.customHeaders = customHeaders;
 
-    const models = await fetchVideoModels(true, provider, extra);
+    let models = await fetchVideoModels(true, provider, extra);
+    if (!models || models.length === 0) {
+      models = getCustomSavedModels(provider);
+    }
+    const populated = models || [];
+
     populateModelPresetDropdown(
       selectEl,
       datalistEl,
-      models,
+      populated,
       inputEl?.value?.trim(),
       inputEl,
-      `-- Discovered ${models.length} Video Models (${provider}) --`,
+      populated.length ? `-- ${populated.length} Model(s) (${provider}) --` : `-- No Models for ${provider} --`,
     );
     if (btn) {
-      btn.textContent = models && models.length ? `✓ Refreshed (${models.length})` : '✓ Refreshed';
+      btn.textContent = populated.length ? `✓ Refreshed (${populated.length})` : '✓ Refreshed';
     }
-    return models;
+    return populated;
   } catch (err) {
     if (btn) btn.textContent = '⚠️ Refresh Failed';
   } finally {
@@ -309,31 +349,40 @@ async function refreshAudioModels(btnEl) {
     if (sttBase) sttExtra.baseUrl = sttBase;
     if (sttKey) sttExtra.apiKey = sttKey;
 
-    const [ttsModels, sttModels] = await Promise.all([
+    let [ttsModels, sttModels] = await Promise.all([
       fetchAudioModels(true, ttsProv, 'tts', ttsExtra),
       fetchAudioModels(true, sttProv, 'stt', sttExtra),
     ]);
 
+    if (!ttsModels || ttsModels.length === 0) ttsModels = getCustomSavedModels(ttsProv);
+    if (!sttModels || sttModels.length === 0) sttModels = getCustomSavedModels(sttProv);
+    const ttsPopulated = ttsModels || [];
+    const sttPopulated = sttModels || [];
+
     populateModelPresetDropdown(
       ttsSelect,
       ttsDatalist,
-      ttsModels,
+      ttsPopulated,
       ttsInput?.value?.trim(),
       ttsInput,
-      `-- Discovered ${ttsModels.length} TTS Models (${ttsProv}) --`,
+      ttsPopulated.length
+        ? `-- ${ttsPopulated.length} Model(s) (${ttsProv}) --`
+        : `-- No Models for ${ttsProv} --`,
     );
 
     populateModelPresetDropdown(
       sttSelect,
       sttDatalist,
-      sttModels,
+      sttPopulated,
       sttInput?.value?.trim(),
       sttInput,
-      `-- Discovered ${sttModels.length} STT Models (${sttProv}) --`,
+      sttPopulated.length
+        ? `-- ${sttPopulated.length} Model(s) (${sttProv}) --`
+        : `-- No Models for ${sttProv} --`,
     );
 
     if (btn) {
-      btn.textContent = `✓ Refreshed (${ttsModels.length + sttModels.length})`;
+      btn.textContent = `✓ Refreshed (${ttsPopulated.length + sttPopulated.length})`;
     }
   } catch (err) {
     if (btn) btn.textContent = '⚠️ Refresh Failed';
@@ -465,7 +514,7 @@ function setupImageGen() {
     const bu = document.getElementById('imgPickerBaseUrlInput');
     if (bu && !bu.value) bu.value = ig.apiBase || '';
     const ak = document.getElementById('imgPickerApiKeyInput');
-    if (ak && !ak.value) ak.value = ig.apiKey || '';
+    if (ak && !ak.value && ig.apiKey && ig.apiKey !== '•••set•••') ak.value = ig.apiKey;
     const as = document.getElementById('imgPickerAspectSelect');
     if (as && ig.aspectRatio) as.value = ig.aspectRatio;
 
@@ -516,11 +565,15 @@ function setupImageGen() {
   if (openSettingsBtn) {
     openSettingsBtn.onclick = () => {
       close();
-      const settingsModal = document.getElementById('settingsModal');
-      if (settingsModal) {
-        settingsModal.classList.remove('hidden');
-        const imgTab = document.querySelector('.ws-subtab[data-tab="image"]');
-        if (imgTab) imgTab.click();
+      if (typeof openSettingsModal === 'function') {
+        openSettingsModal('image');
+      } else {
+        const settingsModal = document.getElementById('settingsModal');
+        if (settingsModal) {
+          settingsModal.classList.remove('hidden');
+          const imgTab = document.querySelector('.ws-subtab[data-tab="image"]');
+          if (imgTab) imgTab.click();
+        }
       }
     };
   }
@@ -577,76 +630,14 @@ function setupImageGen() {
     updateLabel();
   }
 
-  // Settings modal: load image-defaults + live model list
-  const setProv = document.getElementById('imgSettingProviderSelect');
-  const refreshBtn = document.getElementById('imgRefreshBtn');
-  if (refreshBtn) refreshBtn.onclick = e => refreshImgModels('imgSettingDatalist', e.currentTarget);
-  if (setProv) {
-    setProv.addEventListener('change', () => {
-      refreshImgModels('imgSettingDatalist', null, setProv.value);
-    });
-  }
-
-  // Video Studio tab listeners
-  const videoRefreshBtn = document.getElementById('videoRefreshBtn');
-  if (videoRefreshBtn) {
-    videoRefreshBtn.onclick = e => refreshVideoModels(e.currentTarget);
-  }
-  const videoProv = document.getElementById('videoSettingProviderSelect');
-  if (videoProv) {
-    videoProv.addEventListener('change', () => {
-      refreshVideoModels(null, videoProv.value);
-    });
-  }
-
-  // Audio tab listeners
-  const audioRefreshBtn = document.getElementById('audioRefreshBtn');
-  if (audioRefreshBtn) {
-    audioRefreshBtn.onclick = e => refreshAudioModels(e.currentTarget);
-  }
-  const audioProv = document.getElementById('audioSettingProviderSelect');
-  if (audioProv) {
-    audioProv.addEventListener('change', () => {
-      refreshAudioModels();
-    });
-  }
-  const audioSttProv = document.getElementById('audioSettingSttProviderSelect');
-  if (audioSttProv) {
-    audioSttProv.addEventListener('change', () => {
-      refreshAudioModels();
-    });
-  }
-
-  // Live auto-discovery when user enters or edits custom endpoint URLs
-  const imgBaseUrl = document.getElementById('imgSettingBaseUrlInput');
-  if (imgBaseUrl) {
-    imgBaseUrl.addEventListener('blur', () => {
-      const p = setProv?.value || 'custom';
-      if (p === 'custom' || p === 'openai-compat') refreshImgModels('imgSettingDatalist', null, p);
-    });
-  }
-  const videoBaseUrl = document.getElementById('videoSettingBaseUrlInput');
-  if (videoBaseUrl) {
-    videoBaseUrl.addEventListener('blur', () => {
-      const p = videoProv?.value || 'custom';
-      if (p === 'custom') refreshVideoModels(null, p);
-    });
-  }
-  const audioBaseUrl = document.getElementById('audioSettingBaseUrlInput');
-  if (audioBaseUrl) {
-    audioBaseUrl.addEventListener('blur', () => {
-      refreshAudioModels();
-    });
-  }
-  const audioSttBaseUrl = document.getElementById('audioSettingSttBaseUrlInput');
-  if (audioSttBaseUrl) {
-    audioSttBaseUrl.addEventListener('blur', () => {
-      refreshAudioModels();
-    });
-  }
+  // Settings modal media listeners are managed by setupSettingsModal() in settings.js.
 }
 
-// Attach utilities to window for cross-module calls in settings.js
+// Attach utilities to window for cross-module calls in settings.js & agent.js
+window.getChatImageOverride = () => chatImageOverride;
+window.clearChatImageOverride = () => {
+  chatImageOverride = null;
+};
 window.fetchImageModels = fetchImageModels;
 window.populateModelPresetDropdown = populateModelPresetDropdown;
 window.populateImgDatalist = populateImgDatalist;

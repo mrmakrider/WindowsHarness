@@ -246,7 +246,20 @@ async function providerCloudflare(prompt, opts) {
   throw new Error(`Cloudflare generation failed after ${maxAttempts} attempts: ${lastErr}`);
 }
 
+// Compute a size string for OpenAI-compatible/Agnes gates. Standard 1K and
+// 1792x1024 presets are kept for default sizes, but genuine >=2K square
+// requests (the wrapper's 2K/4K upscale path) are passed through verbatim so
+// the gateway can return true high-res output instead of collapsing to 1K.
+function openaiCompatSize(width, height) {
+  const w = Number(width);
+  const h = Number(height);
+  if (!Number.isFinite(w) || !Number.isFinite(h)) return "1024x1024";
+  if (w === h) return w >= 2048 ? `${w}x${h}` : "1024x1024";
+  return w > h ? "1792x1024" : "1024x1792";
+}
+
 async function providerOpenAICompat(prompt, opts) {
+  let lastErrText = "";
   const base = (process.env.IMAGE_API_BASE || "https://api.openai.com/v1").replace(/\/$/, "");
   const key = process.env.IMAGE_API_KEY;
   const isLocal = /localhost|127\.0\.0\.1|::1/i.test(base);
@@ -261,9 +274,7 @@ async function providerOpenAICompat(prompt, opts) {
   if (!endpoint.endsWith("/images/generations")) {
     endpoint = endpoint.endsWith("/v1") ? `${endpoint}/images/generations` : `${endpoint}/v1/images/generations`;
   }
-  const size = opts.width >= opts.height
-    ? (opts.width > opts.height ? "1792x1024" : "1024x1024")
-    : "1024x1792";
+  const size = openaiCompatSize(opts.width, opts.height);
   const { signal, done } = timedSignal(120000);
   let res;
   try {
@@ -308,15 +319,18 @@ async function providerOpenAICompat(prompt, opts) {
     if (!res.ok && res.status === 400) {
       // Some OpenAI-compatible/Agnes gateways reject unsupported fields.
       // Gracefully retry: drop whichever field the 400 error names.
+      // NOTE: a fetch Response body can only be read once — re-reading a consumed
+      // body throws "Body is unusable: Body has already been read". Keep the
+      // text in `lastErrText` so the final error path never reads a body twice.
       for (let attempt = 0; attempt < 3; attempt++) {
-        const errBody400 = (await res.text()).slice(0, 400);
-        if (/response_format/i.test(errBody400) && payload.response_format !== undefined) {
-          delete payload.response_format;
-        } else if (/negative_prompt/i.test(errBody400) && payload.negative_prompt !== undefined) {
+        lastErrText = (await res.text()).slice(0, 400);
+        const canDropResponseFormat = /response_format/i.test(lastErrText) && payload.response_format !== undefined;
+        const canDropNegPrompt = /negative_prompt/i.test(lastErrText) && payload.negative_prompt !== undefined;
+        if (!canDropResponseFormat && !canDropNegPrompt) break; // no recognizable field to drop — keep this response
+        if (canDropResponseFormat) delete payload.response_format;
+        if (canDropNegPrompt) {
           // AgnesAI "text image queue" does not support negative_prompt
           delete payload.negative_prompt;
-        } else {
-          break; // no recognizable field to drop — keep this response
         }
         res = await fetch(endpoint, {
           method: "POST",
@@ -324,6 +338,7 @@ async function providerOpenAICompat(prompt, opts) {
           body: JSON.stringify(payload),
           signal,
         });
+        lastErrText = ""; // re-read at top of next iteration (or by the caller below)
         if (res.ok) break;
       }
     }
@@ -337,11 +352,12 @@ async function providerOpenAICompat(prompt, opts) {
     done();
   }
   if (!res.ok) {
-    const errText = (await res.text()).slice(0, 300);
+    // Read the body only if we haven't already consumed it during the 400 retry.
+    if (!lastErrText) lastErrText = (await res.text()).slice(0, 300);
     if (isExplicitCustom) {
-      throw new Error(`Custom image endpoint returned HTTP ${res.status}: ${errText}`);
+      throw new Error(`Custom image endpoint returned HTTP ${res.status}: ${lastErrText}`);
     }
-    console.warn(`⚠️ OpenAI-compatible returned HTTP ${res.status}: ${errText}. Falling back to Pollinations...`);
+    console.warn(`⚠️ OpenAI-compatible returned HTTP ${res.status}: ${lastErrText}. Falling back to Pollinations...`);
     return providerPollinations(prompt, opts);
   }
   const ct = (res.headers.get("content-type") || "").toLowerCase();
@@ -674,9 +690,7 @@ async function providerMAIFoundry(prompt, opts, endpoint, key) {
   if (!route.endsWith("/images/generations")) {
     route = route.endsWith("/v1") ? `${route}/images/generations` : `${route}/v1/images/generations`;
   }
-  const size = opts.width >= opts.height
-    ? (opts.width > opts.height ? "1792x1024" : "1024x1024")
-    : "1024x1792";
+  const size = openaiCompatSize(opts.width, opts.height);
   const { signal, done } = timedSignal(120000);
   let res;
   try {

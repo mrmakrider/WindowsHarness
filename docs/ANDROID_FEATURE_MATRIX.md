@@ -20,7 +20,7 @@ Legend:
 | Separate conversation sections (Code vs Chat) | ✅ | Chat/Code mode tabs exist |
 | Chat agents (name, instructions, model, thinking, knowledge files, memory mode) | 🔶 | System prompts + agent personas exist; no per-agent knowledge-file binding |
 | Pin / archive / select / multi-select chats | ✅ | Session management + multi-select bulk delete |
-| Image inspection (`view_chat_image`, `zoom_chat_image`) | ❌ | Browser screenshots exist; no chat-image inspection tools |
+| Image inspection (`view_chat_image`, `zoom_chat_image`) | ✅ | `view_chat_image` / `zoom_chat_image` tools + lightbox/zoom UI |
 | Automatic read-only tools (web, GitHub, memory) | ✅ | `web_search`, `fetch_web_page`, `http_request`, `git_*`, memory |
 | Research depth + sources (off/instant/deep/max) | 🔶 | Search pool exists; no per-turn source budget UI |
 | Rich replies (tables, tabs, galleries, charts, calculators, LaTeX, Mermaid) | ✅ | Markdown + chart/mermaid rendering |
@@ -49,7 +49,7 @@ Legend:
 | Fork turn into fresh session | 🔶 | Not a one-click fork |
 | Workspaces per chat (multi-project, read-only grants) | ✅ | Project & Workspace manager UI |
 | Projects (repo, memory, builds, preview) | 🔶 | Project modal exists; project-scoped builds partial |
-| Message queue (edit, reorder, Send now, persists) | ❌ | Not implemented |
+| Message queue (edit, reorder, Send now, persists) | ✅ | Queue tray with edit, reorder, send-now; persisted in sessionStorage |
 | Question cards mid-run (auto-continue) | ✅ | `questionAutoContinue.js` |
 | Caveman reply modes | ❌ | Not implemented |
 | Chat backup export/import (JSON) | ❌ | **Port candidate (this PR adds it)** |
@@ -86,7 +86,7 @@ Legend:
 | Upstream feature | Status | Windows notes |
 | --- | --- | --- |
 | Storage inventory (grouped, measured, cleanup) | ✅ | `storageScanner.js` |
-| Settings search (searchable by name) | ❌ | Not implemented |
+| Settings search (searchable by name) | ✅ | Search bar in Settings modal filters across all panes and auto-switches tab |
 | Auto-continue after interruption (Resume card) | ✅ | `runRecovery.js` |
 | Resume prompt override | 🔶 | Default prompt only |
 | Task-wide limits (tokens/cost/time) | 🔶 | Cost ledger exists; hard task limits partial |
@@ -145,22 +145,21 @@ Legend:
 | Bundled markdown skills | ✅ | Skill library |
 | Skills manager (search, filter, toggle) | ✅ | Implemented |
 | Attach skill to message / slash command | ✅ | `/` command palette |
-| `/clear /compact /autocompact /cost /doctor /init /plan /btw` | 🔶 | Several present; `/btw` and some missing |
-| `/btw` quick side question | ❌ | Not implemented |
+| `/clear /compact /autocompact /cost /doctor /init /plan /btw /goal /caveman` | ✅ | All supported; `/btw` supports multi-turn side thread, `/goal` autonomous judge loop, `/caveman` terseness mode |
+| `/btw` quick side question | ✅ | Multi-turn side thread via `/api/chat/quick` without polluting main history |
 
 ---
 
-## Priority port candidates (cleanly portable to Node/Windows)
+## Release 4.0 → 4.1 Parity Integrated (November 2026)
 
-The features above marked **❌** and not platform-specific are the highest-value,
-cleanly portable gaps. This workspace now implements:
+Ports verified against `Sanuu7/AndroidHarness` (`ccf421f7` / Release 4.1) and `FEATURES.md`, preserving stronger existing Windows Harness modules (`SearchKeyPool`, `TieredSessionMemory` SQLite archive, `FileHistory`, `Bookmarks`, `StorageScanner`, `VisualGuide`, DPAPI encryption, Playwright browser automation):
 
-1. **File history / restore** — durable gzip snapshots before/after writes with
-   SHA-256-verified restore (`server/lib/fileHistory.js`, `/api/file-history/*`).
-2. **Chat backup export/import** — JSON export/import of all sessions with schema
-   validation (`/api/backup/chat`).
-3. **Encrypted settings backup** — settings export/restore encrypted with DPAPI
-   (reuses `server/lib/dpapi.js`), so provider keys survive a migration.
+1. **Provider Errors & Reasoning Catalog** — `server/llm/providerErrors.js` (RFC 7807 `detail`/`title` + bare 404/410 model guidance), `server/llm/catalog.js` (`sortReasoningEfforts`, `parseReasoningCatalogEntry`), `xhigh`/`max` effort presets, and OpenRouter catalog metadata.
+2. **Self-Hosted `/props` Probing & Context Overflow Recovery** — `server/lib/serverContext.js` (`/props` 60s cache), `server/lib/contextOverflow.js` (`ContextOverflowBudget` with up to 2 recoveries + persisted `learnedContextLimits`), and lowered auto-compaction notices (`context_notice`).
+3. **Free-Model Retry & Named Stall Messages** — `server/lib/streamRetry.js` (`FREE_RATE_RETRIES = 6`, `Retry-After` honoring, named `TimeoutGuard` stall messages).
+4. **Code Image Attachments & Per-Item Workspace Trust** — `server/lib/imageWorkspaceNotes.js` (`.harness/attachments/` prompt-only workspace notes in Code mode) and `server/lib/workspaceTrust.js` (per-item approval/decline/forget + `trust_all` / `ask_changes` / `block_all` modes).
+5. **Goal Mode (`/goal`), Caveman Mode (`/caveman`), Slash Palette & Layout Preferences** — `server/agent/goalJudge.js`, `server/agent/cavemanMode.js`, filter chips (`Commands` / `Skills`), path-safe slash trigger detection, live Goal bar/modal, and chat typography/layout settings (`chatLayout`, `progressBarStyle`).
+6. **Multi-Provider Search, Memory Folders/World-Book, Smart Automations & Selective Backup** — Exa/Serper/Linkup/Jina/LangSearch/Firecrawl/Marginalia search backends + `auto` fallthrough (`server/lib/searchPool.js`); built-in/custom folders, keyword world-book triggers, pin/budget recall, Memory Manager & SVG Memory Map (`server/memory.js`, `/api/memory/*`); `hourly`/`cron`/NL automation planning (`server/lib/automations.js`, `POST /api/automations/plan`); `skip`/`keep_both` selective chat backup restore (`server/lib/backup.js`); plus `file_history`, `file_restore`, `automation_*` agent tools.
 
 ## N/A (Android/device-only, not applicable to Windows)
 

@@ -10,7 +10,9 @@
  */
 
 export function createSubsequenceScore(query) {
-  const q = String(query || '').toLowerCase().trim();
+  const q = String(query || '')
+    .toLowerCase()
+    .trim();
   return function score(text) {
     if (!q) return 0;
     const t = String(text || '').toLowerCase();

@@ -35,3 +35,13 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.log*
+.harness-patch.tmp
+boot*_err.txt
+boot*_out.txt
+test_output.txt
+
+# Scratch / temporary driver scripts (dev-only; may contain local secrets)
+scratch/
+.harness-tmp/
+push_out.txt
+push_err.txt

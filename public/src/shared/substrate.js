@@ -65,13 +65,7 @@ export function createSubstrate({
     'browser_action_required',
   ]);
   const QUESTION_EVENTS = new Set(['question_needed', 'question_prompt', 'ask_question']);
-  const START_CONFIRM = new Set([
-    'agent_text',
-    'agent_thinking',
-    'agent_tool_start',
-    'run_started',
-    'session_started',
-  ]);
+  const START_CONFIRM = new Set(['agent_text', 'agent_thinking', 'agent_tool_start', 'run_started', 'session_started']);
 
   /**
    * Reflect a real engine event onto the per-session FSM. Safe no-op when no

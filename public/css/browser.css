@@ -12,7 +12,7 @@
   height: 100%;
   min-height: 0;
   width: 100%;
-  background: #06080d;
+  background: var(--bg-app);
   border: none;
   border-radius: 0;
   overflow: hidden;
@@ -25,7 +25,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  background: #080b11;
+  background: var(--bg-input);
   border-bottom: 1px solid var(--border-color);
   padding: 4px 10px 0 10px;
   flex-shrink: 0;
@@ -44,7 +44,7 @@
   height: 3px;
 }
 .browser-tab-strip::-webkit-scrollbar-thumb {
-  background: var(--border-strong, #334155);
+  background: var(--border-strong);
   border-radius: 3px;
 }
 .browser-tab {
@@ -56,7 +56,7 @@
   min-width: 80px;
   padding: 0 8px 0 10px;
   border-radius: 8px 8px 0 0;
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg-hover);
   border: 1px solid transparent;
   border-bottom: none;
   color: var(--text-2);
@@ -67,15 +67,15 @@
   user-select: none;
 }
 .browser-tab:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--bg-active);
   color: var(--text-1);
 }
 .browser-tab.active {
-  background: #0d1117;
+  background: var(--bg-panel);
   color: var(--text-1);
   font-weight: 500;
   border-color: var(--border-color);
-  border-top: 2px solid var(--accent, #6366f1);
+  border-top: 2px solid var(--accent);
 }
 .browser-tab-favicon {
   font-size: 13px;
@@ -98,7 +98,7 @@
   border-radius: 4px;
   border: none;
   background: transparent;
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-muted, var(--text-3));
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
@@ -107,8 +107,8 @@
   line-height: 1;
 }
 .browser-tab-close:hover {
-  background: rgba(239, 68, 68, 0.2);
-  color: #ef4444;
+  background: var(--err-soft);
+  color: var(--err);
 }
 .browser-tab-add {
   display: inline-flex;
@@ -118,7 +118,7 @@
   height: 26px;
   margin-bottom: 3px;
   border-radius: 6px;
-  border: 1px dashed var(--border-strong, #475569);
+  border: 1px dashed var(--border-strong);
   background: transparent;
   color: var(--text-2);
   font-size: 15px;
@@ -146,7 +146,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  background: #0d1117;
+  background: var(--bg-panel);
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
   flex-wrap: nowrap;
@@ -163,7 +163,7 @@
   display: grid;
   place-items: center;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--bg-hover);
   border: 1px solid var(--border-color);
   color: var(--text-2);
   cursor: pointer;
@@ -184,7 +184,7 @@
   flex: 1;
   min-width: 260px;
   height: 34px;
-  background: #07090e;
+  background: var(--bg-input);
   border: 1px solid var(--border-color);
   border-radius: 20px;
   display: flex;
@@ -200,7 +200,7 @@
 .browser-url-box:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
-  background: #0a0e14;
+  background: var(--bg-input);
 }
 .browser-protocol-badge {
   font-size: 10px;
@@ -214,20 +214,20 @@
   user-select: none;
 }
 .browser-protocol-badge.secure {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .browser-protocol-badge.local {
-  background: rgba(59, 130, 246, 0.15);
-  color: #3b82f6;
+  background: var(--info-soft);
+  color: var(--info);
 }
 .browser-protocol-badge.insecure {
-  background: rgba(245, 158, 11, 0.15);
-  color: #f59e0b;
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .browser-protocol-badge.internal {
-  background: rgba(99, 102, 241, 0.15);
-  color: #818cf8;
+  background: var(--accent-soft);
+  color: var(--accent-2);
 }
 .browser-url-box input {
   height: 100%;
@@ -254,7 +254,7 @@
   flex-shrink: 0;
 }
 .browser-url-copy-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--border-strong);
   color: var(--text-1);
 }
 .browser-spinner {
@@ -273,7 +273,7 @@
   left: 0;
   height: 2px;
   width: 0;
-  background: var(--accent, #6366f1);
+  background: var(--accent);
   transition: width 0.3s ease;
 }
 .browser-nav-progress.active {
@@ -335,9 +335,9 @@
   color: var(--text-1);
 }
 .view-mode-toggle .btn-micro.active {
-  background: linear-gradient(135deg, #6366f1, #4f46e5);
-  color: #fff;
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+  background: var(--accent-gradient);
+  color: var(--text-on-accent, var(--text-1));
+  box-shadow: var(--shadow-1);
 }
 
 /* ── 3. Streamlined Status Ribbon ────────────────────────────────── */
@@ -347,7 +347,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 4px 12px;
-  background: #080b11;
+  background: var(--bg-input);
   border-bottom: 1px solid var(--border-color);
   flex-shrink: 0;
   font-size: 11px;
@@ -372,7 +372,7 @@
   font-weight: 700;
   color: var(--ok);
   background: var(--ok-soft);
-  border: 1px solid rgba(16, 185, 129, 0.25);
+  border: 1px solid var(--ok-soft);
   padding: 2px 8px;
   border-radius: 999px;
   flex-shrink: 0;
@@ -396,7 +396,7 @@
 .meta-title {
   font-weight: 600;
   font-size: 11.5px;
-  color: #fff;
+  color: var(--text-1);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -428,7 +428,7 @@
 .kbd-status-badge {
   font-size: 10.5px;
   color: var(--text-2);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--bg-hover);
   border: 1px solid var(--border-color);
   padding: 2px 8px;
   border-radius: 999px;
@@ -447,7 +447,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 6px 12px;
-  background: #0e121a;
+  background: var(--bg-elevated);
   border-bottom: 1px solid var(--border-color);
   flex-wrap: wrap;
   flex-shrink: 0;
@@ -475,7 +475,7 @@
 .hud-label {
   font-size: 10.5px;
   font-weight: 700;
-  color: var(--text-muted, #94a3b8);
+  color: var(--text-muted, var(--text-3));
   margin-right: 2px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -483,7 +483,7 @@
 .hud-cluster .btn-key-pill {
   padding: 2px 7px;
   font-size: 10.5px;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--bg-hover);
   border: 1px solid var(--border-color);
   color: var(--text-2);
   border-radius: 5px;
@@ -497,7 +497,7 @@
 }
 .hud-cluster .btn-key-pill.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--text-on-accent, var(--text-1));
   border-color: var(--accent);
 }
 
@@ -510,15 +510,15 @@
   gap: 10px;
   max-width: 440px;
   padding: 30px;
-  background: rgba(13, 17, 26, 0.7);
+  background: var(--bg-glass);
   backdrop-filter: blur(12px);
   border: 1px solid var(--border-color);
   border-radius: 16px;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-3);
 }
 .empty-browser-icon {
   font-size: 42px;
-  filter: drop-shadow(0 4px 14px rgba(99, 102, 241, 0.4));
+  filter: drop-shadow(0 4px 14px var(--accent-soft));
 }
 .empty-browser-hero h3 {
   margin: 0;
@@ -554,7 +554,7 @@
   width: 100%;
   height: 100%;
   position: relative;
-  background: #06080d;
+  background: var(--bg-app);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -580,7 +580,7 @@
   width: auto;
   height: auto;
   outline: none;
-  box-shadow: 0 4px 28px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-3);
 }
 .browser-render-area.mode-fit .live-viewport-img {
   display: block;
@@ -627,7 +627,7 @@
   display: inline-block;
   margin: 0 auto;
   outline: none;
-  box-shadow: 0 4px 32px rgba(0, 0, 0, 0.7);
+  box-shadow: var(--shadow-3);
 }
 .browser-render-area.mode-native .live-viewport-img {
   display: block;
@@ -647,7 +647,7 @@
 .viewport-wrapper.has-keyboard-focus {
   box-shadow:
     0 0 0 2px var(--accent),
-    0 8px 32px rgba(99, 102, 241, 0.25);
+    var(--shadow-3);
 }
 .live-viewport-img.cursor-text {
   cursor: text;
@@ -685,8 +685,8 @@
   height: 22px;
   border-radius: 50%;
   transform: translate(-50%, -50%) scale(0.3);
-  background: rgba(99, 102, 241, 0.35);
-  border: 2px solid rgba(129, 140, 248, 0.85);
+  background: var(--accent-soft);
+  border: 2px solid var(--accent);
   pointer-events: none !important;
   animation: ripple-pop 0.5s ease-out forwards;
   z-index: 10;
@@ -711,14 +711,14 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  background: rgba(13, 17, 28, 0.88);
+  background: var(--bg-glass-strong);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-strong);
   border-radius: 12px;
   padding: 4px;
   z-index: 8;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-2);
   opacity: 0.6;
   transition:
     opacity 0.2s ease,
@@ -733,7 +733,7 @@
   display: grid;
   place-items: center;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--bg-hover);
   border: 1px solid var(--border-color);
   color: var(--text-2);
   font-size: 13px;
@@ -743,7 +743,7 @@
 }
 .browser-scroll-btn:hover {
   background: var(--accent);
-  color: #fff;
+  color: var(--text-on-accent, var(--text-1));
   border-color: var(--accent);
   transform: scale(1.08);
 }
@@ -808,7 +808,7 @@
 #previewFrame {
   flex: 1;
   border: none;
-  background: #fff;
+  background: var(--text-inverse);
 }
 
 .browser-drawer {
@@ -852,7 +852,7 @@
 .drawer-tab.active {
   background: var(--accent-soft);
   color: var(--accent-2);
-  border-color: rgba(79, 140, 255, 0.35);
+  border-color: var(--border-focus);
 }
 .drawer-body {
   flex: 1;

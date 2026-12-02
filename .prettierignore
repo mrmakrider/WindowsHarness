@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+public/vendor/
+public/images/
+generated-images/
+scratch/
+maai-comparison/
+temp_repo/
+*.min.js
+*.min.css

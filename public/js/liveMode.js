@@ -44,6 +44,9 @@
 
       this.dom.triggerBtn.addEventListener('click', () => this.open());
       this.dom.closeBtn.addEventListener('click', () => this.close());
+      if (window.ModalManager) {
+        window.ModalManager.registerModal('liveModeOverlay', () => this.close());
+      }
       this.dom.orb.addEventListener('click', () => this.handleOrbClick());
       this.dom.pauseBtn.addEventListener('click', () => this.togglePause());
       this.dom.handoffBtn.addEventListener('click', () => this.handoffPlanToAgent());

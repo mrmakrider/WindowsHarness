@@ -14,13 +14,15 @@
     "test:unit": "node --test --test-force-exit \"tests/render/*.test.js\" \"tests/shared/*.test.js\" \"tests/server/*.test.js\" \"tests/substrate-flags.test.js\" \"tests/api-client-auth.test.js\" \"tests/ws-compat.test.js\" \"tests/worker-core-bridge.test.js\" \"tests/transport-bus.test.js\"",
     "test:watch": "node --test --watch \"tests/*.test.js\"",
     "test:protocol": "node --test --test-force-exit tests/protocol.test.js",
-    "test:e2e": "node --test --test-force-exit \"tests/e2e/*.spec.mjs\"",
+    "test:e2e": "node --experimental-test-module-mocks --test --test-force-exit \"tests/e2e/*.spec.mjs\"",
+    "test:chatbridge": "node --test --test-force-exit \"chatbridge/test/*.test.js\"",
     "coverage": "node --test --experimental-test-coverage \"tests/*.test.js\"",
     "coverage:check": "node scripts/coverage-check.mjs",
     "lint:inline": "node scripts/lint-inline-handlers.mjs",
     "coverage:lcov": "node --test --experimental-test-coverage --test-reporter=lcov \"tests/*.test.js\" > coverage/lcov.info",
     "dev:ui": "vite",
     "build:ui": "vite build",
+    "verify:dist": "node scripts/verify-dist-sync.mjs",
     "preview:ui": "vite preview",
     "lint": "eslint server/ public/ tests/ protocol/",
     "lint:fix": "eslint --fix server/ public/ tests/ protocol/",
@@ -37,7 +39,7 @@
     "claw:worker-demo": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/claw-mcp-worker.ps1 -Demo",
     "format": "prettier --write \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"protocol/**/*.js\" \"*.{js,json}\"",
     "format:check": "prettier --check \"server/**/*.js\" \"public/**/*.js\" \"tests/**/*.js\" \"protocol/**/*.js\" \"*.{js,json}\"",
-    "verify": "npm run lint && npm run tsc && npm test"
+    "verify": "npm run lint && npm run lint:inline && npm run tsc && npm run budget && npm run build:ui && npm test && npm run test:chatbridge"
   },
   "keywords": [
     "ai-agent",
@@ -63,6 +65,7 @@
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.6",
+    "axe-core": "^4.14.1",
     "eslint": "^10.0.0",
     "jsdom": "^31.0.1",
     "prettier": "^3.3.0",

@@ -10,14 +10,22 @@ import { Router } from 'express';
 import path from 'path';
 import fs from 'fs';
 import { browserController } from '../browser/browserController.js';
-import { configManager } from '../config.js';
+import { configManager, configStore } from '../config.js';
 
 export function createWorkspacesRouter({ toolRegistry, terminalSession }) {
   const router = Router();
 
+  const resolveManager = req => {
+    if (req.scope?.dataDir) {
+      return configStore.getForUser(req.scope.userId, req.scope.dataDir);
+    }
+    return configManager;
+  };
+
   router.get('/', (req, res) => {
-    const current = toolRegistry.workspaceRoot;
-    const history = configManager.getSettings().workspaceHistory || [current];
+    const mgr = resolveManager(req);
+    const current = mgr.getSettings().currentWorkspace || toolRegistry.workspaceRoot;
+    const history = mgr.getSettings().workspaceHistory || [current];
     res.json({ current, history });
   });
 
@@ -31,8 +39,9 @@ export function createWorkspacesRouter({ toolRegistry, terminalSession }) {
     terminalSession.resizeCwd(resolved);
     browserController.setWorkspace(resolved);
 
-    const history = Array.from(new Set([resolved, ...(configManager.getSettings().workspaceHistory || [])]));
-    configManager.saveSettings({ currentWorkspace: resolved, workspaceHistory: history.slice(0, 10) });
+    const mgr = resolveManager(req);
+    const history = Array.from(new Set([resolved, ...(mgr.getSettings().workspaceHistory || [])]));
+    mgr.saveSettings({ currentWorkspace: resolved, workspaceHistory: history.slice(0, 10) });
 
     res.json({ success: true, current: resolved, history });
   });
@@ -99,8 +108,9 @@ export function createWorkspacesRouter({ toolRegistry, terminalSession }) {
       terminalSession.resizeCwd(resolved);
       browserController.setWorkspace(resolved);
 
-      const history = Array.from(new Set([resolved, ...(configManager.getSettings().workspaceHistory || [])]));
-      configManager.saveSettings({ currentWorkspace: resolved, workspaceHistory: history.slice(0, 10) });
+      const mgr = resolveManager(req);
+      const history = Array.from(new Set([resolved, ...(mgr.getSettings().workspaceHistory || [])]));
+      mgr.saveSettings({ currentWorkspace: resolved, workspaceHistory: history.slice(0, 10) });
 
       res.json({ success: true, current: resolved, history, message: `Created project at ${resolved}` });
     } catch (err) {

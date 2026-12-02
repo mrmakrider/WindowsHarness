@@ -3,11 +3,7 @@ import assert from 'node:assert/strict';
 
 import { JSDOM } from 'jsdom';
 
-import {
-  PANEL_IDS,
-  createPanelShell,
-  createAllPanelShells,
-} from '../../public/src/render/components/panels/index.js';
+import { PANEL_IDS, createPanelShell, createAllPanelShells } from '../../public/src/render/components/panels/index.js';
 
 function doc() {
   return new JSDOM('<body></body>').window.document;
@@ -15,7 +11,18 @@ function doc() {
 
 test('PANEL_IDS covers the ten index.html tab panels', () => {
   assert.equal(PANEL_IDS.length, 10);
-  for (const id of ['chat', 'history', 'files', 'terminal', 'diffs', 'preview', 'upstream', 'doctor', 'mcp', 'skills']) {
+  for (const id of [
+    'chat',
+    'history',
+    'files',
+    'terminal',
+    'diffs',
+    'preview',
+    'upstream',
+    'doctor',
+    'mcp',
+    'skills',
+  ]) {
     assert.ok(PANEL_IDS.includes(id), `missing ${id}`);
   }
 });

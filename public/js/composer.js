@@ -25,7 +25,21 @@ const SLASH_COMMANDS = [
   { cmd: '/cost', title: 'Token & Cost Stats', desc: 'Inspect context usage and estimates' },
   { cmd: '/clear', title: 'Clear History', desc: 'Clear conversation chat history' },
   { cmd: '/help', title: 'Help & Shortcuts', desc: 'List all commands and developer tips' },
-  { cmd: '/btw', title: 'Quick Side Question', desc: 'Ask a side question without disturbing the current conversation' },
+  {
+    cmd: '/goal',
+    title: 'Set Autonomous Goal',
+    desc: 'Work across turns until an independent check (and optional test command) passes',
+  },
+  {
+    cmd: '/caveman',
+    title: 'Caveman Reply Mode',
+    desc: 'Set response verbosity: /caveman off | lite | full | ultra',
+  },
+  {
+    cmd: '/btw',
+    title: 'Quick Side Question',
+    desc: 'Ask a side question without disturbing the current conversation',
+  },
 ];
 
 // Conversation Type State & Manager
@@ -76,6 +90,9 @@ function getCurrentConversationType() {
 function setConversationType(type, silent = false) {
   if (!CONV_TYPES[type]) type = 'auto';
   currentConvType = type;
+  if (typeof currentSettings !== 'undefined' && currentSettings && typeof currentSettings === 'object') {
+    currentSettings.conversationType = type;
+  }
 
   // Header pill update
   const pillIcon = document.querySelector('#convTypePickerBtn .conv-type-icon');
@@ -127,6 +144,9 @@ let autocompleteState = {
   query: '',
   selectedIndex: 0,
   items: [],
+  slashFilter: 'all', // 'all' | 'commands' | 'skills'
+  slashMatchStart: 0,
+  slashMatchEnd: 0,
 };
 
 async function refreshWorkspaceFilesList() {
@@ -267,13 +287,21 @@ function renderAutocompletePopover() {
   const popover = document.getElementById('autocompletePopover');
   const list = document.getElementById('autocompleteList');
   const title = document.getElementById('autocompleteTitle');
+  const chipsWrap = document.getElementById('autocompleteFilterChips');
 
   if (!autocompleteState.visible || autocompleteState.items.length === 0) {
     popover.classList.add('hidden');
+    if (chipsWrap) chipsWrap.classList.add('hidden');
     return;
   }
 
-  title.textContent = autocompleteState.mode === 'slash' ? 'Slash Commands' : 'Workspace Files (@)';
+  title.textContent = autocompleteState.mode === 'slash' ? 'Slash Commands & Skills' : 'Workspace Files (@)';
+  if (chipsWrap) {
+    chipsWrap.classList.toggle('hidden', autocompleteState.mode !== 'slash');
+    chipsWrap.querySelectorAll('.ac-chip').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.acFilter === autocompleteState.slashFilter);
+    });
+  }
   list.innerHTML = '';
 
   autocompleteState.items.forEach((item, index) => {
@@ -281,9 +309,10 @@ function renderAutocompletePopover() {
     el.className = `autocomplete-item ${index === autocompleteState.selectedIndex ? 'active' : ''}`;
 
     if (autocompleteState.mode === 'slash') {
+      const icon = item.kind === 'skill' ? '🧩' : '⚡';
       el.innerHTML = `
         <div class="autocomplete-item-left">
-          <span class="autocomplete-item-icon">⚡</span>
+          <span class="autocomplete-item-icon">${icon}</span>
           <span style="font-weight: 600;">${escapeHtml(item.cmd)}</span>
           <span class="autocomplete-item-desc">${escapeHtml(item.desc)}</span>
         </div>
@@ -320,7 +349,18 @@ function applyAutocompleteItem(index) {
   if (!item) return;
 
   if (autocompleteState.mode === 'slash') {
-    textarea.value = item.cmd + ' ';
+    const start = autocompleteState.slashMatchStart ?? 0;
+    const end = autocompleteState.slashMatchEnd ?? val.length;
+    const before = val.slice(0, start);
+    const after = val.slice(end).replace(/^\s*/, '');
+    const cmdText = item.kind === 'skill' ? `/skill ${item.skillId} ` : `${item.cmd} `;
+    // Place slash command cleanly at start if mid-sentence or inline, preserving surrounding text
+    if (before.trim()) {
+      const combinedRest = `${before.trimEnd()} ${after}`.trim();
+      textarea.value = `${cmdText}${combinedRest}`;
+    } else {
+      textarea.value = `${cmdText}${after}`;
+    }
     textarea.focus();
   } else if (autocompleteState.mode === 'file') {
     const cursorPos = textarea.selectionStart;
@@ -336,6 +376,39 @@ function applyAutocompleteItem(index) {
 
   autocompleteState.visible = false;
   renderAutocompletePopover();
+}
+
+function getSlashCatalogItems() {
+  const cmdItems = SLASH_COMMANDS.map(c => ({ ...c, kind: 'command' }));
+  const skillItems = Array.isArray(window.__cachedSkillsList)
+    ? window.__cachedSkillsList
+        .filter(s => s && s.enabled !== false)
+        .map(s => ({
+          cmd: `/${s.id}`,
+          skillId: s.id,
+          title: s.name || s.id,
+          desc: s.description || 'Workspace/User Skill',
+          kind: 'skill',
+        }))
+    : [];
+  const all = [...cmdItems, ...skillItems];
+  if (autocompleteState.slashFilter === 'commands') return all.filter(i => i.kind === 'command');
+  if (autocompleteState.slashFilter === 'skills') return all.filter(i => i.kind === 'skill');
+  return all;
+}
+
+/**
+ * Find a `/word` token immediately before the cursor, ignoring filesystem paths or URLs.
+ */
+function findSlashTokenAtCursor(val, cursorPos) {
+  const before = val.slice(0, cursorPos);
+  const m = /(?:^|[\s])(\/[a-z0-9_-]*)$/i.exec(before);
+  if (!m) return null;
+  const token = m[1];
+  const tokenStart = before.length - token.length;
+  // Ignore URLs (`https://...`) or Windows/Unix multi-segment paths (`/sdcard/foo`)
+  if (tokenStart > 0 && /[:\\/]/.test(before[tokenStart - 1])) return null;
+  return { query: token.slice(1).toLowerCase(), start: tokenStart, end: cursorPos };
 }
 
 // Composer & Chat
@@ -361,22 +434,51 @@ function setupComposer() {
   textarea.addEventListener('focus', autoResizeComposer);
   autoResizeComposer();
 
-  // Input listener for Autocomplete triggers (/ and @)
+  // Filter chip clicks inside slash menu
+  const chipsWrap = document.getElementById('autocompleteFilterChips');
+  if (chipsWrap && !chipsWrap._bound) {
+    chipsWrap._bound = true;
+    chipsWrap.addEventListener('mousedown', e => {
+      const chip = e.target.closest('.ac-chip');
+      if (!chip) return;
+      e.preventDefault();
+      autocompleteState.slashFilter = chip.dataset.acFilter || 'all';
+      textarea.dispatchEvent(new Event('input'));
+    });
+  }
+
+  // Warm cached skills for slash autocomplete
+  if (!window.__cachedSkillsList) {
+    fetch('/api/skills')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (d && Array.isArray(d.skills)) window.__cachedSkillsList = d.skills;
+      })
+      .catch(() => {});
+  }
+
+  // Input listener for Autocomplete triggers (/ anywhere at cursor, and @)
   textarea.addEventListener('input', () => {
     const val = textarea.value;
     const cursorPos = textarea.selectionStart;
     const textBefore = val.slice(0, cursorPos);
 
-    if (val.startsWith('/')) {
-      const query = val.slice(1).trim().toLowerCase();
-      const filtered = SLASH_COMMANDS.filter(
-        c => c.cmd.toLowerCase().includes('/' + query) || c.desc.toLowerCase().includes(query),
+    const slashHit = findSlashTokenAtCursor(val, cursorPos);
+    if (slashHit) {
+      const query = slashHit.query;
+      const filtered = getSlashCatalogItems().filter(
+        c =>
+          c.cmd.toLowerCase().includes('/' + query) ||
+          (c.title || '').toLowerCase().includes(query) ||
+          (c.desc || '').toLowerCase().includes(query),
       );
       if (filtered.length > 0) {
         autocompleteState.visible = true;
         autocompleteState.mode = 'slash';
         autocompleteState.items = filtered;
         autocompleteState.selectedIndex = 0;
+        autocompleteState.slashMatchStart = slashHit.start;
+        autocompleteState.slashMatchEnd = slashHit.end;
         renderAutocompletePopover();
         return;
       }
@@ -568,7 +670,8 @@ async function runCompactHistoryCommand() {
           </div>
         `;
       } else {
-        tempRow.querySelector('.chatgpt-bubble-content').innerHTML = `<p>History is already compact under the legacy path.</p>`;
+        tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
+          `<p>History is already compact under the legacy path.</p>`;
       }
     } catch (err2) {
       tempRow.querySelector('.chatgpt-bubble-content').innerHTML =
@@ -740,8 +843,14 @@ function setupContextMeter() {
   }
 
   if (setAutoBtn) {
-    setAutoBtn.addEventListener('click', () => {
-      const val = prompt('Enter new autocompact threshold (e.g. 64k, 120k, 1m, or auto):');
+    setAutoBtn.addEventListener('click', async () => {
+      const val =
+        typeof showPrompt === 'function'
+          ? await showPrompt('Enter new autocompact threshold (e.g. 64k, 120k, 1m, 75%, or auto):', {
+              title: 'Auto-Compaction Threshold',
+              placeholder: 'auto',
+            })
+          : null;
       if (val !== null && val.trim()) {
         runAutoCompactCommand(`/autocompact ${val.trim()}`);
       }

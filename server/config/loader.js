@@ -12,7 +12,7 @@
  */
 import fs from 'fs';
 import path from 'path';
-import { secureLoad, secureStore } from '../lib/dpapi.js';
+import { secureLoad, secureStore, warmUnprotectCache, warmProtectCache } from '../lib/dpapi.js';
 
 const DATA_DIR = path.join(process.cwd(), '.harness-data');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
@@ -42,12 +42,21 @@ function encryptSecret(v) {
  * decrypted settings object, or null when there is no settings file.
  *
  * @param {object} defaults DEFAULT_SETTINGS catalog
+ * @param {string} [customFilePath] optional user-scoped settings file
  * @returns {object|null}
  */
-export function loadPersistedSettings(defaults) {
+export function loadPersistedSettings(defaults, customFilePath = null) {
   try {
-    if (!fs.existsSync(SETTINGS_FILE)) return null;
-    const raw = fs.readFileSync(SETTINGS_FILE, 'utf-8');
+    const targetFile = customFilePath || SETTINGS_FILE;
+    let fileToRead = targetFile;
+    if (!fs.existsSync(targetFile)) {
+      if (customFilePath && fs.existsSync(SETTINGS_FILE)) {
+        fileToRead = SETTINGS_FILE; // Seed from global settings
+      } else {
+        return null;
+      }
+    }
+    const raw = fs.readFileSync(fileToRead, 'utf-8');
     const parsed = JSON.parse(raw);
 
     // Legacy agent-mode migrations.
@@ -67,15 +76,29 @@ export function loadPersistedSettings(defaults) {
       }
     }
 
+    // Batch-decrypt all DPAPI provider/search/media secrets in a single subprocess
+    const providers = { ...defaults.providers, ...(parsed.providers || {}) };
+    const searchKeys = { brave: [], tavily: [], ...(parsed.searchKeys || {}) };
+    const encryptedBatch = [];
+    for (const p of Object.values(providers)) {
+      if (p && typeof p.apiKey === 'string') encryptedBatch.push(p.apiKey);
+      if (p && typeof p.apiToken === 'string') encryptedBatch.push(p.apiToken);
+    }
+    if (Array.isArray(searchKeys.brave)) encryptedBatch.push(...searchKeys.brave);
+    if (Array.isArray(searchKeys.tavily)) encryptedBatch.push(...searchKeys.tavily);
+    if (parsed.imageGen?.apiKey) encryptedBatch.push(parsed.imageGen.apiKey);
+    if (parsed.videoGen?.apiKey) encryptedBatch.push(parsed.videoGen.apiKey);
+    if (parsed.audioGen?.apiKey) encryptedBatch.push(parsed.audioGen.apiKey);
+    if (parsed.audioGen?.sttApiKey) encryptedBatch.push(parsed.audioGen.sttApiKey);
+    warmUnprotectCache(encryptedBatch);
+
     // Decrypt provider secrets (DPAPI) so the in-memory settings expose real
     // keys to the agent while the file keeps them encrypted.
-    const providers = { ...defaults.providers, ...(parsed.providers || {}) };
     for (const p of Object.values(providers)) {
       if (p && typeof p.apiKey === 'string') p.apiKey = decryptSecret(p.apiKey);
       if (p && typeof p.apiToken === 'string') p.apiToken = decryptSecret(p.apiToken);
     }
 
-    const searchKeys = { brave: [], tavily: [], ...(parsed.searchKeys || {}) };
     if (Array.isArray(searchKeys.brave)) {
       searchKeys.brave = searchKeys.brave.map(k => (typeof k === 'string' ? secureLoad(k) : k));
     }
@@ -107,13 +130,25 @@ export function loadPersistedSettings(defaults) {
  * secret with DPAPI.
  *
  * @param {object} current the live settings object (configManager.settings)
+ * @param {string} [customFilePath] optional user-scoped settings file
  */
-export function persistSettings(current) {
+export function persistSettings(current, customFilePath = null) {
+  const plainBatch = [];
+  for (const p of Object.values(current.providers || {})) {
+    if (p && typeof p.apiKey === 'string') plainBatch.push(p.apiKey);
+    if (p && typeof p.apiToken === 'string') plainBatch.push(p.apiToken);
+  }
+  if (Array.isArray(current.searchKeys?.brave)) plainBatch.push(...current.searchKeys.brave);
+  if (Array.isArray(current.searchKeys?.tavily)) plainBatch.push(...current.searchKeys.tavily);
+  if (current.imageGen?.apiKey) plainBatch.push(current.imageGen.apiKey);
+  if (current.videoGen?.apiKey) plainBatch.push(current.videoGen.apiKey);
+  if (current.audioGen?.apiKey) plainBatch.push(current.audioGen.apiKey);
+  if (current.audioGen?.sttApiKey) plainBatch.push(current.audioGen.sttApiKey);
+  warmProtectCache(plainBatch);
+
   const diskProviders = {};
   for (const [k, p] of Object.entries(current.providers || {})) {
-    diskProviders[k] = p
-      ? { ...p, apiKey: encryptSecret(p.apiKey), apiToken: encryptSecret(p.apiToken) }
-      : p;
+    diskProviders[k] = p ? { ...p, apiKey: encryptSecret(p.apiKey), apiToken: encryptSecret(p.apiToken) } : p;
   }
   const diskSearchKeys = {
     brave: Array.isArray(current.searchKeys?.brave)
@@ -146,5 +181,9 @@ export function persistSettings(current) {
     audioGen: diskAudioGen,
   };
 
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(diskSettings, null, 2), 'utf-8');
+  const targetFile = customFilePath || SETTINGS_FILE;
+  fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+  const tmpFile = `${targetFile}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(diskSettings, null, 2), 'utf-8');
+  fs.renameSync(tmpFile, targetFile);
 }

@@ -74,12 +74,15 @@ test('401 triggers one refresh retry with new token', async () => {
 
 test('non-OK throws ApiError with status and body', async () => {
   const api = createApiClient({ fetchImpl: async () => errResponse(500, { error: 'boom' }) });
-  await assert.rejects(() => api.history(), err => {
-    assert.ok(err instanceof ApiError);
-    assert.equal(err.status, 500);
-    assert.deepEqual(err.body, { error: 'boom' });
-    return true;
-  });
+  await assert.rejects(
+    () => api.history(),
+    err => {
+      assert.ok(err instanceof ApiError);
+      assert.equal(err.status, 500);
+      assert.deepEqual(err.body, { error: 'boom' });
+      return true;
+    },
+  );
 });
 
 test('204 returns undefined', async () => {

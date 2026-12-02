@@ -56,8 +56,8 @@ test('chat backup: import merge mode preserves existing + adds new', () => {
   assert.equal(r.ok, true);
   const all = loadSessions(dir);
   assert.equal(all.length, 2);
-  assert.ok(all.some((s) => s.id === 'old1'));
-  assert.ok(all.some((s) => s.id === 'new1'));
+  assert.ok(all.some(s => s.id === 'old1'));
+  assert.ok(all.some(s => s.id === 'new1'));
 });
 
 test('chat backup: rejects malformed payloads', () => {
@@ -65,10 +65,7 @@ test('chat backup: rejects malformed payloads', () => {
   assert.equal(validateChatBackup({ kind: 'chat', sessions: 'nope' }).ok, false);
   assert.equal(validateChatBackup({ kind: 'other' }).ok, false);
   assert.equal(validateChatBackup({}).ok, false);
-  assert.equal(
-    validateChatBackup({ kind: 'chat', sessions: [{ id: 5, messages: [] }] }).ok,
-    false,
-  );
+  assert.equal(validateChatBackup({ kind: 'chat', sessions: [{ id: 5, messages: [] }] }).ok, false);
   // import refuses malformed
   const r = importChats(dir, { kind: 'chat', sessions: 'bad' });
   assert.equal(r.ok, false);

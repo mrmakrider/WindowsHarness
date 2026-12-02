@@ -7,7 +7,7 @@
 
 export function createPresenceStore() {
   const viewers = new Map(); // clientId -> { meta, cursor, selection, t }
-  const follow = new Map();  // followerId -> followeeId
+  const follow = new Map(); // followerId -> followeeId
 
   function put(map, key, value, t) {
     const prior = map.get(key) || null;

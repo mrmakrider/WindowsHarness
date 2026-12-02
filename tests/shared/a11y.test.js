@@ -25,12 +25,15 @@ test('flags common violations', () => {
 });
 
 test('clean document yields no violations', () => {
-  const doc = dom(`
+  const doc = dom(
+    `
     <img src="x.png" alt="x">
     <button aria-label="Save">Save</button>
     <label for="q">Query</label><input id="q" type="text">
     <div id="u"></div>
-  `, ' lang="en"');
+  `,
+    ' lang="en"',
+  );
   assert.equal(collectA11yViolations({ document: doc }).length, 0);
 });
 

@@ -528,5 +528,29 @@ export const DEFAULT_SETTINGS = {
         },
       ],
     },
+    // Uncensored AI (api.uncensored.com) — OpenAI-compatible chat provider.
+    // The platform publishes its model catalog live via `GET /v1/models?type=text`
+    // (public, no key), grouped by category so chat never mixes with image/video.
+    // The seeded list below is a fallback; use "Refresh Models" to pull the live
+    // text-only catalog.
+    uncensored: {
+      id: 'uncensored',
+      name: 'Uncensored AI (OpenAI-Compatible · Chat)',
+      type: 'OPENAI_COMPAT',
+      baseUrl: 'https://api.uncensored.com/api/v1',
+      apiKey: '',
+      defaultModel: 'uncensored-v3',
+      catalogType: 'text',
+      contextWindow: 128000,
+      maxTokens: 8192,
+      temperature: 0.3,
+      topP: 0.95,
+      supportsTools: true,
+      stream: true,
+      models: [
+        { id: 'uncensored-v3', name: 'Uncensored v3 (Recommended)', category: 'General', note: 'Live · refresh for full catalog' },
+        { id: 'uncensored-v2', name: 'Uncensored v2', category: 'General', note: 'Live · refresh for full catalog' },
+      ],
+    },
   },
 };

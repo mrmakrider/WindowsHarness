@@ -89,10 +89,14 @@ test('ToolRegistry.executeTool respects signal and aborts immediately', async ()
 
   // Test 1: pre-aborted signal
   abortController.abort();
-  const resPreAborted = await registry.executeTool('shell', { command: 'echo 123' }, {
-    signal: abortController.signal,
-    fullAccess: true,
-  });
+  const resPreAborted = await registry.executeTool(
+    'shell',
+    { command: 'echo 123' },
+    {
+      signal: abortController.signal,
+      fullAccess: true,
+    },
+  );
   assert.equal(resPreAborted.cancelled, true);
 
   // Test 2: signal aborts during long command execution
@@ -100,7 +104,7 @@ test('ToolRegistry.executeTool respects signal and aborts immediately', async ()
   const longCmdPromise = registry.executeTool(
     'shell',
     { command: 'Start-Sleep -Seconds 10; Write-Output done' },
-    { signal: activeController.signal, fullAccess: true }
+    { signal: activeController.signal, fullAccess: true },
   );
 
   // Abort after 50ms
@@ -116,9 +120,7 @@ test('Frontend handleStopAgent logic handles event object and defaults to curren
 
   function simulateHandleStopAgent(targetSessionId = null) {
     const sessionId =
-      typeof targetSessionId === 'string' && targetSessionId.trim()
-        ? targetSessionId.trim()
-        : currentSessionId;
+      typeof targetSessionId === 'string' && targetSessionId.trim() ? targetSessionId.trim() : currentSessionId;
     capturedPayload = { sessionId };
     return sessionId;
   }

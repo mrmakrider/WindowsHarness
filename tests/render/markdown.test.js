@@ -26,6 +26,8 @@ test('escapes code inside fenced blocks', () => {
   assert.ok(out.includes('class="language-js"'));
   assert.ok(!out.includes('<script>'));
   assert.ok(out.includes('&lt;script&gt;'));
+  assert.ok(out.includes('data-action="copy-code-snippet"'));
+  assert.ok(!out.includes('onclick='));
 });
 
 test('renders bold/italic/inline code', () => {
@@ -42,6 +44,9 @@ test('renders links with noopener', () => {
 test('renders images with resolved URL and escaped alt', () => {
   const out = renderMarkdown('![my alt](pic.png)');
   assert.ok(out.includes('<img src="pic.png" alt="my alt"'));
+  assert.ok(out.includes('data-action="open-image-lightbox"'));
+  assert.ok(!out.includes('onclick='));
+  assert.ok(!out.includes('onerror='));
 });
 
 test('parses markdown tables', () => {
@@ -50,6 +55,9 @@ test('parses markdown tables', () => {
   assert.ok(out.includes('>b</th>'));
   assert.ok(out.includes('>1</td>'));
   assert.ok(out.includes('>2</td>'));
+  assert.ok(out.includes('data-action="copy-table-markdown"'));
+  assert.ok(out.includes('data-action="export-table-csv"'));
+  assert.ok(!out.includes('onclick='));
 });
 
 test('extracts think blocks into a collapsible box', () => {

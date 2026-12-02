@@ -50,11 +50,7 @@ test('hung operation times out, rejects, and releases the lock for the next op',
 
 test('short operations complete within generous timeout', async () => {
   const lock = new KeyedLock();
-  const value = await lock.withLock(
-    'k',
-    () => new Promise(res => setTimeout(() => res(42), 10)),
-    { timeoutMs: 1000 },
-  );
+  const value = await lock.withLock('k', () => new Promise(res => setTimeout(() => res(42), 10)), { timeoutMs: 1000 });
   assert.equal(value, 42);
 });
 

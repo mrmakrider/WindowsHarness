@@ -32,9 +32,7 @@ export const startRunSchema = z.object({
 
 export const injectMessageSchema = z.object({
   type: z.literal('inject_message'),
-  payload: z
-    .object({ sessionId, text: z.string().min(1) })
-    .catchall(z.unknown()),
+  payload: z.object({ sessionId, text: z.string().min(1) }).catchall(z.unknown()),
 });
 
 export const cancelRunSchema = z.object({
@@ -44,16 +42,12 @@ export const cancelRunSchema = z.object({
 
 export const resolveApprovalSchema = z.object({
   type: z.literal('resolve_approval'),
-  payload: z
-    .object({ approved: z.boolean(), sessionId: sessionId.optional() })
-    .catchall(z.unknown()),
+  payload: z.object({ approved: z.boolean(), sessionId: sessionId.optional() }).catchall(z.unknown()),
 });
 
 export const resolveQuestionSchema = z.object({
   type: z.literal('resolve_question'),
-  payload: z
-    .object({ answer: z.string(), sessionId: sessionId.optional() })
-    .catchall(z.unknown()),
+  payload: z.object({ answer: z.string(), sessionId: sessionId.optional() }).catchall(z.unknown()),
 });
 
 // ── terminal ─────────────────────────────────────────────────────────────────
@@ -64,9 +58,7 @@ export const termInputSchema = z.object({
 
 export const termRestartSchema = z.object({
   type: z.literal('term_restart'),
-  payload: z
-    .object({ cols: z.number().int().positive(), rows: z.number().int().positive() })
-    .catchall(z.unknown()),
+  payload: z.object({ cols: z.number().int().positive(), rows: z.number().int().positive() }).catchall(z.unknown()),
 });
 
 // ── browser ──────────────────────────────────────────────────────────────────
@@ -92,9 +84,7 @@ export const browserStopScreencastSchema = z.object({
 
 export const browserSetViewportSchema = z.object({
   type: z.literal('browser_set_viewport'),
-  payload: z
-    .object({ width: z.number().int().positive(), height: z.number().int().positive() })
-    .catchall(z.unknown()),
+  payload: z.object({ width: z.number().int().positive(), height: z.number().int().positive() }).catchall(z.unknown()),
 });
 
 // ── discriminated union ──────────────────────────────────────────────────────

@@ -58,11 +58,4 @@ export {
   upstreamUpdateAvailableSchema,
 } from './ws/serverToClient.js';
 
-export {
-  identityDto,
-  apiSettingsDto,
-  sessionDto,
-  historyEntryDto,
-  costEntryDto,
-  skillDto,
-} from './rest/dto.js';
+export { identityDto, apiSettingsDto, sessionDto, historyEntryDto, costEntryDto, skillDto } from './rest/dto.js';

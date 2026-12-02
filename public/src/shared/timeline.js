@@ -20,7 +20,8 @@ export function buildTimeline({ events = [] } = {}) {
 
   events.forEach((e, index) => {
     const id = nodeId(e, index);
-    const isCheckpoint = e.type === 'session_checkpoint' || e.type === 'git_branch' || !!(e.payload && e.payload.checkpoint);
+    const isCheckpoint =
+      e.type === 'session_checkpoint' || e.type === 'git_branch' || !!(e.payload && e.payload.checkpoint);
 
     nodes.push({ id, kind: e.type, ts: e.ts ?? null, label: e.payload?.label ?? null });
 

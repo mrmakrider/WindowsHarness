@@ -13,6 +13,8 @@ import {
   destroySession,
   setAuthCookie,
   clearAuthCookie,
+  setCsrfCookie,
+  clearCsrfCookie,
   getCookie,
   AUTH_COOKIE,
 } from '../lib/auth.js';
@@ -25,6 +27,7 @@ export function createAuthRouter({ rootDir }) {
     if (r.error) return res.status(400).json({ error: r.error });
     const token = createSession(rootDir, r.user.id);
     setAuthCookie(res, token);
+    setCsrfCookie(res);
     res.json({ success: true, user: r.user });
   });
 
@@ -33,12 +36,14 @@ export function createAuthRouter({ rootDir }) {
     if (r.error) return res.status(401).json({ error: r.error });
     const token = createSession(rootDir, r.user.id);
     setAuthCookie(res, token);
+    setCsrfCookie(res);
     res.json({ success: true, user: r.user });
   });
 
   router.post('/logout', (req, res) => {
     destroySession(rootDir, getCookie(req, AUTH_COOKIE));
     clearAuthCookie(res);
+    clearCsrfCookie(res);
     res.json({ success: true });
   });
 

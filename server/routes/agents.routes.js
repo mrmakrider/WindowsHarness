@@ -15,12 +15,13 @@
 import { Router } from 'express';
 import path from 'path';
 import fs from 'fs';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import util from 'util';
 import { checkpointManager } from '../checkpoint.js';
 import { generateRepoMap } from '../repomap.js';
 
 const execPromise = util.promisify(exec);
+const execFileAsync = util.promisify(execFile);
 
 export function createAgentsRouter({ toolRegistry: registry }) {
   const router = Router();
@@ -119,8 +120,90 @@ export function createAgentsRouter({ toolRegistry: registry }) {
   router.get('/git/status', async (req, res) => {
     try {
       const wsRoot = registry.workspaceRoot;
-      const { stdout } = await execPromise('git status --short --branch', { cwd: wsRoot });
-      res.json({ status: stdout.trim() || '## clean' });
+      const [branchRes, porcelainRes] = await Promise.all([
+        execFileAsync('git', ['status', '--short', '--branch'], { cwd: wsRoot, windowsHide: true }),
+        execFileAsync('git', ['status', '--porcelain=v1', '-uall'], { cwd: wsRoot, windowsHide: true }),
+      ]);
+      const files = porcelainRes.stdout
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map(line => {
+          const x = line[0] || ' ';
+          const y = line[1] || ' ';
+          let filePath = line.slice(3);
+          if (filePath.includes(' -> ')) filePath = filePath.split(' -> ').pop();
+          filePath = filePath.replace(/^"|"$/g, '');
+          return {
+            path: filePath,
+            indexStatus: x,
+            worktreeStatus: y,
+            staged: x !== ' ' && x !== '?',
+            unstaged: y !== ' ' && !(x === '?' && y === '?'),
+            untracked: x === '?' && y === '?',
+          };
+        });
+      res.json({ status: branchRes.stdout.trim() || '## clean', files });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.post('/git/stage', async (req, res) => {
+    try {
+      const wsRoot = registry.workspaceRoot;
+      const { file, all } = req.body || {};
+      const args = all || !file ? ['add', '-A'] : ['add', '--', String(file)];
+      await execFileAsync('git', args, { cwd: wsRoot, windowsHide: true });
+      res.json({ success: true });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.post('/git/unstage', async (req, res) => {
+    try {
+      const wsRoot = registry.workspaceRoot;
+      const { file, all } = req.body || {};
+      const args = all || !file ? ['reset', 'HEAD'] : ['reset', 'HEAD', '--', String(file)];
+      await execFileAsync('git', args, { cwd: wsRoot, windowsHide: true });
+      res.json({ success: true });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.post('/git/discard', async (req, res) => {
+    try {
+      const wsRoot = registry.workspaceRoot;
+      const { file } = req.body || {};
+      if (!file) return res.status(400).json({ error: 'file is required' });
+      const rel = String(file);
+      const porcelain = await execFileAsync('git', ['status', '--porcelain=v1', '--', rel], {
+        cwd: wsRoot,
+        windowsHide: true,
+      });
+      const firstLine = porcelain.stdout.split(/\r?\n/).find(Boolean) || '';
+      if (firstLine.startsWith('??')) {
+        const target = registry.resolvePath(rel);
+        if (fs.existsSync(target)) {
+          fs.rmSync(target, { recursive: true, force: true });
+        }
+      } else {
+        await execFileAsync('git', ['checkout', '--', rel], { cwd: wsRoot, windowsHide: true });
+      }
+      res.json({ success: true });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.post('/git/commit', async (req, res) => {
+    try {
+      const wsRoot = registry.workspaceRoot;
+      const message = String(req.body?.message || '').trim();
+      if (!message) return res.status(400).json({ error: 'Commit message is required' });
+      const commitRes = await execFileAsync('git', ['commit', '-m', message], { cwd: wsRoot, windowsHide: true });
+      res.json({ success: true, commitMessage: message, output: commitRes.stdout.trim() });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -191,9 +274,10 @@ export function createAgentsRouter({ toolRegistry: registry }) {
 
       const commitMessage = `${type}(${scope}): ${summary}`;
 
-      // Stage all changes
-      await execPromise('git add -A', { cwd: wsRoot });
-      const commitRes = await execPromise(`git commit -m "${commitMessage.replace(/"/g, '\\"')}"`, { cwd: wsRoot });
+      // Stage all changes and commit safely without shell interpolation
+      const execFileAsync = util.promisify((await import('child_process')).execFile);
+      await execFileAsync('git', ['add', '-A'], { cwd: wsRoot, windowsHide: true });
+      const commitRes = await execFileAsync('git', ['commit', '-m', commitMessage], { cwd: wsRoot, windowsHide: true });
 
       res.json({
         success: true,
