@@ -47,7 +47,7 @@ tree-sitter-languages>=1.10,<2
 # --- Testing ---
 pytest>=8.2,<10
 pytest-asyncio>=0.23,<2
-pytest-mock>=3.14,<4
+pytest-mock>=3.17.0,<4
 
 # --- Packaging ---
 pyinstaller>=6.8,<7
